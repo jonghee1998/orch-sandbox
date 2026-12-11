@@ -1,0 +1,18 @@
+# 엔진 호출 파일(2.16.0) — 본문은 허브 .github/workflows/engine-codex-keepalive.yml. 직접 고치지 말고 허브에서 고친 뒤 sync-engine으로 씁니다.
+name: codex-keepalive
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  engine:
+    uses: jonghee1998/ai-orchestrator/.github/workflows/engine-codex-keepalive.yml@engine-canary
+    permissions:
+      actions: read
+      issues: write
+    secrets:
+      CODEX_AUTH_KEY: ${{ secrets.CODEX_AUTH_KEY }}
+    with:
+      engine_ref: engine-canary
