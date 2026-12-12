@@ -1,0 +1,116 @@
+# 데이터 소스와 비밀값
+
+수집 코드: `quant/ingest/` · 매일 실행: `.github/workflows/ingest.yml`(한국시간 14:37, 수동 실행 가능).
+비밀값은 GitHub → Settings → Secrets and variables → Actions → **Secrets**에만 넣는다. 없는 키의 소스는 건너뛴다.
+
+| Secret 이름 | 소스 | 받는 데이터 | 무료 한도 |
+|---|---|---|---|
+| `DATABASE_URL` | Neon Postgres | 저장소(없으면 건수만 확인) | 무료 플랜 |
+| `TIINGO_TOKEN` | Tiingo | 미국 ETF 일봉·수정주가, 긴 과거용 펀드(VFINX·VWIGX·VEIEX·FRESX·VFITX·VUSTX — 실험실 관문) | 시간당 50, 하루 1,000 |
+| `FRED_API_KEY` | FRED | VIX, 원/달러, 금리, 물가, 실업률(발표일 포함) · 14차(설계 #314): OECD 월 3개월 금리 `IR3TIB01{CC}M156N`·CPI(17개국 — FRED가 이름을 바꿔 `{ISO3}CPALTT01IXNBM` → `CPALTT01{CC}M661S` 순으로 처음 있는 것을 `CPI_{CC}`로)과 일 환율 `DEX*`(독일·프랑스 등 옛 통화 DEX는 FRED에 없음) — 20차(설계 #380): 월 상품 수출 금액 `EXP_{CC}`(17개국 — `XTEXVA01{CC}M667N` 달러 원계열 → `M664N` 자국 통화 → `M667S`·`M664S` 계절 조정 순으로 처음 있는 것) — `lab-data` `oecd`(`quant/ingest/oecd.py`), R2 `macro/`(SHA-256), 발표 늦춤은 쓰는 쪽에서 | 넉넉함 |
+| `DATA_GO_KR_KEY` | 공공데이터포털(금융위원회 주식·증권상품 시세) | 한국 주식·ETF 일봉 전 종목(T+1 13시) | 개발 하루 10,000 |
+| (키 없음) | Westmetall 공개 표(`quant/ingest/sources.py` `westmetall_cu`) — LME 구리 현금가(달러/톤), 해마다 한 번 요청 | 시장 화면 '구리' 지표(`macro_series` `LME_CU`, 다음 날 반영). 가격은 LME 라이선스 대상이라 DB에만 저장하고 저장소·테스트·로그에 값을 남기지 않는다. 공식 API가 아니라 표 구조가 바뀌면 0건이 되므로 `points` 점검으로 본다 | 제한 안내 없음(해마다 1회 요청) |
+| (키 없음) | 구글 뉴스 RSS — 한국 헤드라인 기본. 제목·언론사·시각만, 공식 API 아님 | 한국 시장 뉴스(홈) | 질의 4개/일 |
+| `NAVER_CLIENT_ID`, `NAVER_CLIENT_SECRET` (선택) | NAVER API HUB 검색(뉴스) — 네이버 클라우드 콘솔에서 발급한 Client ID·Secret (예전 developers.naver.com 키는 안 됨) | 한국 시장 뉴스 | 하루 25,000 |
+| `FINNHUB_TOKEN` | Finnhub | 미국 종목 뉴스 | 분당 60 |
+| `KRX_API_KEY` | KRX OPEN API(openapi.krx.co.kr) | **2010-01-04~** 한국 전 종목 일별매매정보(사라진 종목 포함) — 2010~2019 백필용. 키 신청 **뒤 서비스별 이용신청도 따로** 해야 한다(유가증권·코스닥 일별매매정보, 10차부터 지수 'KOSPI 시리즈 일별시세정보'·증권상품 'ETF 일별매매정보' — 2026-12-02 승인). 비상업적 이용만·자료 재배포 금지 → 원자료는 R2에만 | 키 1개당 하루 10,000 |
+| (키 없음) | 켄 프렌치 자료실(Kenneth R. French Data Library) | 미국 시장·팩터(규모·가치·모멘텀·수익성·투자·반전)·산업 10/12/17/30/49·정렬 포트폴리오 일·월 1926~, 국제·지역 팩터 1990~ — 대량 탐색 발견 자료(설계 #274). `lab-data` 워크플로 `french`. 받은 zip 그대로 R2 `ff/raw/<받은 날>/`, 긴 표 `ff/<이름>.parquet`, 판 고정 `ff/manifest.json`(SHA-256) · 나라별 수익은 꼬리 없는 묶음 zip(`F-F_International_Countries`·`_Wout_Div`, 안에 나라 `.Dat` 21개 — `french-bundle-probe`로 확인, 13차 #300) → `french-bundles`가 나라마다 'Mkt' 열만(달·연, 값 ÷100, −99.99 버림) `ff/<묶음 이름>.parquet`(iso·country 열 더함)에 · 배당수익률 정렬 `Portfolios_Formed_on_D-P`(달 판만, 13차 D1) · 14차(#314) 정렬 더함: 베타·분산(+일)·잔차 분산·E/P·CF/P·순발행·발생액, `6_Portfolios_ME_Prior_12_2`(+일) · 19차(#348, `round19.py`): 그릇 7개 = `12_Industry_Portfolios_daily`(BusEq·Enrgy·Money·Manuf)·`49_Industry_Portfolios_daily`(Chips)·`6_Portfolios_2x3_daily`(BIG HiBM)·`Portfolios_Formed_on_ME_Daily`(Lo 30), 맞춰 보기용 같은 이름 달 파일, ML 패널 49산업 + 6 Portfolios — 확인 R19C의 ETF 판은 DB 미국 ETF 수정 종가(SPY·QQQ·SOXX·XLE·XLF·XLI·IWM)와 R2 `us/etf_shares/px/SCHD`, 국내 실행(S2)은 R2 `kr/etf_all` | 제한 없음(파일 120개쯤 + 묶음 2개) |
+| (키 없음) | JST Macrohistory(Jordà·Schularick·Taylor, macrohistory.net) | 17~18개 선진국 연 1870~2020: 주식 총수익·배당수익률·환율 등 — 13차(설계 #300) 긴 역사 부호 점검. `lab-data` `jst-probe`·`jst`, R2 `longrun/jst`(SHA-256). 비상업 이용 조건 | 제한 없음 |
+| `SEC_USER_AGENT` | SEC EDGAR (키 없음) | 미국 재무(매출·영업이익·순이익·EPS·자본, 공시일 기준) | 초당 10회 · 값은 `앱이름 연락이메일` 형식 |
+
+**KRX 백필 상태(2026-11-30)**: 2010-01 ~ 2019-12 **완료**(120개월 · 거래일 2,466 · 줄 5,007,190). 2020년 이후는 계속 공공데이터포털 몫이고 `krx_backfill.py`는 그 달을 건드리지 않는다. 다시 돌려도 받아 둔 달은 건너뛴다.
+
+정정공시 대조 범위: 2026-11-30 실행은 DB `fundamentals`(화면용) 기준이다. 실험실이 읽는 R2 `kr/fund` 전 종목 대조는 `kr-data` task=revisions-r2(전체·시총 501위 아래 따로) — 5차 관문 G4. 결과(실행 46421669232, 사라진 회사 포함): 누수 가능 0.43% · 501위 아래 0.40%. **OpenDART 공시 목록의 법인 구분(`corp_cls`)은 '지금' 기준이라 상장폐지된 회사는 E(기타)다 — 구분을 걸면 사라진 회사의 공시가 통째로 빠진다. 걸지 말고, 종목코드가 있었던 회사로 거른다**(`revisions.filings(keep=…)`).
+
+한국 재무 백필은 **2015 사업연도부터**(`fund_backfill.FIRST_YEAR`). OpenDART 다중회사 주요계정이 그 전은 주지 않는다. 2015~2018은 `kr-data` task=fund, years=2015-2018로 받는다(`kr-fund-backfill` 워크플로의 연도 목록은 2019~라서).
+
+**2011~2015 재무(XBRL 원본 경로, 6차 설계 #188)** — `kr-data` task=fund에 2011~2016 연도를 주면 API 대신 이 경로로 간다:
+- `reports=0`: 자료 관문 점검만(`fund_old.probe` — 층마다 150건, 수익 계산 없음). 2016년부터의 연도에 `reports=0`을 주면 같은 점검에 API 값과 맞춰 보기가 붙는다(파서 검증).
+- `reports=N`(1 이상): XBRL 원본에서 재무를 만든다(`fund_xbrl.build_year`, 연도마다 이번 실행의 OpenDART 호출 상한 N×100 — 하루 2만 건 한도를 나눠 쓴다. 다시 돌리면 이어서 한다). 2015·2016은 API 파일이 이미 있어 kr-data에서는 XBRL로 간다(이음새 G1 확인용). 권장: `years=2011-2016`, `reports=35`를 끝날 때까지 하루 한 번.
+  대상은 **원본** 보고서만(정정 제외), 접수한 달에 상장 중이고 2011~2019 어느 달이든 후보 크기였던 **비금융** 회사(`corps.json`).
+  결과는 R2 `kr/fund_xbrl/filed-<접수 연도>.parquet`(API 줄과 같은 열 + `source='xbrl'`·`variant`), 진행은 `progress-<접수 연도>.json`.
+  **원본의 숫자 사실 전부**(부문별처럼 다른 차원이 붙은 것만 빼고)도 `kr/fund_xbrl/facts/<접수 연도>/<조각>.parquet`에 남긴다 — 현금흐름·부채 같은 다른 계정이 필요해도 DART에서 다시 받지 않는다(받는 데 하루 넘게 걸린다).
+  **실험실은 이 파일을 저절로 읽지 않는다** — 6차가 `fund_xbrl.load`로 명시해 불러온다.
+
+**잠정실적 공시 날짜(7차 설계 #221, K7_NOPRE 전용)** — `kr-data` task=fund, `years=2017-2017`, `reports=0`: OpenDART 거래소공시(I) 가운데 제목에 '잠정'과 '실적'이 함께 든 공시의 **날짜만** 회사별로 2011~2025 전부(`events.fetch_prelim`, 이어서 받음, 한도 020이면 멈춤).
+  대상은 XBRL 대상 회사 ∪ 2020~2025 후보 크기였던 비금융 회사(`kr/disclosures/corps.json`). 결과 `kr/disclosures/prelim-<접수 연도>.json`({고유번호: [접수일]}), 진행 `prelim-progress.json`.
+
+재무 갱신 표시: 새 공시를 다시 받는 주간 실행(`kr-fund-backfill`)이 남김없이 끝나면 `kr/fund/refreshed-<연도>.json`에 날짜를 남긴다. 주문 없는 장부(`docs/LEDGER_EVAL.md`)는 신호일 뒤에 이 표시가 생겨야 그 달을 적는다. **`kr-fund-backfill.yml`의 연도 목록은 2030까지 적혀 있다 — 2031년 전에 사람이 연도를 더해야 한다.**
+
+`OPENDART_KEY`는 재무 수집(`quant/kr/fund_backfill.py`)과 정정공시 대조(`quant/kr/revisions.py`)가 같이 쓴다.
+
+대상 목록: `quant/ingest/universe.py`. 품질 점검(중복·고가<저가·하루 ±50% 급변·미국 시세의 NYSE 휴장일 행·관측 구간 안의 빠진 거래일·한국 시세의 KRX 휴장일 행(날짜별 묶음)·관측 구간 안의 빠진 거래일(2024~2026, quant/kr_calendar.py))은 `ingest_runs`에 `partial`로 남긴다. 전 종목 일별 수집은 토·일을 요청하지 않음(휴장 평일은 요청하고 빈 응답으로 판단).
+
+## 화면 배포 (Cloudflare Workers, 무료)
+`deploy-cf.yml`이 main의 화면 변경마다 배포한다. Secrets: `CLOUDFLARE_API_TOKEN`(템플릿 "Edit Cloudflare Workers"), `CLOUDFLARE_ACCOUNT_ID`. 주소는 `https://quant-auto-trade.<계정 하위도메인>.workers.dev`. `DATABASE_URL`이 있으면 Worker 비밀값으로 넣어 실데이터를 보여 준다(가짜 값 없이 "데이터 연결 중"과 이유를 보여 준다: DATABASE_URL 없음 → DB 미설정 · daily_brief에 사용할 수 있는 요약 없음 → 요약 없음(행이 없거나 payload 형식이 잘못된 경우 모두: quotes가 배열이 아니거나 summary가 문자열이 아님) · DB 읽기 오류 → DB 연결 실패).
+
+## 딥러닝 트랙 (Fable 설계 #74)
+
+- **S&P 500 과거 구성종목**: GitHub `fja05680/sp500`의 `sp500_ticker_start_end.csv`(MIT), 커밋 `a2430f2`로 고정(`quant/dl/members.py`). 2003~2022에 한 번이라도 지수에 있었던 종목에서 기호 SHA-256 순으로 200개(성적과 무관 → 생존 편향 없음).
+- **시세**: Tiingo 일봉(1998~2022) → **Cloudflare R2**(`dl/prices/<기호>.parquet`, DB에는 안 넣음 — Neon 무료 512MB 보호). `dl-backfill` 워크플로가 한 시간에 40개씩. 받은 범위·없음은 `dl/manifest.json`, 0단계 자료 관문(시세 확보 90%·사라진 종목 85%)은 `dl/status.json`.
+- Secrets: `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_ENDPOINT`, `R2_BUCKET`(이름만 적는다).
+
+## 한국 자료 보강 워크플로 (사람이 한 번 추가)
+
+`.github/`는 PM이 고치지 않으므로, 아래 파일을 사람이 한 번 만든다. 내용은 [docs/workflows/kr-data.yml](workflows/kr-data.yml)을 그대로 복사한다.
+
+- 만들 자리: `.github/workflows/kr-data.yml`
+- 하는 일(수동 실행, `task`로 고름): `krx-probe`(KRX 응답 형식만 확인) · `krx`(2010~2019 시세 백필) · `revisions`(정정공시 대조)
+- 순서: 키를 넣고 **krx-probe 먼저** → 모르는 필드·없는 필드가 없으면 `krx months=120`(한 번에 다 받힌다, 호출 약 4,900번) → 그 뒤 `revisions`
+- 10차(설계 #259): `krx-index-probe`(지수·ETF 응답 형식·코스피 200 TR 이름 확인) → `krx-index`(2010-01-04~어제 평일, 지수·ETF 각각 최대 4,500번, 받은 날은 건너뜀). 원자료는 R2 `kr/idx/`·`kr/etf/`에만(ETF는 069500과 S&P500 이름만 남김 — 2026-12-03부터는 미국 주식 ETF 전부도 남김: 후보 장부 `quant/forecast/ledger_cand.py`의 퀄리티·러셀2000·배당다우존스·나스닥100 가격, 앞으로만 쌓임).
+- 15차(설계 #323, 같은 지수 ETF 상대 괴리): `kr-data` `etf-all` — 같은 'ETF 일별매매정보'를 2010-01-04~어제 평일마다 한 번(약 4,300번, 받은 날은 건너뜀) 불러 레버리지·인버스(이름에 레버리지·인버스·2X·3X)만 빼고 모든 ETF 줄(종가·NAV·거래량·거래대금·순자산·상장주식수·기초지수 이름·값)을 R2 `kr/etf_all/<연도>.parquet` + `manifest.json`에 둔다. 기존 `kr/etf/`와 장부(`ledger10`·`ledger_cand`)는 건드리지 않는다. 재배포 금지 약관이라 R2에만, 로그는 건수만. 키는 `KRX_API_KEY`(새 환경변수 없음).
+- 17차(설계 #335) 미국 ETF 좌수(설정·환매): `lab-data` `etf-shares-probe`(티커 몇 개로 주소·형식·기간 확인, 저장 안 함) → `etf-shares`(전부). SSGA(SPDR 업종 11·SPY·DIA·MDY·산업·스타일 SPDR, 'NAV 이력' 엑셀)와 ProShares(SSO·QLD·DDM·SDS·QID·DXD, 'Historical NAV' CSV), 키 없음. 원본은 R2 `us/etf_shares/raw/<운용사>/<티커>`(SHA-256은 `us/etf_shares/manifest.json`), 정리본은 `us/etf_shares/<운용사>/<티커>.parquet`(date·nav·shares·net_assets). 주소는 운용사마다 후보를 차례로 시도(`quant/ingest/etf_shares.py`). 로그는 티커·줄 수·기간만. 새 환경변수 없음. 받은 결과(2026-12-05): 48개 모두, SSGA 파일은 2003-12부터 줄이 있으나 **좌수는 2006년 중반부터**(업종 SPDR·SPY 앞쪽 약 630줄이 빈 칸), ProShares는 상장일(2006-06~07)부터. M 학습 패널 가격: `lab-data` `etf-px`가 DB 수집 목록(`universe.py`)에 없는 SSGA ETF 29개의 일별 가격(종가·배당 포함 수정 종가·거래량)을 Tiingo로 한 번 받아 R2 `us/etf_shares/px/<티커>.parquet` + `manifest.json`에 둔다(`TIINGO_TOKEN`, 이미 있는 비밀값). 18차(설계 #341) K 분배 대리용으로 SCHD(미국배당다우존스 묶음)를 같은 작업(`files=SCHD`)으로 한 번 더 받는다. K는 R2 `kr/etf_all/`의 상장주식수·순자산(2010~)으로 국내 ETF 좌수를 쓰고, 다른 분배 대리(SPY·QQQ·DIA·SOXX·IWM·업종 SPDR)는 DB 가격을 쓴다. 18차 실시간 줄 K1(`quant/forecast/ledger18.py`, `ledger` 워크플로)은 `kr/etf_all`(2026-12-02까지) + `kr/etf`(그 뒤 미국 주식 ETF 매일)와 `kr/idx`(거래일)를 읽고 R2 `ledger/r18/v1/`에 적는다(종가만, 새 환경변수 없음). K1 그릇과 맞추려고 2026-12-05부터 `kr/etf` 매일 수집의 '미국 주식' 낱말에 DOWJONES·RUSSELL·러셀·PHLX·필라델피아를 더했다(`krx_index.US_WORDS` — 그 전 며칠 그런 이름만 든 ETF의 줄은 비어 그 달 설정에서 빠질 수 있음).
+- 16차(설계 #331): `lab-kr ids=R16_TRAIN`이 R2 `ff/`(시장·10산업 HiTec·D/P·OP, 1963-07~2025-06만)로 한 번 학습해 `ledger/r16/models/ml16.json`(+ `manifest.json`의 SHA-256)에 둔다. 실시간 장부 `ledger16`은 `ledger/cand/v1/index.json`의 고정 ETF, `kr/etf_all/`(2026-12-02까지)·`kr/etf/`(그 뒤)·`kr/idx/`(거래일)를 읽고 `ledger/r16/v1/`에 적는다. 새 환경변수 없음.
+- 15차 발견(`lab-kr ids=R15_GATES`·`R15`, 진입점 `quant/kr/run.py`)은 R2 `kr/etf_all/`(ETF 일별)과 `kr/idx/`(거래일만)를 읽는다. DB는 잠금·장부·N_eff 다시 셈(실험 기록 이름·params만).
+- 14차 발견(`lab-kr ids=R14_GATES`·`R14`, 진입점 `quant/kr/run.py`)은 R2만 읽는다: `ff/` 나라 묶음(달러·현지 통화)·미국 팩터·정렬, `macro/`(FRED OECD 금리·CPI·DEX), `longrun/fred_TB3MS`(미국 금리 대체), `kr/etf_names/`. DB는 잠금·장부만.
+- 13차 발견(`lab-kr ids=R13_GATES`·`R13`, 진입점 `quant/kr/run.py`)은 R2만 읽는다: `ff/` 나라 묶음 두 판·미국 팩터 달·일·D 다리 파일, `longrun/ie_data`(실러 P·D)·`longrun/jst`, `kr/etf_names/`. DB는 잠금·장부만.
+- 13차(설계 #300) S2 실행 가능 점검: `kr-data` `etf-names` — 2026-11-30·2025-11-28(휴장이면 앞 평일)에 'ETF 일별매매정보'를 한 번씩 불러 이름이나 기초지수가 미국 주식(미국·나스닥·NASDAQ·S&P·다우존스)인 ETF의 코드·이름·기초지수·환헤지('(H)') 표시만 R2 `kr/etf_names/<날>.json`에 둔다(가격 없음, 로그는 건수만).
+
+## 수집 연속 판정(1단계 완료 조건)
+
+데이터 상태 화면(/data)에 소스별 '연속 N일'과 1단계 '2주 연속' 판정이 글자로 나온다.
+
+- 그날 판정: (소스, KST 날짜, dataset)마다 running은 먼저 빼고 남은 완료 기록 중 가장 늦게 시작한 것만 본다. success·partial만 성공이고, 하나라도 failed면 실패다. 완료 기록이 없는 날(기록 없음, 또는 running만 있는 날)은 빈 날이다.
+- 연속 규칙: 오늘(KST)부터 하루씩 거꾸로 센다. 오늘이 빈 날이면 아직 안 돈 것으로 보고 어제부터 센다. 오늘이 실패면 0일. 그 밖에는 성공이 이어진 날 수이고, 실패·빈 날·기록이 없는 날에서 끊긴다. 오늘보다 뒤 날짜는 무시한다.
+- 창: 요청마다 정한 KST 오늘을 포함해 30일까지만 센다. 창 첫날까지 끊김이 없으면 'N일 이상'으로 쓴다. 화면 캐시 60초는 KST 날짜별로 나뉘어, 자정을 넘기면 새로 계산한다.
+- 기준: 14일 (STREAK_GOAL, lib/streak.ts)
+- 1단계 판정: 필수 소스는 ingest_runs에 완료 기록(running 아님)이 한 번이라도 있는 소스 전부이며 30일 창과 무관하다. 오래 멈춘 소스도 계속 필수로 남아 미달로 보인다. 필수 소스가 모두 14일 이상이어야 달성이고, 완료 기록이 하나도 없으면 미달(완료 기록 없음)이다.
+- 키가 없어 한 번도 안 돈 소스는 기록이 없어 필수에서 빠진다. 필요한 키가 빠졌는지는 사람이 위 표로 확인한다. 일부러 영구히 뺀 소스는 사람이 판단한다.
+- 로드맵 phase 1 상태는 사람이 화면을 보고 바꾼다. 자동으로 바꾸지 않는다.
+
+**순이익 계정 이름(2026-12-02 고침)**: OpenDART 주요계정 API가 순이익을 '당기순이익(손실)' 같은 이름으로 줘 `dart.ACCOUNTS`가 못 맞췄다 — 2015~2026 R2 `kr/fund`와 DB `fundamentals`에 순이익이 없다. `dart.concept_of`로 고쳤다. **이미 받은 해는 다시 받아야 채워진다**(매주 작업은 최근 두 해만 새로 받는다). 순이익을 쓰는 새 실험은 그 전에 사람 확인 후 전부 다시 받기. 주문 없는 장부는 v1 규칙(순이익 없이)을 지켜 순이익 줄을 버린다(`ledger.record_due`가 자료를 읽을 때).
+
+## 공시 목록(filings)
+
+- 출처: 한국 OpenDART `list.json`(corp_code 없이 한 번에 90일까지, 종류 A 정기·B 주요사항·I 거래소) · 미국 SEC EDGAR `submissions`(수집 대상 주식, 8-K·10-Q·10-K·6-K·20-F와 정정). 키 이름 `OPENDART_KEY`·`SEC_USER_AGENT`(값은 비밀값에만). 코드 `quant/ingest/filings.py`, 저장은 DB `filings` 표.
+- 대상: 한국은 그 기간 공시 중 **종목코드가 있는 상장사 전부**(종목코드 없는 줄은 '비상장 버림'), 미국은 `quant/ingest/universe.py`의 `US_STOCKS`(티커 → CIK는 SEC `company_tickers.json`).
+- 호출 한도: OpenDART 하루 한도(약 2만 건)는 재무 백필·정정공시 대조와 **같은 `OPENDART_KEY`로 나눠 쓴다** — 한 실행의 기본 호출 상한 200(넘으면 `truncated`로 멈춤). SEC는 공정 접근 한도(초당 10건) 아래로 티커 사이 0.15초 쉰다.
+- 미래 데이터 금지: 접수 시각을 시·분까지 믿지 않고 `filed_at` = 접수일 현지 **23:59:59**(한국 rcept_dt의 Asia/Seoul, 미국 filingDate의 America/New_York). 그날 장중에 알았다고 치지 않으므로 신호·백테스트는 **다음 거래일부터** 쓴다.
+- 실행: `python -m quant.ingest.filings --days 3`(기간 = KST 오늘−(days−1)일 ~ 오늘, `--days` 1~89, `--markets KR,US` 기본 둘 다). 키가 없는 시장은 '키 없음 → 건너뜀' 한 줄만 쓰고 ingest_runs에도 남기지 않는다. `DATABASE_URL`이 없으면 저장 없이 건수만 확인한다. 시도한 시장이 모두 실패하면 종료 코드 1.
+- ingest_runs: source `opendart_filings`(한국)·`sec_filings`(미국), dataset `filings` — 매일 재무 수집의 `opendart`·`sec`와 **분리**한다(섞이면 상황판의 소스별 성공 판정이 끊긴다).
+- 상태 규칙: 비상장 버림만 있으면 `success`. `truncated`·잘못된 날짜(`dropped_bad_date`)·빈 제목(`dropped_no_title`)·CIK 없음(`no_cik`, 미국)이 하나라도 있으면 `partial`이고 error에 항목 이름과 건수만 적는다. 실패는 `failed`(OpenDART 상태 코드 또는 예외 종류 이름만). 한 시장 실패가 다른 시장을 막지 않는다.
+- 공개 로그·ingest_runs.error에는 건수·날짜·상태 코드·예외 종류 이름만 쓴다. 공시 제목·종목 코드·회사 이름·응답 본문·키·접속 문자열은 쓰지 않는다(마지막에 키 값으로 한 번 더 가린다).
+- **아직 매일 워크플로에 연결되지 않았다.** 매일 돌리려면 사람이 `.github/workflows/ingest.yml`에 `python -m quant.ingest.filings --days 3` 단계를 더한다(`quant/ingest/run.py`에는 끼우지 않았다).
+- **주의(상황판 필수 소스)**: 상황판의 필수 소스 목록(`lib/streak.ts` `REQUIRED_SOURCES_SQL`)은 완료 기록이 한 번이라도 있는 source를 모두 필수로 본다. 매일 워크플로에 연결하기 전에 `DATABASE_URL`을 넣고 수동 실행하면 `opendart_filings`·`sec_filings`가 '매일 안 도는 소스'가 되어 연속 성공 판정을 끊을 수 있다 → **연결 전에는 `DATABASE_URL` 없이(건수만) 돌리거나, 워크플로 연결과 함께 처음 저장한다.**
+
+## ECOS(한국은행)
+
+- 출처: 한국은행 ECOS Open API `StatisticSearch`(주소 형식 `…/StatisticSearch/{키}/json/kr/{시작번호}/{끝번호}/{통계표코드}/{주기}/{시작일}/{종료일}/{항목코드}`). 키 이름 `ECOS_API_KEY`(값은 비밀값에만). 코드 `quant/ingest/ecos.py`, 저장은 DB `macro_series` 표(source `ecos`, `store.upsert_macro`).
+- 계열(기존 FRED 계열 이름 `DEXKOUS` 등과 겹치지 않게 `KR_` 접두어). 통계표·항목 코드는 첫 실행의 계열별 건수로 확인한다(0건이 계속되면 코드를 의심):
+
+  | 계열 이름 | 통계표 | 주기 | 항목 | 내용 |
+  |---|---|---|---|---|
+  | KR_BASE_RATE | 722Y001 | 일(D) | 0101000 | 한국은행 기준금리 % |
+  | KR_KTB3Y | 817Y002 | 일(D) | 010200000 | 국고채 3년 % |
+  | KR_USDKRW | 731Y001 | 일(D) | 0000001 | 원/미국달러 매매기준율 |
+  | KR_CPI | 901Y009 | 월(M) | 0 | 소비자물가지수 총지수 |
+
+- 발표일 규칙(미래 데이터 금지, 고정 규칙이라 다시 받아도 같은 키): 일 계열은 `ref_date` = 기준일, `release_date` = 기준일 + 1일. 월 계열은 `ref_date` = 그 달 1일, `release_date` = 다음 달 1일 + 14일(보수적). 신호·백테스트는 `release_date` 기준으로만 쓴다.
+- 월 계열 기간 확장: 월 통계는 다음 달 중순쯤 나오므로 `--days`가 작아도 시작 달에서 `MONTHLY_LOOKBACK`(3)개월 앞의 달부터 다시 받는다(예: 2030-01-06~2030-01-15 → 202910~203001).
+- 실행: `python -m quant.ingest.ecos --days 10`(기간 = KST 오늘−(days−1)일 ~ 오늘, `--days` 1~4000 기본 10, `--series KR_BASE_RATE,KR_CPI`처럼 쉼표로 고르고 기본은 전체 — 모르는 이름·범위 밖 days는 종료 코드 2). `ECOS_API_KEY`가 없으면 '키 없음 → 건너뜀: ecos' 한 줄만 쓰고 호출·ingest_runs 기록 없이 종료 코드 0. `DATABASE_URL`이 없으면 저장 없이 건수만 확인한다('(저장 안 함)'). 출력 줄의 기간은 실제 요청한 기간(월 계열은 넓힌 기간)이다. 시도한 계열이 모두 실패하면 종료 코드 1.
+- ingest_runs: source `ecos`, dataset `macro:<계열 이름>`(계열마다 한 줄). 한 계열 실패가 다른 계열을 막지 않는다.
+- 상태 규칙: 실제 요청한 기간(월 계열은 넓힌 기간)에 행이 있고 버린 줄이 없으면 `success`. 호출 상한 잘림(`truncated`)·버린 줄(`dropped_bad_value`·`dropped_bad_date`·`dropped_future`)이 있거나 0건(`no_rows`)이면 `partial`이고 error에 항목 이름과 건수만 적는다. 실패는 `failed`(ECOS 응답 코드 예: `ecos INFO-100`, 그 밖은 예외 종류 이름만). `INFO-200`(해당 자료 없음)은 실패가 아니라 0건이다.
+- 영업일이 없는 기간(주말·공휴일만 든 짧은 기간)의 일 계열 0건은 partial(no_rows)로 남는다. 월 계열은 기간을 넓혀 받으므로 정상이면 0건이 되지 않는다.
+- 공개 로그·ingest_runs.error에는 계열 이름·건수·호출 수·기간·점검 항목·응답 코드·예외 종류 이름만 쓴다. 키가 URL 경로에 들어가므로 URL·HttpError 메시지·응답 본문·값은 쓰지 않는다(마지막에 비밀값으로 한 번 더 가린다).
+- **아직 매일 워크플로에 연결되지 않았다 — 사람이 `.github/workflows/ingest.yml`에 단계를 더한다**(예: `python -m quant.ingest.ecos --days 10`, `quant/ingest/run.py`에는 끼우지 않았다).
+- **주의(상황판 필수 소스)**: DB가 있는 상태로 한 번이라도 돌리면 ingest_runs에 ecos 기록이 생겨 데이터 상태 화면 1단계 연속 판정의 필수 소스가 되므로 매일 워크플로에 연결한 뒤 돌린다(연결 전에는 `DATABASE_URL` 없이 건수만 확인한다).
