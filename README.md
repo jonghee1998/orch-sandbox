@@ -69,6 +69,24 @@ Codex 판정은 `chatgpt-codex-connector[bot]`(id 199175422, type Bot)가 쓴 �
 
 상태는 계획 Issue 본문 끝의 `<!-- orch-state:v1 {...} -->` 마커에 저장됩니다. 상태를 쓰는 작업은 `orch-state-<repo>` concurrency 그룹으로 한 번에 하나만 실행됩니다.
 
+## 샘플 라이브러리 (src/)
+
+오케스트레이터 시험용 작은 함수 모음입니다.
+
+| 파일 | 함수 |
+| --- | --- |
+| `src/text.mjs` | `wordCount`·`charCount`·`topWords` |
+| `src/strings.mjs` | `slugify` |
+| `src/roles.mjs` | `roleLabel`·`canEdit` |
+| `src/auth/password.mjs` | `passwordStrength` |
+| `src/duration.mjs` | `parseDuration` |
+
+`parseDuration(text)`는 시간 길이 글을 분 단위 정수로 바꾸고, 알아볼 수 없으면 `null`을 돌려줍니다.
+
+- `'1시간 30분'` → `90`, `'90분'` → `90`, `'1h30m'` → `90`, `'90'` → `90`
+- `'1.5시간'` → `null`, `'1시간 반'` → `null`
+- 지원 단위는 시간/`h`, 분/`m` 뿐입니다. 소수·`반`·`1:30`·초·일은 지원하지 않습니다.
+
 ## 필요한 설정
 
 | Secret | 용도 |
