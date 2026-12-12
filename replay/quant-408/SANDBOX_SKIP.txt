@@ -1,0 +1,2 @@
+# 시험장에 npm 패키지가 없어 못 도는 테스트(원래 저장소 Quant-Auto-Trade에서는 npm ci 뒤에 돎). 재현 계획 스텝은 이 파일을 바꾸지 않는다.
+secret-boundary.test.mjs
