@@ -55,6 +55,17 @@ orch:go ─▶ Claude 구현 (orch/run-N-step-K) ─▶ PR → orch/run-N
 
 Codex 판정은 `chatgpt-codex-connector[bot]`(id 199175422, type Bot)가 쓴 마커만 믿고, 커밋 SHA가 현재 head와 같아야 합니다. 이전 커밋에 대한 PASS는 무시합니다.
 
+## 역할·권한
+
+권한은 `src/roles.mjs` 의 `can(role, action)` 한 곳에서 정하고, 표에 없는 역할·행동은 모두 거부합니다.
+
+| 행동 | admin (관리자) | editor (편집자) | viewer (열람자) |
+| --- | --- | --- | --- |
+| `read` 읽기 | O | O | O |
+| `edit` 편집 | O | O | X |
+| `delete` 삭제 | O | X | X |
+| `manageUsers` 사용자 관리 | O | X | X |
+
 ## 구성
 
 | 파일 | 역할 |
