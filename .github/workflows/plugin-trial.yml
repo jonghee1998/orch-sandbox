@@ -22,11 +22,13 @@ jobs:
           - { step: '1', arm: pyright-lsp, base: 8f7a631dea4e6492844d42937ff92d6caf1a2113, plugins: 'pyright-lsp@claude-plugins-official', lsp: py, uv: false, pw: false }
           - { step: '1', arm: serena, base: 8f7a631dea4e6492844d42937ff92d6caf1a2113, plugins: 'serena@claude-plugins-official', lsp: '', uv: true, pw: false }
           - { step: '1', arm: context7, base: 8f7a631dea4e6492844d42937ff92d6caf1a2113, plugins: 'context7@claude-plugins-official', lsp: '', uv: false, pw: false }
+          - { step: '1', arm: security-guidance, base: 8f7a631dea4e6492844d42937ff92d6caf1a2113, plugins: 'security-guidance@claude-plugins-official', lsp: '', uv: false, pw: false }
           - { step: '2', arm: plain-a, base: bca9db6de3f874aea3a12ad4a27f0691935f49aa, plugins: '', lsp: '', uv: false, pw: false }
           - { step: '2', arm: plain-b, base: bca9db6de3f874aea3a12ad4a27f0691935f49aa, plugins: '', lsp: '', uv: false, pw: false }
           - { step: '2', arm: typescript-lsp, base: bca9db6de3f874aea3a12ad4a27f0691935f49aa, plugins: 'typescript-lsp@claude-plugins-official', lsp: ts, uv: false, pw: false }
           - { step: '2', arm: playwright, base: bca9db6de3f874aea3a12ad4a27f0691935f49aa, plugins: 'playwright@claude-plugins-official', lsp: '', uv: false, pw: true }
           - { step: '2', arm: context7, base: bca9db6de3f874aea3a12ad4a27f0691935f49aa, plugins: 'context7@claude-plugins-official', lsp: '', uv: false, pw: false }
+          - { step: '2', arm: code-simplifier, base: bca9db6de3f874aea3a12ad4a27f0691935f49aa, plugins: 'code-simplifier@claude-plugins-official', lsp: '', uv: false, pw: false }
     env:
       WORK: ${{ github.workspace }}
     steps:
