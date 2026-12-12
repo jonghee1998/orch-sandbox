@@ -17,24 +17,10 @@ jobs:
       max-parallel: 5
       matrix:
         include:
-          - { step: '1', arm: plain-a, base: 8f7a631dea4e6492844d42937ff92d6caf1a2113, plugins: '', lsp: '', uv: false, pw: false, mkt: '', depth: 1 }
-          - { step: '1', arm: plain-b, base: 8f7a631dea4e6492844d42937ff92d6caf1a2113, plugins: '', lsp: '', uv: false, pw: false, mkt: '', depth: 1 }
-          - { step: '1', arm: pyright-lsp, base: 8f7a631dea4e6492844d42937ff92d6caf1a2113, plugins: 'pyright-lsp@claude-plugins-official', lsp: py, uv: false, pw: false, mkt: 'https://github.com/anthropics/claude-plugins-official.git', depth: 1 }
-          - { step: '1', arm: serena, base: 8f7a631dea4e6492844d42937ff92d6caf1a2113, plugins: 'serena@claude-plugins-official', lsp: '', uv: true, pw: false, mkt: 'https://github.com/anthropics/claude-plugins-official.git', depth: 1 }
-          - { step: '1', arm: context7, base: 8f7a631dea4e6492844d42937ff92d6caf1a2113, plugins: 'context7@claude-plugins-official', lsp: '', uv: false, pw: false, mkt: 'https://github.com/anthropics/claude-plugins-official.git', depth: 1 }
-          - { step: '1', arm: security-guidance, base: 8f7a631dea4e6492844d42937ff92d6caf1a2113, plugins: 'security-guidance@claude-plugins-official', lsp: '', uv: false, pw: false, mkt: 'https://github.com/anthropics/claude-plugins-official.git', depth: 1 }
-          - { step: '2', arm: plain-a, base: bca9db6de3f874aea3a12ad4a27f0691935f49aa, plugins: '', lsp: '', uv: false, pw: false, mkt: '', depth: 1 }
-          - { step: '2', arm: plain-b, base: bca9db6de3f874aea3a12ad4a27f0691935f49aa, plugins: '', lsp: '', uv: false, pw: false, mkt: '', depth: 1 }
-          - { step: '2', arm: typescript-lsp, base: bca9db6de3f874aea3a12ad4a27f0691935f49aa, plugins: 'typescript-lsp@claude-plugins-official', lsp: ts, uv: false, pw: false, mkt: 'https://github.com/anthropics/claude-plugins-official.git', depth: 1 }
-          - { step: '2', arm: playwright, base: bca9db6de3f874aea3a12ad4a27f0691935f49aa, plugins: 'playwright@claude-plugins-official', lsp: '', uv: false, pw: true, mkt: 'https://github.com/anthropics/claude-plugins-official.git', depth: 1 }
-          - { step: '2', arm: context7, base: bca9db6de3f874aea3a12ad4a27f0691935f49aa, plugins: 'context7@claude-plugins-official', lsp: '', uv: false, pw: false, mkt: 'https://github.com/anthropics/claude-plugins-official.git', depth: 1 }
-          - { step: '2', arm: code-simplifier, base: bca9db6de3f874aea3a12ad4a27f0691935f49aa, plugins: 'code-simplifier@claude-plugins-official', lsp: '', uv: false, pw: false, mkt: 'https://github.com/anthropics/claude-plugins-official.git', depth: 1 }
-          - { step: '2', arm: unslop, base: bca9db6de3f874aea3a12ad4a27f0691935f49aa, plugins: 'unslop@unslop-marketplace', lsp: '', uv: false, pw: false, mkt: 'https://github.com/MohamedAbdallah-14/unslop.git', depth: 1 }
-          - { step: '3', arm: plain-a, base: 223c056ae7dc0ed0a680f861563e268828d37a53, plugins: '', lsp: '', uv: false, pw: false, mkt: '', depth: 0 }
-          - { step: '3', arm: plain-b, base: 223c056ae7dc0ed0a680f861563e268828d37a53, plugins: '', lsp: '', uv: false, pw: false, mkt: '', depth: 0 }
-          - { step: '3', arm: unslop, base: 223c056ae7dc0ed0a680f861563e268828d37a53, plugins: 'unslop@unslop-marketplace', lsp: '', uv: false, pw: false, mkt: 'https://github.com/MohamedAbdallah-14/unslop.git', depth: 0 }
-    env:
-      WORK: ${{ github.workspace }}
+          - { step: '4', arm: plain-a, base: bca9db6de3f874aea3a12ad4a27f0691935f49aa, plugins: '', lsp: '', uv: false, pw: true, mkt: '', depth: 1 }
+          - { step: '4', arm: plain-b, base: bca9db6de3f874aea3a12ad4a27f0691935f49aa, plugins: '', lsp: '', uv: false, pw: true, mkt: '', depth: 1 }
+          - { step: '4', arm: playwright-a, base: bca9db6de3f874aea3a12ad4a27f0691935f49aa, plugins: 'playwright@claude-plugins-official', lsp: '', uv: false, pw: true, mkt: 'https://github.com/anthropics/claude-plugins-official.git', depth: 1 }
+          - { step: '4', arm: playwright-b, base: bca9db6de3f874aea3a12ad4a27f0691935f49aa, plugins: 'playwright@claude-plugins-official', lsp: '', uv: false, pw: true, mkt: 'https://github.com/anthropics/claude-plugins-official.git', depth: 1 }
     steps:
       - uses: actions/checkout@v4
         with: { path: _trial, persist-credentials: false }
@@ -83,7 +69,7 @@ jobs:
         if: always()
         run: python3 "$HOME/trial/measure.py" "${{ matrix.step }}" "${{ matrix.arm }}" "$RUNNER_TEMP/exec.jsonl" "$RUNNER_TEMP/out"
       - name: codeburn (기록 읽기만)
-        if: always() && matrix.arm == 'plain-a'
+        if: always() && matrix.arm == 'none'
         continue-on-error: true
         run: |
           echo "== codeburn optimize (적용 안 함)"; timeout 240 npx -y codeburn@0.9.28 optimize 2>&1 | tail -60 || true
@@ -107,7 +93,7 @@ jobs:
       - run: |
           git init -q .
           python3 "$HOME/trial/judge_prep.py" "$RUNNER_TEMP/art" "$GITHUB_WORKSPACE"
-          cp "$HOME/trial/prompt-1.md" task-1.md; cp "$HOME/trial/prompt-2.md" task-2.md; cp "$HOME/trial/prompt-3.md" task-3.md
+          cp "$HOME/trial/prompt-4.md" task-4.md
           for f in "$RUNNER_TEMP"/art/trial-*/result.json; do echo "TRIAL_RESULT $(cat "$f")"; done
           ls -la
       - name: Claude judge
