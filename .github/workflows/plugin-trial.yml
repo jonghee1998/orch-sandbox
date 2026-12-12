@@ -17,31 +17,36 @@ jobs:
       max-parallel: 5
       matrix:
         include:
-          - { step: '1', arm: plain-a, base: 8f7a631dea4e6492844d42937ff92d6caf1a2113, plugins: '', lsp: '', uv: false, pw: false }
-          - { step: '1', arm: plain-b, base: 8f7a631dea4e6492844d42937ff92d6caf1a2113, plugins: '', lsp: '', uv: false, pw: false }
-          - { step: '1', arm: pyright-lsp, base: 8f7a631dea4e6492844d42937ff92d6caf1a2113, plugins: 'pyright-lsp@claude-plugins-official', lsp: py, uv: false, pw: false }
-          - { step: '1', arm: serena, base: 8f7a631dea4e6492844d42937ff92d6caf1a2113, plugins: 'serena@claude-plugins-official', lsp: '', uv: true, pw: false }
-          - { step: '1', arm: context7, base: 8f7a631dea4e6492844d42937ff92d6caf1a2113, plugins: 'context7@claude-plugins-official', lsp: '', uv: false, pw: false }
-          - { step: '1', arm: security-guidance, base: 8f7a631dea4e6492844d42937ff92d6caf1a2113, plugins: 'security-guidance@claude-plugins-official', lsp: '', uv: false, pw: false }
-          - { step: '2', arm: plain-a, base: bca9db6de3f874aea3a12ad4a27f0691935f49aa, plugins: '', lsp: '', uv: false, pw: false }
-          - { step: '2', arm: plain-b, base: bca9db6de3f874aea3a12ad4a27f0691935f49aa, plugins: '', lsp: '', uv: false, pw: false }
-          - { step: '2', arm: typescript-lsp, base: bca9db6de3f874aea3a12ad4a27f0691935f49aa, plugins: 'typescript-lsp@claude-plugins-official', lsp: ts, uv: false, pw: false }
-          - { step: '2', arm: playwright, base: bca9db6de3f874aea3a12ad4a27f0691935f49aa, plugins: 'playwright@claude-plugins-official', lsp: '', uv: false, pw: true }
-          - { step: '2', arm: context7, base: bca9db6de3f874aea3a12ad4a27f0691935f49aa, plugins: 'context7@claude-plugins-official', lsp: '', uv: false, pw: false }
-          - { step: '2', arm: code-simplifier, base: bca9db6de3f874aea3a12ad4a27f0691935f49aa, plugins: 'code-simplifier@claude-plugins-official', lsp: '', uv: false, pw: false }
+          - { step: '1', arm: plain-a, base: 8f7a631dea4e6492844d42937ff92d6caf1a2113, plugins: '', lsp: '', uv: false, pw: false, mkt: '', depth: 1 }
+          - { step: '1', arm: plain-b, base: 8f7a631dea4e6492844d42937ff92d6caf1a2113, plugins: '', lsp: '', uv: false, pw: false, mkt: '', depth: 1 }
+          - { step: '1', arm: pyright-lsp, base: 8f7a631dea4e6492844d42937ff92d6caf1a2113, plugins: 'pyright-lsp@claude-plugins-official', lsp: py, uv: false, pw: false, mkt: 'https://github.com/anthropics/claude-plugins-official.git', depth: 1 }
+          - { step: '1', arm: serena, base: 8f7a631dea4e6492844d42937ff92d6caf1a2113, plugins: 'serena@claude-plugins-official', lsp: '', uv: true, pw: false, mkt: 'https://github.com/anthropics/claude-plugins-official.git', depth: 1 }
+          - { step: '1', arm: context7, base: 8f7a631dea4e6492844d42937ff92d6caf1a2113, plugins: 'context7@claude-plugins-official', lsp: '', uv: false, pw: false, mkt: 'https://github.com/anthropics/claude-plugins-official.git', depth: 1 }
+          - { step: '1', arm: security-guidance, base: 8f7a631dea4e6492844d42937ff92d6caf1a2113, plugins: 'security-guidance@claude-plugins-official', lsp: '', uv: false, pw: false, mkt: 'https://github.com/anthropics/claude-plugins-official.git', depth: 1 }
+          - { step: '2', arm: plain-a, base: bca9db6de3f874aea3a12ad4a27f0691935f49aa, plugins: '', lsp: '', uv: false, pw: false, mkt: '', depth: 1 }
+          - { step: '2', arm: plain-b, base: bca9db6de3f874aea3a12ad4a27f0691935f49aa, plugins: '', lsp: '', uv: false, pw: false, mkt: '', depth: 1 }
+          - { step: '2', arm: typescript-lsp, base: bca9db6de3f874aea3a12ad4a27f0691935f49aa, plugins: 'typescript-lsp@claude-plugins-official', lsp: ts, uv: false, pw: false, mkt: 'https://github.com/anthropics/claude-plugins-official.git', depth: 1 }
+          - { step: '2', arm: playwright, base: bca9db6de3f874aea3a12ad4a27f0691935f49aa, plugins: 'playwright@claude-plugins-official', lsp: '', uv: false, pw: true, mkt: 'https://github.com/anthropics/claude-plugins-official.git', depth: 1 }
+          - { step: '2', arm: context7, base: bca9db6de3f874aea3a12ad4a27f0691935f49aa, plugins: 'context7@claude-plugins-official', lsp: '', uv: false, pw: false, mkt: 'https://github.com/anthropics/claude-plugins-official.git', depth: 1 }
+          - { step: '2', arm: code-simplifier, base: bca9db6de3f874aea3a12ad4a27f0691935f49aa, plugins: 'code-simplifier@claude-plugins-official', lsp: '', uv: false, pw: false, mkt: 'https://github.com/anthropics/claude-plugins-official.git', depth: 1 }
+          - { step: '2', arm: unslop, base: bca9db6de3f874aea3a12ad4a27f0691935f49aa, plugins: 'unslop@unslop-marketplace', lsp: '', uv: false, pw: false, mkt: 'https://github.com/MohamedAbdallah-14/unslop.git', depth: 1 }
+          - { step: '3', arm: plain-a, base: 223c056ae7dc0ed0a680f861563e268828d37a53, plugins: '', lsp: '', uv: false, pw: false, mkt: '', depth: 0 }
+          - { step: '3', arm: plain-b, base: 223c056ae7dc0ed0a680f861563e268828d37a53, plugins: '', lsp: '', uv: false, pw: false, mkt: '', depth: 0 }
+          - { step: '3', arm: unslop, base: 223c056ae7dc0ed0a680f861563e268828d37a53, plugins: 'unslop@unslop-marketplace', lsp: '', uv: false, pw: false, mkt: 'https://github.com/MohamedAbdallah-14/unslop.git', depth: 0 }
     env:
       WORK: ${{ github.workspace }}
     steps:
       - uses: actions/checkout@v4
         with: { path: _trial, persist-credentials: false }
-      - run: mv _trial "$HOME/trial"
+      - run: mv _trial/trial "$HOME/trial"
       - uses: actions/checkout@v4
-        with: { repository: jonghee1998/Quant-Auto-Trade, ref: '${{ matrix.base }}', persist-credentials: false, fetch-depth: 1 }
+        with: { repository: jonghee1998/Quant-Auto-Trade, ref: '${{ matrix.base }}', persist-credentials: false, fetch-depth: '${{ matrix.depth }}' }
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm }
       - uses: actions/setup-python@v5
         with: { python-version: '3.12', cache: pip, cache-dependency-path: requirements.txt }
-      - run: python -m pip install -q -r requirements.txt && npm ci --no-audit --no-fund
+      - if: matrix.step != '3'
+        run: python -m pip install -q -r requirements.txt && npm ci --no-audit --no-fund
       - if: matrix.lsp == 'ts'
         run: npm i -g typescript-language-server typescript
       - if: matrix.lsp == 'py'
@@ -63,7 +68,7 @@ jobs:
           github_token: ${{ github.token }}
           prompt: ${{ steps.prompt.outputs.text }}
           plugins: ${{ matrix.plugins }}
-          plugin_marketplaces: ${{ matrix.plugins != '' && 'https://github.com/anthropics/claude-plugins-official.git' || '' }}
+          plugin_marketplaces: ${{ matrix.mkt }}
           claude_args: >-
             --max-turns 100 --model opus
             --allowedTools "Edit,Write,Read,Glob,Grep,LS,Skill,Task,Agent,LSP,mcp__plugin_context7_context7,mcp__plugin_serena_serena,mcp__plugin_playwright_playwright,Bash(npm:*),Bash(npx:*),Bash(node:*),Bash(python3:*),Bash(python:*),Bash(ls:*),Bash(cat:*),Bash(mkdir:*),Bash(git status:*),Bash(git diff:*),Bash(git log:*)"
@@ -95,13 +100,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: { path: _trial, persist-credentials: false }
-      - run: mv _trial "$HOME/trial"
+      - run: mv _trial/trial "$HOME/trial"
       - uses: actions/download-artifact@v4
         with: { path: '${{ runner.temp }}/art', pattern: 'trial-*' }
       - run: |
           git init -q .
           python3 "$HOME/trial/judge_prep.py" "$RUNNER_TEMP/art" "$GITHUB_WORKSPACE"
-          cp "$HOME/trial/prompt-1.md" task-1.md; cp "$HOME/trial/prompt-2.md" task-2.md
+          cp "$HOME/trial/prompt-1.md" task-1.md; cp "$HOME/trial/prompt-2.md" task-2.md; cp "$HOME/trial/prompt-3.md" task-3.md
           for f in "$RUNNER_TEMP"/art/trial-*/result.json; do echo "TRIAL_RESULT $(cat "$f")"; done
           ls -la
       - id: prompt

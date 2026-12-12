@@ -30,6 +30,13 @@ r.update(minutes=round((final.get("duration_ms") or 0)/60000, 1), turns=final.ge
          denied=sorted({d.get("tool_name") for d in (final.get("permission_denials") or [])}))
 r["tools"] = dict(tools.most_common())
 r["plugin_tool_calls"] = sum(n for k, n in tools.items() if k == "LSP" or str(k).startswith("mcp__"))
+import shutil
+for src, dst in ((".orch/SUMMARY.md", "summary.md"), (".orch/WRITE.md", "write.md")):
+    if os.path.exists(os.path.join(W, src)): shutil.copy(os.path.join(W, src), f"{out}/{dst}")
+r["wrote"] = sorted(x for x in ("summary.md", "write.md") if os.path.exists(f"{out}/{x}"))
+if step == "3":
+    _, stat = sh("git status --porcelain"); r["changed_files"] = len([l for l in stat.splitlines() if l.strip() and ".orch/" not in l])
+    json.dump(r, open(f"{out}/result.json", "w"), ensure_ascii=False); print("TRIAL_RESULT " + json.dumps(r, ensure_ascii=False)); sys.exit(0)
 # 2) 바뀐 것
 sh("git add -A")
 _, stat = sh("git diff --cached --shortstat")
