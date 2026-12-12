@@ -13,11 +13,20 @@ r = {"step": step, "arm": arm}
 # 1) 실행 기록
 tools = collections.Counter(); final = {}
 try:
-    msgs = json.load(open(exe))
+    raw = open(exe).read().strip()
+    try: msgs = json.loads(raw)
+    except Exception: msgs = [json.loads(l) for l in raw.splitlines() if l.strip().startswith("{")]
     for m in msgs:
+        if m.get("type") == "system" and m.get("subtype") == "init":
+            r["plugins_loaded"] = [x.get("name") if isinstance(x, dict) else x for x in (m.get("plugins") or [])]
+            r["mcp_servers"] = [x.get("name") + ":" + str(x.get("status")) for x in (m.get("mcp_servers") or []) if isinstance(x, dict)]
         if m.get("type") == "assistant":
             for c in (m.get("message", {}).get("content") or []):
-                if c.get("type") == "tool_use": tools[c.get("name")] += 1
+                if c.get("type") == "tool_use":
+                    n = c.get("name"); inp = c.get("input") or {}
+                    if n == "Skill": n = "Skill:" + str(inp.get("skill") or inp.get("command") or "")
+                    if n in ("Task", "Agent") and inp.get("subagent_type"): n = n + ":" + str(inp.get("subagent_type"))
+                    tools[n] += 1
         if m.get("type") == "result": final = m
 except Exception as e:
     r["exec_error"] = type(e).__name__
@@ -29,7 +38,7 @@ r.update(minutes=round((final.get("duration_ms") or 0)/60000, 1), turns=final.ge
          denials=len(final.get("permission_denials") or []),
          denied=sorted({d.get("tool_name") for d in (final.get("permission_denials") or [])}))
 r["tools"] = dict(tools.most_common())
-r["plugin_tool_calls"] = sum(n for k, n in tools.items() if k == "LSP" or str(k).startswith("mcp__"))
+r["plugin_tool_calls"] = sum(n for k, n in tools.items() if k == "LSP" or str(k).startswith("mcp__") or ":" in str(k) and not str(k).endswith(":general-purpose") and not str(k).endswith(":Explore"))
 import shutil
 for src, dst in ((".orch/SUMMARY.md", "summary.md"), (".orch/WRITE.md", "write.md")):
     if os.path.exists(os.path.join(W, src)): shutil.copy(os.path.join(W, src), f"{out}/{dst}")

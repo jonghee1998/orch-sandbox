@@ -62,25 +62,26 @@ jobs:
         id: claude
         continue-on-error: true
         timeout-minutes: 40
-        uses: anthropics/claude-code-action@v1
-        with:
-          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          github_token: ${{ github.token }}
-          prompt: ${{ steps.prompt.outputs.text }}
-          plugins: ${{ matrix.plugins }}
-          plugin_marketplaces: ${{ matrix.mkt }}
-          claude_args: >-
-            --max-turns 100 --model opus
-            --allowedTools "Edit,Write,Read,Glob,Grep,LS,Skill,Task,Agent,LSP,mcp__plugin_context7_context7,mcp__plugin_serena_serena,mcp__plugin_playwright_playwright,Bash(npm:*),Bash(npx:*),Bash(node:*),Bash(python3:*),Bash(python:*),Bash(ls:*),Bash(cat:*),Bash(mkdir:*),Bash(git status:*),Bash(git diff:*),Bash(git log:*)"
-            --disallowedTools "ScheduleWakeup,CronCreate"
         env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           BASH_DEFAULT_TIMEOUT_MS: '600000'
           BASH_MAX_TIMEOUT_MS: '900000'
+          PLUGINS: ${{ matrix.plugins }}
+          MKT: ${{ matrix.mkt }}
+        # push 이벤트는 claude-code-action이 받지 않아, 같은 CLI를 직접 돌린다(엔진과 같은 모델·도구 목록).
+        run: |
+          npm i -g @anthropic-ai/claude-code >/dev/null 2>&1; claude --version
+          if [ -n "$MKT" ]; then claude plugin marketplace add "$MKT" 2>&1 | tail -3; fi
+          for p in $PLUGINS; do claude plugin install "$p" -y 2>&1 | tail -3; done
+          claude plugin list 2>&1 | tail -10 || true
+          claude -p --output-format stream-json --verbose --max-turns 100 --model opus \
+            --allowedTools "Edit,Write,Read,Glob,Grep,LS,Skill,Task,Agent,LSP,mcp__plugin_context7_context7,mcp__plugin_serena_serena,mcp__plugin_playwright_playwright,Bash(npm:*),Bash(npx:*),Bash(node:*),Bash(python3:*),Bash(python:*),Bash(ls:*),Bash(cat:*),Bash(mkdir:*),Bash(git status:*),Bash(git diff:*),Bash(git log:*)" \
+            --disallowedTools "ScheduleWakeup,CronCreate" \
+            < "$HOME/trial/prompt-${{ matrix.step }}.md" > "$RUNNER_TEMP/exec.jsonl" 2> "$RUNNER_TEMP/claude.err" || echo "claude exit $?"
+          tail -c 1500 "$RUNNER_TEMP/claude.err"; echo; tail -n 1 "$RUNNER_TEMP/exec.jsonl" | head -c 1500; echo
       - name: measure
         if: always()
-        env:
-          EXEC: ${{ steps.claude.outputs.execution_file }}
-        run: python3 "$HOME/trial/measure.py" "${{ matrix.step }}" "${{ matrix.arm }}" "${EXEC:-$RUNNER_TEMP/claude-execution-output.json}" "$RUNNER_TEMP/out"
+        run: python3 "$HOME/trial/measure.py" "${{ matrix.step }}" "${{ matrix.arm }}" "$RUNNER_TEMP/exec.jsonl" "$RUNNER_TEMP/out"
       - name: codeburn (기록 읽기만)
         if: always() && matrix.arm == 'plain-a'
         continue-on-error: true
@@ -109,19 +110,16 @@ jobs:
           cp "$HOME/trial/prompt-1.md" task-1.md; cp "$HOME/trial/prompt-2.md" task-2.md; cp "$HOME/trial/prompt-3.md" task-3.md
           for f in "$RUNNER_TEMP"/art/trial-*/result.json; do echo "TRIAL_RESULT $(cat "$f")"; done
           ls -la
-      - id: prompt
-        run: |
-          { echo 'text<<PROMPT_EOF'; cat "$HOME/trial/judge-prompt.md"; echo 'PROMPT_EOF'; } >> "$GITHUB_OUTPUT"
       - name: Claude judge
         continue-on-error: true
-        uses: anthropics/claude-code-action@v1
-        with:
-          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          github_token: ${{ github.token }}
-          prompt: ${{ steps.prompt.outputs.text }}
-          claude_args: >-
-            --max-turns 60 --model opus
-            --allowedTools "Read,Glob,Grep,Write"
+        timeout-minutes: 30
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: |
+          npm i -g @anthropic-ai/claude-code >/dev/null 2>&1
+          claude -p --output-format json --max-turns 60 --model opus --allowedTools "Read,Glob,Grep,Write" \
+            < "$HOME/trial/judge-prompt.md" > "$RUNNER_TEMP/judge.json" 2> "$RUNNER_TEMP/judge.err" || echo "judge exit $?"
+          tail -c 800 "$RUNNER_TEMP/judge.err"; head -c 600 "$RUNNER_TEMP/judge.json"; echo
       - if: always()
         run: |
           echo "JUDGE_MAPPING $(cat "$RUNNER_TEMP/art/mapping.json" 2>/dev/null)"
