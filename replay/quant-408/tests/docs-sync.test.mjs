@@ -356,3 +356,58 @@ test('수집 연속 판정 문서·화면이 lib/streak.ts 상수와 맞다', as
   const page = read('app/data/page.tsx');
   for (const w of ['streakLabel(', '1단계 2주 연속', '미달(완료 기록 없음)', '최근 7일 수집 기록이 없어요.']) assert.ok(page.includes(w), w);
 });
+
+// ── '지표 최신 날짜(멈춤 점검)' 절 ↔ lib/macroFresh.ts 상수 ──
+const FRESH_HEADING = '## 지표 최신 날짜(멈춤 점검)';
+
+/** 절 제목 줄부터 다음 '## ' 줄 전까지. 없으면 null */
+function freshSection(doc) {
+  const lines = doc.split('\n');
+  const start = lines.findIndex((l) => l.trim() === FRESH_HEADING);
+  if (start < 0) return null;
+  let end = lines.length;
+  for (let i = start + 1; i < lines.length; i++) if (lines[i].startsWith('## ')) { end = i; break; }
+  return lines.slice(start, end).join('\n');
+}
+
+/** 절의 어긋난 점을 문구로 모은다(빈 배열이면 맞음). c = { FRESH_WINDOW_DAYS, FRESH_MIN_LIMIT_DAYS, FRESH_GAP_MULT } */
+function freshProblems(doc, c) {
+  const sec = freshSection(doc);
+  if (sec === null) return [`DATA_SOURCES.md: 절 없음 ${FRESH_HEADING}`];
+  const out = [];
+  for (const w of ['replay/quant-408/lib/macroFresh.ts', 'ref_date', '중앙값', '주기 모름', 'FRED', 'ECOS', '구리']) {
+    if (!sec.includes(w)) out.push(`낱말 없음 ${w}`);
+  }
+  const win = sec.match(/오늘\(KST\) − (\d+)일 ~ 오늘 \(FRESH_WINDOW_DAYS\)/);
+  if (!win) out.push('창 줄 없음');
+  else if (Number(win[1]) !== c.FRESH_WINDOW_DAYS) out.push(`창 ${win[1]} ≠ ${c.FRESH_WINDOW_DAYS}`);
+  const lim = sec.match(/> max\((\d+), (\d+) × 평소 간격\)일 \(FRESH_MIN_LIMIT_DAYS·FRESH_GAP_MULT/);
+  if (!lim) out.push('멈춤 줄 없음');
+  else {
+    if (Number(lim[1]) !== c.FRESH_MIN_LIMIT_DAYS) out.push(`하한 ${lim[1]} ≠ ${c.FRESH_MIN_LIMIT_DAYS}`);
+    if (Number(lim[2]) !== c.FRESH_GAP_MULT) out.push(`배수 ${lim[2]} ≠ ${c.FRESH_GAP_MULT}`);
+  }
+  // 1단계 연속 판정 절 바로 뒤에 있어야 한다
+  const at = doc.indexOf(FRESH_HEADING);
+  const prev = doc.lastIndexOf('\n## ', at - 2);
+  if (prev < 0 || !doc.slice(prev + 1).startsWith('## 수집 연속 판정')) out.push('수집 연속 판정 절 바로 뒤가 아님');
+  return out;
+}
+
+test('DATA_SOURCES.md: 지표 최신 날짜 절의 숫자가 lib/macroFresh.ts 상수와 같다', async () => {
+  const c = await import('../lib/macroFresh.ts');
+  const doc = read('docs/DATA_SOURCES.md');
+  const sec = freshSection(doc);
+  assert.ok(sec, '절이 있어야 한다');
+  for (const w of ['400', '14', '3 ×']) assert.ok(sec.includes(w), w);
+  assert.deepEqual(freshProblems(doc, c), []);
+});
+
+test('실패 (xvii): 상수가 바뀌거나 절이 없으면 잡힌다', async () => {
+  const c = await import('../lib/macroFresh.ts');
+  const doc = read('docs/DATA_SOURCES.md');
+  assert.deepEqual(freshProblems(doc, { ...c, FRESH_WINDOW_DAYS: 365 }), ['창 400 ≠ 365']);
+  assert.deepEqual(freshProblems(doc, { ...c, FRESH_MIN_LIMIT_DAYS: 7 }), ['하한 14 ≠ 7']);
+  assert.deepEqual(freshProblems(doc, { ...c, FRESH_GAP_MULT: 4 }), ['배수 3 ≠ 4']);
+  assert.deepEqual(freshProblems(doc.replace(FRESH_HEADING, '## 다른 절'), c), [`DATA_SOURCES.md: 절 없음 ${FRESH_HEADING}`]);
+});
