@@ -1,0 +1,170 @@
+{
+  "version": 1,
+  "setup": [
+    {
+      "id": "0.1",
+      "title": "목적·최종 목표",
+      "status": "done",
+      "note": "초보자가 AI를 자유자재로 쓰게 돕는 교육 사이트, 공개 가능하게",
+      "ref": "docs/PROJECT_PLAN.md"
+    },
+    {
+      "id": "0.2",
+      "title": "기술 스택·아키텍처",
+      "status": "done",
+      "note": "Next.js + Vercel, 레슨은 파일, 계정·진도는 Neon Postgres(로그인 전 브라우저 → 로그인 뒤 계정)"
+    },
+    {
+      "id": "0.3",
+      "title": "GitHub 저장소",
+      "status": "done",
+      "note": "공개 jonghee1998/ai-teaching"
+    },
+    {
+      "id": "0.4",
+      "title": "브랜치·권한·반영 정책",
+      "status": "done",
+      "note": "외부 PR 승인 필요, main 보호(삭제·강제 push 금지, 필수 검사 test·pii)"
+    },
+    {
+      "id": "0.5",
+      "title": "엔진·워크플로 설치",
+      "status": "done",
+      "note": "엔진 2.9.0(허브와 동일)"
+    },
+    {
+      "id": "0.6",
+      "title": "매뉴얼·개발 규칙",
+      "status": "done",
+      "note": "CLAUDE.md·AGENTS.md, 초보자 눈높이·실데이터 금지"
+    },
+    {
+      "id": "0.7",
+      "title": "Claude 구독 토큰",
+      "status": "done",
+      "note": "CLAUDE_CODE_OAUTH_TOKEN 등록"
+    },
+    {
+      "id": "0.8",
+      "title": "GitHub 작업 토큰",
+      "status": "done",
+      "note": "BOT_PAT 등록(ai-teaching 전용 토큰)"
+    },
+    {
+      "id": "0.9",
+      "title": "Codex 리뷰 연결",
+      "status": "done",
+      "note": "CODEX_AUTH_KEY 등록, Codex 코드리뷰 켬, codex-login 완료"
+    },
+    {
+      "id": "0.10",
+      "title": "Codex 사용량 인증",
+      "status": "na",
+      "note": "ai-orchestrator에서만 측정"
+    },
+    {
+      "id": "0.11",
+      "title": "프로젝트 스킬",
+      "status": "na",
+      "note": "필요할 때 계획별로 반영"
+    },
+    {
+      "id": "0.12",
+      "title": "CI·테스트·화면 테스트",
+      "status": "done",
+      "note": "타입·테스트·빌드·개인정보, 화면 테스트는 진행 단계 4에서"
+    },
+    {
+      "id": "0.13",
+      "title": "Vercel 배포",
+      "status": "na",
+      "note": "→ 진행 단계 5"
+    },
+    {
+      "id": "0.14",
+      "title": "외부 서비스 연결",
+      "status": "todo",
+      "note": "Neon Postgres(Vercel Marketplace) — 진행 단계 5에서 연결"
+    },
+    {
+      "id": "0.15",
+      "title": "모바일 알림",
+      "status": "na",
+      "note": "폰 알림 안 씀. 엔진 2.10.0에서 알림 코드 제거(2026-12-05)"
+    },
+    {
+      "id": "0.16",
+      "title": "통합 상황판 연결",
+      "status": "done",
+      "note": "상황판 ORCH_REPOS 등록, Orch-dashboard 토큰 권한 추가"
+    },
+    {
+      "id": "0.17",
+      "title": "스위치 초기화",
+      "status": "done",
+      "note": "상황판 '모두 맞추기'로 기존 프로젝트와 같게"
+    },
+    {
+      "id": "0.18",
+      "title": "보안 검증",
+      "status": "done",
+      "note": "개인정보 CI, 유료 API 금지 규칙"
+    },
+    {
+      "id": "0.19",
+      "title": "연결 판정",
+      "status": "done",
+      "note": "실행 #15 → PR #17 반영. 스위치 제어 확인은 건너뜀(사용자 결정, 다른 프로젝트와 같음)"
+    },
+    {
+      "id": "0.20",
+      "title": "개발 가능 상태",
+      "status": "done",
+      "note": "연결 판정 통과 후"
+    }
+  ],
+  "phases": [
+    {
+      "id": "1",
+      "title": "기본 환경",
+      "status": "done",
+      "note": "AI: 엔진·CI·문서 설치, 연결 판정 · 나: 저장소·비밀값·스위치·상황판 등록"
+    },
+    {
+      "id": "2",
+      "title": "레슨 양식·1~3모듈",
+      "status": "done",
+      "note": "AI: 레슨·용어·요금제 형식과 1~3모듈 13개 레슨(#19 → PR #29) · 나: 내용 검토"
+    },
+    {
+      "id": "3",
+      "title": "화면 시안",
+      "status": "done",
+      "note": "AI: PRODUCT·DESIGN 문서, 데스크톱·모바일 시안 스크린샷 · 나: 시안 검사"
+    },
+    {
+      "id": "4",
+      "title": "MVP 구현",
+      "status": "done",
+      "note": "AI: 회원가입·로그인·로그아웃·내 정보, 설문·내 AI 수정, 진단·레슨·퀴즈·용어사전·진도 저장(계정), 두 크기 화면 테스트 · 나: 결과 확인 — #45·#58·#91 저장소 반영, 의견 연결 정리. 운영 Neon 적용·공개는 PM_HANDOFF 공개 전 절차"
+    },
+    {
+      "id": "5",
+      "title": "배포·첫 사용자",
+      "status": "done",
+      "note": "AI: 배포·DB 설정 문서(docs/DEPLOY.md) · 나: Vercel 연결, Neon 연결(Marketplace), 친구에게 써 보게 하고 피드백 전달 — AI 몫(docs/DEPLOY.md·공개 전 눈 확인 목록) 완료. Vercel·Neon 연결·검증 환경 확인·첫 사용자 피드백은 사람 몫으로 남아 PM_HANDOFF 다음 할 일 0에서 이어 감(2026-12-07)"
+    },
+    {
+      "id": "6",
+      "title": "4~10모듈 확장",
+      "status": "done",
+      "note": "AI: 나머지 모듈·눌러 보는 다이어그램 · 나: 내용 검토 — 1~10장 형식 3 레슨·인터랙티브 블록 3종(#261) 반영, 눌러 보는 도식 진행 중 — 1~10장 형식 3·아이콘 도식 칸 detail(#266) 반영으로 AI 몫 완료(2026-12-07), 내용 검토는 사람 몫"
+    },
+    {
+      "id": "7",
+      "title": "공개 준비",
+      "status": "doing",
+      "note": "AI: 로그인 검토, 소개 페이지, 월 1회 내용 점검 루틴 · 나: 공개 결정"
+    }
+  ]
+}
