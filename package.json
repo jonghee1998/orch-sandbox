@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test \"test/**/*.test.mjs\" && node replay/run-tests.mjs"
+    "test": "node --test \"test/**/*.test.mjs\"",
+    "test:replay": "node replay/run-tests.mjs"
   }
 }

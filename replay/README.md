@@ -10,6 +10,6 @@
   quant/ingest(*.py, 소스 이름 참고용), 테스트가 읽는 quant/forecast 다섯 파일과 .github/workflows/kr-fund-backfill.yml(참고용, 시험장에서 돌지 않음),
   package.json·tsconfig.json·next.config.ts·AGENTS.md·CLAUDE.md. Python 테스트는 시험장에서 돌리지 않는다.
 - `run-tests.mjs` — 폴더마다 그 폴더를 작업 폴더로 삼아 원래 저장소의 `npm test`와 같은 명령을 돌린다.
-  npm 패키지가 없어 못 도는 테스트는 각 폴더의 `SANDBOX_SKIP.txt`에 있다. 시험장 `npm test`가 이것까지 부른다.
+  npm 패키지가 없어 못 도는 테스트는 각 폴더의 `SANDBOX_SKIP.txt`에 있다. 재현 계획을 돌릴 때만 `npm test`에 넣었고, 끝난 뒤에는 카나리 CI에 영향이 없도록 `npm run test:replay`로 따로 돌린다(다시 재현하려면 그동안만 `npm test`에 `&& node replay/run-tests.mjs`를 붙인다).
 
 시험장에는 TypeScript·Next.js·PostgreSQL이 없어서 원래 계획의 `npm run typecheck`·`npm run build`·DB 테스트는 재현하지 않는다.
