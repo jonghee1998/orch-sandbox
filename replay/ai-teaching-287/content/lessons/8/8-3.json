@@ -1,0 +1,236 @@
+{
+  "format": 3,
+  "id": "8-3",
+  "module": 8,
+  "title": "GitHub에 올리고 GitHub에서 열어 보기",
+  "learn": [
+    "내 페이지 폴더를 GitHub 저장소로 올리는 순서",
+    "Codespaces에서 내 페이지를 브라우저로 여는 법",
+    "내 컴퓨터에서 열 때와 GitHub에서 열 때 무엇이 다른지"
+  ],
+  "why": [
+    "8-2의 페이지는 지금 노트북 한 대에만 있어요. 노트북이 고장 나거나 다른 컴퓨터에서 이어 하려면 파일이 다른 곳에도 있어야 해요. 이 강의는 만든 코드를 GitHub에 올려서 쓰기로 했고(5-8), 이 레슨에서 그걸 내 페이지로 직접 해요."
+  ],
+  "sections": [
+    {
+      "title": "저장소 만들기와 업로드",
+      "paragraphs": [
+        "GitHub 저장소에 올려 두면 어느 컴퓨터에서든 파일을 꺼낼 수 있어요. 회사에서 고치고 싶은데 파일이 집 노트북에만 있는 일이 없어져요.",
+        "올리는 방법은 5-9에서 본 VS Code의 커밋과 push예요. 다음 레슨에서 고친 것을 다시 올릴 때도 같은 버튼을 써요.",
+        {
+          "type": "walkthrough",
+          "goal": "first-page 폴더를 GitHub 비공개 저장소 first-page로 올려요.",
+          "need": ["8-2에서 만든 first-page 폴더", "GitHub 계정(5-8)", "VS Code와 Git(5-7에서 설치)"],
+          "steps": [
+            {
+              "do": "VS Code로 first-page 폴더를 열고, 왼쪽 소스 제어 아이콘을 누른 뒤 '저장소 초기화(Initialize Repository)'를 눌러요(5-7).",
+              "see": "파일 목록의 index.html 옆에 U 표시가 붙어요. 아직 기록하지 않은 새 파일이라는 뜻이에요.",
+              "ifStuck": "이 버튼 대신 Git을 설치하라는 안내가 보이면 5-7의 Git 설치부터 해요."
+            },
+            {
+              "do": "메시지 칸에 '첫 화면'이라고 적고 커밋(Commit)을 눌러요.",
+              "see": "U 표시가 사라지고 바뀐 파일 목록이 비어요. 내 컴퓨터에 첫 저장 지점이 생긴 거예요.",
+              "ifStuck": "이름·이메일을 먼저 설정하라는 알림이 뜨면, 그 문구를 그대로 AI에게 붙여 설정 방법을 물어요."
+            },
+            {
+              "do": "Publish Branch 버튼을 누르고 브라우저에서 GitHub 로그인을 허락해요. 공개 여부를 묻는 목록에서 비공개(private)를 골라요(5-9).",
+              "see": "올리기가 끝나면 GitHub에서 저장소를 열 수 있다는 알림이 떠요.",
+              "ifStuck": "버튼이나 목록 이름이 다르면 TODO(확인 필요): VS Code 버전마다 달라요. VS Code 공식 안내의 GitHub 연결 문서에서 확인해요."
+            },
+            {
+              "do": "github.com에서 first-page 저장소를 열어요.",
+              "see": "index.html, 커밋 1개, Private 표시가 보여요."
+            }
+          ],
+          "done": "GitHub에 비공개 저장소 first-page가 있고, 안에 index.html과 '첫 화면' 커밋이 있어요."
+        },
+        { "type": "callout", "tone": "caution", "text": "버튼이 어려우면 GitHub 웹에서 비공개 저장소를 만들고 Add file → Upload files로 올려도 돼요(5-9 방법 ①). 8-4에서 고친 파일도 같은 방법으로 다시 올려요." }
+      ],
+      "terms": [
+        { "word": "저장소", "plain": "Git이 기록을 남기는 폴더 전체예요. GitHub에 올리면 같은 저장소가 GitHub에도 생겨요." },
+        { "word": "push(푸시)", "plain": "내 컴퓨터의 커밋을 GitHub 저장소로 올리는 일이에요. Publish Branch는 처음 한 번 하는 push예요." }
+      ]
+    },
+    {
+      "title": "Codespaces에서 실행",
+      "paragraphs": [
+        "저장소 화면에서 index.html을 누르면 꺾쇠 코드만 보여요. 저장소는 파일을 보관하는 곳이라 화면을 그려 주지 않아요.",
+        "그려진 화면은 Codespaces(5-9)에서 봐요. GitHub 컴퓨터에 작은 웹 서버를 켜고, 그 화면을 내 브라우저로 받아요.",
+        { "type": "diagram" },
+        {
+          "type": "walkthrough",
+          "goal": "GitHub의 컴퓨터에서 내 페이지를 띄워 내 브라우저로 봐요.",
+          "need": ["GitHub에 올린 first-page 저장소", "브라우저"],
+          "steps": [
+            {
+              "do": "first-page 저장소 화면의 초록색 Code 버튼 → Codespaces 탭 → Create codespace on main을 눌러요(5-9). main은 저장소의 기본 브랜치 이름이에요.",
+              "see": "새 탭에 브라우저판 VS Code가 열리고, 왼쪽에 index.html이 보여요.",
+              "ifStuck": "준비 중 화면이 한참 이어져도 기다려요. 처음 만들 때가 가장 오래 걸려요."
+            },
+            {
+              "do": "화면 아래 터미널 칸에 python3 -m http.server 8000을 치고 Enter를 눌러요. 끝의 8000은 화면을 내보내는 통로 번호(포트)예요.",
+              "see": "터미널에 8000번 포트로 서버를 켰다는 줄이 찍혀요.",
+              "ifStuck": "터미널 칸이 안 보이면 왼쪽 위 메뉴(≡) → Terminal → New Terminal로 열어요."
+            },
+            {
+              "do": "'브라우저에서 열기(Open in Browser)' 안내가 뜨면 눌러요.",
+              "see": "새 탭에 내 페이지가 떠요.",
+              "ifStuck": "안내를 놓쳤으면 터미널 칸 옆 포트(Ports) 탭에서 8000 줄의 주소를 열어요."
+            },
+            {
+              "do": "확인이 끝나면 터미널 칸에서 Ctrl+C를 눌러 서버를 끄고, github.com/codespaces 목록에서 이 Codespace를 지워요.",
+              "see": "목록에 first-page Codespace가 남아 있지 않아요.",
+              "ifStuck": "지우는 메뉴는 Codespace 줄 오른쪽 … 버튼 안에 있어요(Delete)."
+            }
+          ],
+          "done": "Codespace가 띄운 탭에서 내 페이지를 봤고, 서버는 끄고 다 쓴 Codespace는 지웠어요."
+        },
+        { "type": "callout", "tone": "remember", "text": "이때 페이지를 그려 보내는 건 내 노트북이 아니라 GitHub의 컴퓨터예요. 그래서 새 탭의 주소 칸도 file:이 아니라 GitHub 쪽 주소로 시작해요." }
+      ],
+      "diagram": {
+        "kind": "flow",
+        "caption": "내 폴더를 push하면 GitHub 저장소에 남고, Codespace가 그 파일로 화면을 그려 내 브라우저로 보내요",
+        "nodes": [
+          { "icon": "desktop", "label": "내 컴퓨터 폴더", "note": "first-page", "col": 0, "detail": "index.html이 든 first-page 폴더예요. push하기 전에는 이 노트북에만 있어서 다른 컴퓨터에서는 열 수 없어요." },
+          { "icon": "cloud-arrow-up", "label": "GitHub 저장소", "note": "push한 파일이 남아요", "col": 1, "detail": "push한 index.html과 커밋 기록이 그대로 보관돼요. 보관만 하는 곳이라 파일을 열면 그려진 화면이 아니라 코드 글자가 보여요." },
+          { "icon": "terminal-window", "label": "Codespace", "note": "GitHub 컴퓨터가 서버를 켜요", "col": 2, "detail": "GitHub의 컴퓨터가 저장소 파일을 꺼내 작은 웹 서버를 켜요. 내 노트북이 아니라 GitHub 쪽에서 돌아가는 컴퓨터예요." },
+          { "icon": "browser", "label": "내 브라우저 탭", "note": "그려진 화면을 받아요", "col": 3, "emphasis": true, "detail": "새 탭에 뜬 페이지는 노트북의 파일이 아니라 Codespace가 보낸 화면이에요. 서버를 끄고 새로고침하면 더는 열리지 않아요." }
+        ]
+      },
+      "terms": [
+        { "word": "Codespaces(코드스페이스)", "plain": "GitHub 쪽 컴퓨터에 저장소를 열고, 브라우저에서 VS Code처럼 쓰는 개발 환경이에요." },
+        { "word": "포트", "plain": "한 컴퓨터 안에서 여러 프로그램이 주고받는 통로를 구별하는 번호예요. 8000번 포트는 8000번 통로로 화면을 내보낸다는 뜻이에요." }
+      ]
+    },
+    {
+      "title": "로컬 실행과 GitHub 실행의 차이",
+      "paragraphs": [
+        "같은 페이지를 두 곳에서 열었는데 화면은 똑같아요. 그래도 파일이 어디 있고, 노트북을 끄면 어떻게 되는지는 달라요.",
+        {
+          "type": "table",
+          "head": ["비교", "내 컴퓨터(로컬)", "GitHub(저장소·Codespaces)"],
+          "rows": [
+            ["파일이 있는 곳", "노트북의 first-page 폴더", "GitHub 저장소(push한 커밋까지만)"],
+            ["화면을 그리는 곳", "내 브라우저가 파일을 바로 읽어요", "Codespace의 웹 서버가 그려 보내요"],
+            ["노트북을 끄면", "파일도 화면도 노트북과 함께 꺼져요", "저장소 파일은 그대로 남아요. 다른 컴퓨터에서 로그인해 다시 열어요"],
+            ["누가 열 수 있나", "이 컴퓨터를 쓰는 나만", "비공개 저장소와 Codespace 주소는 기본으로 로그인한 나만"],
+            ["고친 뒤", "저장하고 새로고침하면 바로 보여요", "커밋하고 push해야 GitHub에 반영돼요(8-4)"]
+          ]
+        },
+        { "type": "callout", "tone": "remember", "text": "GitHub에 올린 뒤에는 노트북을 꺼도 돼요. 파일은 GitHub에 남아 있고, 다른 컴퓨터에서 Codespace를 새로 열면 같은 화면을 볼 수 있어요." },
+        "GitHub 쪽은 편한 만큼 기다림과 사용량이 따라와요. 둘 중 무엇을 쓸지는 아래를 보고 골라요.",
+        {
+          "type": "proscons",
+          "pros": [
+            { "title": "노트북을 꺼도 남아요.", "body": "push한 파일은 GitHub 저장소에 그대로 있어요." },
+            { "title": "어느 컴퓨터에서든 이어 해요.", "body": "브라우저로 로그인하면 Codespace를 새로 열 수 있어요." }
+          ],
+          "cons": [
+            { "title": "켜질 때까지 기다려요.", "body": "Codespace를 만들고 여는 데 시간이 걸려요. 로컬은 파일을 두 번 누르면 끝이에요." },
+            { "title": "무료 사용량이 줄어요.", "body": "켜 둔 시간과 저장 공간만큼 줄어서, 다 쓰면 지워요(5-9)." },
+            { "title": "로그인 권한을 내줘요.", "body": "VS Code에 GitHub 로그인을 허락하면 내 저장소에 올릴 권한이 생겨요. 공용 PC에서는 끝나고 로그아웃해요." }
+          ],
+          "cost": [
+            { "label": "요금", "value": "무료 사용량 안이면 0원(한도는 GitHub 공식 안내 확인)" },
+            { "label": "대기 시간", "value": "Codespace가 켜질 때까지" },
+            { "label": "보안", "value": "비공개 저장소로 올리고, 공용 PC는 로그아웃" }
+          ]
+        },
+        "다만 두 곳 모두 남에게 보여 주는 주소는 아니에요. 친구에게 보여 주고 싶을 때 고르는 공개는 8-4 마지막 소제목에서 다뤄요."
+      ],
+      "terms": [
+        { "word": "로컬", "plain": "'내 컴퓨터'라는 뜻이에요. 로컬에서 연 페이지는 노트북을 끄면 함께 닫혀요." }
+      ]
+    },
+    {
+      "title": "조금 더: Codespaces에서 화면이 안 뜰 때",
+      "paragraphs": [
+        "올리고 서버까지 켰는데 화면이 비거나 폴더 목록만 보이기도 해요. 대개 GitHub에 있는 파일이 내 컴퓨터의 파일과 달라서예요.",
+        {
+          "type": "table",
+          "head": ["증상", "흔한 까닭", "고치는 법"],
+          "rows": [
+            ["폴더 목록만 보여요", "첫 화면 파일 이름이 index.html이 아니에요", "이름을 index.html로 바꿔 커밋하고 push해요"],
+            ["사진이 안 보여요", "HTML만 커밋하고 사진 파일은 커밋하지 않았어요", "사진 파일도 같은 폴더에 두고 커밋·push해요"],
+            ["사진이 안 보여요", "코드에 사진 위치가 C:/Users/… 같은 내 컴퓨터 폴더로 적혀 있어요", "index.html과 같은 폴더를 기준으로 '사진.jpg'처럼 적어요"],
+            ["고친 내용이 안 보여요", "push를 안 했거나, 예전에 만든 Codespace를 다시 열었어요", "push했는지 보고, Codespace 터미널에서 git pull로 새 커밋을 받아요"]
+          ]
+        },
+        "AI에게 물을 때는 증상과 함께 터미널 칸에 찍힌 줄을 그대로 붙여요. 서버는 요청마다 200(찾음)이나 404(못 찾음) 같은 숫자를 찍어서, 무엇을 못 찾았는지 알려 줘요."
+      ],
+      "levels": ["intermediate", "advanced"]
+    }
+  ],
+  "mistakes": [
+    { "title": "커밋만 하고 GitHub에 올렸다고 생각해요.", "body": "커밋은 내 컴퓨터에 남는 기록이에요. Publish Branch나 Sync Changes로 push해야 GitHub 저장소에 올라가요." },
+    { "title": "저장소 화면에서 index.html을 눌러 페이지를 보려고 해요.", "body": "저장소는 코드를 보여 줄 뿐이에요. 그려진 화면은 Codespace에서 서버를 켜고 브라우저로 열어요." },
+    { "title": "다 쓴 Codespace를 그대로 둬요.", "body": "멈춰 있어도 무료 사용량이 줄어요(5-9). 확인이 끝나면 github.com/codespaces 목록에서 지워요." }
+  ],
+  "practice": {
+    "steps": [
+      "올리기 전에 8-2의 index.html에 실제 이름·연락처가 없는지 봐요. 그다음 위 순서대로 first-page 폴더를 커밋하고 Publish Branch로 비공개 저장소에 올려요.",
+      "저장소에서 Codespace를 열고 python3 -m http.server 8000으로 페이지를 띄워요. 같은 페이지를 내 컴퓨터 브라우저로도 열어 두 탭을 나란히 둬요.",
+      "두 탭의 주소 칸 첫머리를 아래 프롬프트에 적어 보내 차이를 물어요. 끝나면 서버를 끄고 Codespace를 지워요."
+    ],
+    "prompt": "같은 웹페이지(index.html)를 두 곳에서 열었어.\n\n---\n① 내 컴퓨터에서 파일을 바로 열었을 때 주소 칸 첫머리: (적어요. 내 이름이 보이면 가려요)\n② GitHub Codespaces에서 python3 -m http.server 8000으로 열었을 때 주소 칸 첫머리: (적어요)\n---\n\n두 화면을 각각 어느 컴퓨터가 그려 보내는지, 내 노트북을 꺼도 다시 열 수 있는 쪽은 어디인지, 두 주소를 친구에게 보내면 열리는지 쉬운 말로 설명해 줘.",
+    "check": "두 탭의 글자가 같고, ①은 file:로, ②는 GitHub 쪽 주소로 시작하는지 봐요. 두 주소 모두 친구에게는 열리지 않는다는 답인지 위 표와 견줘요.",
+    "minPlan": "free",
+    "load": "heavy"
+  },
+  "quiz": [
+    {
+      "kind": "situation",
+      "q": "집 노트북으로 만든 first-page를 GitHub 비공개 저장소에 push해 뒀어요. 출장 중 노트북은 집에 두고 왔는데, 숙소 PC로 페이지 화면을 확인하고 싶어요. 어떻게 할까요?",
+      "choices": [
+        "노트북이 꺼져 있으면 파일을 꺼낼 수 없으니, 집에 가서 확인해요",
+        "숙소 PC 브라우저로 GitHub에 로그인해 Codespace를 열고, 서버를 켜서 확인해요",
+        "숙소 PC로 저장소 화면을 열고 index.html을 눌러 나오는 화면으로 확인해요"
+      ],
+      "answer": 1,
+      "why": "push한 파일은 GitHub에 있어서 노트북이 꺼져 있어도 다른 컴퓨터에서 Codespace로 열 수 있어요. 저장소에서 index.html을 누르는 방법이 그럴듯하지만, 저장소는 꺾쇠 코드를 보여 줄 뿐 화면을 그려 주지 않아요. 확인이 끝나면 숙소 PC에서 로그아웃해요."
+    },
+    {
+      "kind": "apply",
+      "q": "Codespace에서 서버를 켜고 연 페이지가 잘 보여요. 이 탭의 주소를 친구에게 보내면 어떻게 될까요?",
+      "choices": [
+        "친구도 같은 화면을 봐요. GitHub 쪽 주소라 누구나 열 수 있어요",
+        "기본으로 로그인한 나만 열 수 있는 주소라 친구는 못 열어요. 보여 주려면 8-4의 공개를 따로 골라요",
+        "친구가 GitHub에 가입만 하면 같은 주소로 열 수 있어요"
+      ],
+      "answer": 1,
+      "why": "Codespace가 열어 준 주소는 기본으로 그 Codespace를 만든 나만 볼 수 있어요. 'GitHub 쪽 주소라 누구나 연다'가 그럴듯하지만, 이 주소는 내 계정에 묶여 있어요. 서버를 끄거나 Codespace를 지우면 주소도 더는 열리지 않아요."
+    }
+  ],
+  "terms": ["repository", "commit", "push", "github", "codespaces", "port", "server", "local", "terminal", "branch", "url", "error-message"],
+  "updates": [
+    {
+      "date": "2026-12-05",
+      "level": "major",
+      "note": "형식 3 개편(진도 유지): 레슨을 '인터넷에 올리기: 파일을 맡기고 주소를 받아요'로 새로 썼어요. 끝낸 진도는 그대로예요.",
+      "summary": [
+        "레슨을 '인터넷에 올리기: 파일을 맡기고 주소를 받아요'로 새로 썼어요. 끝낸 진도는 그대로예요.",
+        "올리는 순서를 도식과 번호 단계로 보여 주고, 올리기 전에 뺄 것과 오류 화면을 읽는 법을 더했어요."
+      ]
+    },
+    {
+      "date": "2026-12-06",
+      "level": "major",
+      "note": "8장 개편(진도 유지): 레슨을 'GitHub에 올리고 GitHub에서 열어 보기'로 다시 썼어요. 끝낸 진도는 그대로예요.",
+      "summary": [
+        "레슨을 'GitHub에 올리고 GitHub에서 열어 보기'로 다시 썼어요. 끝낸 진도는 그대로예요.",
+        "호스팅에 올리는 대신, 페이지 폴더를 GitHub 비공개 저장소에 push하고 Codespaces에서 열어 봐요.",
+        "내 컴퓨터에서 열 때와 무엇이 다른지 표로 비교하고, 웹 주소 공개는 8-4의 선택으로 옮겼어요."
+      ]
+    },
+    {
+      "date": "2026-12-06",
+      "level": "minor",
+      "note": "올리기와 Codespaces에서 열기를 단계마다 성공 모습·막히면이 붙은 따라 하기로 바꾸고, GitHub에 두고 여는 방식의 좋은 점·조심할 점과 드는 것(요금·대기 시간·보안)을 더했어요. 체크는 두 문제로 줄였어요."
+    },
+    {
+      "date": "2026-12-07",
+      "level": "minor",
+      "note": "도식 칸을 누르면 자세한 설명이 보이게 했어요. 배우는 내용은 그대로예요."
+    }
+  ]
+}

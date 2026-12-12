@@ -1,0 +1,36 @@
+[
+  {
+    "ai": "chatgpt",
+    "plans": [
+      { "id": "free", "label": "무료", "paid": false, "desc": "돈을 내지 않고 쓰는 기본 요금제예요. 쓸 수 있는 양에 한도가 있어요." },
+      { "id": "go", "label": "Go TODO(확인 필요)", "paid": true, "desc": "무료보다 더 많이 쓸 수 있는 싼 유료 요금제예요. 고급 기능은 Plus부터예요." },
+      { "id": "plus", "label": "Plus", "paid": true, "desc": "Go보다 비싸고, 깊게 생각하는 모델·심층 리서치 같은 고급 기능을 써요." },
+      { "id": "pro", "label": "Pro", "paid": true, "desc": "돈을 내고 쓰는 유료 요금제예요. TODO(확인 필요)" },
+      { "id": "work", "label": "회사·학교 요금제(Team·Enterprise 등) TODO(확인 필요)", "paid": true, "desc": "회사나 학교에서 받아 쓰는 요금제예요. TODO(확인 필요)" },
+      { "id": "unknown", "label": "잘 모르겠음", "paid": false, "desc": "괜찮아요. 무료 요금제라고 보고 안내해 드려요. 나중에 바꿀 수 있어요." }
+    ]
+  },
+  {
+    "ai": "claude",
+    "plans": [
+      { "id": "free", "label": "무료", "paid": false, "desc": "돈을 내지 않고 쓰는 기본 요금제예요." },
+      { "id": "pro", "label": "Pro", "paid": true, "desc": "돈을 내고 쓰는 유료 요금제예요. TODO(확인 필요)" },
+      { "id": "max", "label": "Max", "paid": true, "desc": "돈을 내고 쓰는 유료 요금제예요. TODO(확인 필요)" },
+      { "id": "work", "label": "회사·학교 요금제(Team·Enterprise 등) TODO(확인 필요)", "paid": true, "desc": "회사나 학교에서 받아 쓰는 요금제예요. TODO(확인 필요)" },
+      { "id": "unknown", "label": "잘 모르겠음", "paid": false, "desc": "괜찮아요. 무료 요금제라고 보고 안내해 드려요. 나중에 바꿀 수 있어요." }
+    ]
+  },
+  {
+    "ai": "gemini",
+    "plans": [
+      { "id": "free", "label": "무료", "paid": false, "desc": "돈을 내지 않고 쓰는 기본 요금제예요." },
+      { "id": "ai-pro", "label": "Google AI Pro TODO(확인 필요)", "paid": true, "desc": "돈을 내고 쓰는 유료 요금제예요. TODO(확인 필요)" },
+      { "id": "ai-ultra", "label": "Google AI Ultra TODO(확인 필요)", "paid": true, "desc": "돈을 내고 쓰는 유료 요금제예요. TODO(확인 필요)" },
+      { "id": "unknown", "label": "잘 모르겠음", "paid": false, "desc": "괜찮아요. 무료 요금제라고 보고 안내해 드려요. 나중에 바꿀 수 있어요." }
+    ]
+  },
+  {
+    "ai": "none",
+    "plans": []
+  }
+]
