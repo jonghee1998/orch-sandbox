@@ -32,7 +32,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: { path: _trial, persist-credentials: false }
-      - run: mv _trial "$RUNNER_TEMP/trial"
+      - run: mv _trial "$HOME/trial"
       - uses: actions/checkout@v4
         with: { repository: jonghee1998/Quant-Auto-Trade, ref: '${{ matrix.base }}', persist-credentials: false, fetch-depth: 1 }
       - uses: actions/setup-node@v4
@@ -50,7 +50,7 @@ jobs:
         run: npx -y playwright install --with-deps chromium
       - id: prompt
         run: |
-          { echo 'text<<PROMPT_EOF'; cat "$RUNNER_TEMP/trial/prompt-${{ matrix.step }}.md"; echo 'PROMPT_EOF'; } >> "$GITHUB_OUTPUT"
+          { echo 'text<<PROMPT_EOF'; cat "$HOME/trial/prompt-${{ matrix.step }}.md"; echo 'PROMPT_EOF'; } >> "$GITHUB_OUTPUT"
       - name: Claude
         id: claude
         continue-on-error: true
@@ -73,7 +73,7 @@ jobs:
         if: always()
         env:
           EXEC: ${{ steps.claude.outputs.execution_file }}
-        run: python3 "$RUNNER_TEMP/trial/measure.py" "${{ matrix.step }}" "${{ matrix.arm }}" "${EXEC:-$RUNNER_TEMP/claude-execution-output.json}" "$RUNNER_TEMP/out"
+        run: python3 "$HOME/trial/measure.py" "${{ matrix.step }}" "${{ matrix.arm }}" "${EXEC:-$RUNNER_TEMP/claude-execution-output.json}" "$RUNNER_TEMP/out"
       - name: codeburn (기록 읽기만)
         if: always() && matrix.arm == 'plain-a'
         continue-on-error: true
@@ -93,18 +93,18 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: { path: _trial, persist-credentials: false }
-      - run: mv _trial "$RUNNER_TEMP/trial"
+      - run: mv _trial "$HOME/trial"
       - uses: actions/download-artifact@v4
         with: { path: '${{ runner.temp }}/art', pattern: 'trial-*' }
       - run: |
           git init -q .
-          python3 "$RUNNER_TEMP/trial/judge_prep.py" "$RUNNER_TEMP/art" "$GITHUB_WORKSPACE"
-          cp "$RUNNER_TEMP/trial/prompt-1.md" task-1.md; cp "$RUNNER_TEMP/trial/prompt-2.md" task-2.md
+          python3 "$HOME/trial/judge_prep.py" "$RUNNER_TEMP/art" "$GITHUB_WORKSPACE"
+          cp "$HOME/trial/prompt-1.md" task-1.md; cp "$HOME/trial/prompt-2.md" task-2.md
           for f in "$RUNNER_TEMP"/art/trial-*/result.json; do echo "TRIAL_RESULT $(cat "$f")"; done
           ls -la
       - id: prompt
         run: |
-          { echo 'text<<PROMPT_EOF'; cat "$RUNNER_TEMP/trial/judge-prompt.md"; echo 'PROMPT_EOF'; } >> "$GITHUB_OUTPUT"
+          { echo 'text<<PROMPT_EOF'; cat "$HOME/trial/judge-prompt.md"; echo 'PROMPT_EOF'; } >> "$GITHUB_OUTPUT"
       - name: Claude judge
         continue-on-error: true
         uses: anthropics/claude-code-action@v1
