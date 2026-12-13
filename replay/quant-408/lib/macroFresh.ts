@@ -10,13 +10,13 @@ export const FRESH_MIN_LIMIT_DAYS = 14;
 export const FRESH_GAP_MULT = 3;
 
 /**
- * 계열마다 한 행: series, source(ref_date가 가장 늦은 행), last_ref('YYYY-MM-DD'), points(창 안 서로 다른 ref_date 수),
+ * 계열마다 한 행: series, source(ref_date가 가장 늦은 행 — 같은 기준일에 source가 여럿이면 이름 오름차순 첫째, 발표일은 보지 않는다),last_ref('YYYY-MM-DD'), points(창 안 서로 다른 ref_date 수),
  * gap(창 안 이웃 ref_date 간 일수 차이의 중앙값, 점 2개 미만이면 null). $1 = KST 오늘 'YYYY-MM-DD'. ref_date > $1인 행은 뺀다.
  */
 export const MACRO_FRESH_SQL =
   'with d as (select distinct series, ref_date from macro_series where ref_date <= $1::date), ' +
   `w as (select series, ref_date - lag(ref_date) over (partition by series order by ref_date) as gap from d where ref_date >= $1::date - ${FRESH_WINDOW_DAYS}), ` +
-  's as (select distinct on (series) series, source from macro_series where ref_date <= $1::date order by series, ref_date desc, release_date desc), ' +
+  's as (select distinct on (series) series, source from macro_series where ref_date <= $1::date order by series, ref_date desc, source), ' +
   'l as (select series, max(ref_date)::text as last_ref from d group by series), ' +
   'p as (select series, count(*)::int as points, percentile_cont(0.5) within group (order by gap) as gap from w group by series) ' +
   'select l.series, s.source, l.last_ref, coalesce(p.points, 0) as points, p.gap from l join s on s.series = l.series ' +

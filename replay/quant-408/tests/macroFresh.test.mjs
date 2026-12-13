@@ -9,6 +9,8 @@ import {
 } from '../lib/macroFresh.ts';
 
 const TODAY = '2030-06-30';
+// DB 테스트(tests/db/70)의 조회 기준일: 400일 창 밖 점도 2030년대 안에 두려고 2031년으로 잡는다
+const DB_TODAY = '2031-06-30';
 const read = (p) => readFileSync(fileURLToPath(new URL(p, import.meta.url)), 'utf8');
 const squash = (s) => s.replace(/\s+/g, ' ').trim();
 const row = (series, last_ref, gap, extra = {}) => ({ series, source: 'fake', last_ref, points: gap === null ? 1 : '10', gap, ...extra });
@@ -103,6 +105,8 @@ test('buildMacroFresh: 멈춤 먼저 → series 순, 잘못된 last_ref는 버�
 
 test('MACRO_FRESH_SQL: value·release 판정 없음, $1만 쓰고 now() 없음', () => {
   assert.ok(!MACRO_FRESH_SQL.includes('value'));
+  assert.ok(!MACRO_FRESH_SQL.includes('release'), '발표일(release_date)은 어디에도(동률 처리 포함) 쓰지 않는다');
+  assert.ok(MACRO_FRESH_SQL.includes('order by series, ref_date desc, source)'), '같은 기준일 source 동률은 이름순으로 정한다');
   assert.ok(!/now\(\)/i.test(MACRO_FRESH_SQL));
   assert.ok(MACRO_FRESH_SQL.includes('$1') && !MACRO_FRESH_SQL.includes('$2'));
   assert.ok(MACRO_FRESH_SQL.includes(`- ${FRESH_WINDOW_DAYS})`), '창 일수가 상수와 같아야 한다');
@@ -112,7 +116,7 @@ test('MACRO_FRESH_SQL: value·release 판정 없음, $1만 쓰고 now() 없음',
 
 test('SQL 한 벌: tests/db/70 복사본이 상수 문장 전체와 같다', () => {
   const db = squash(read('./db/70_macro_fresh.test.sql'));
-  const q = sqlWithToday(MACRO_FRESH_SQL, TODAY);
+  const q = sqlWithToday(MACRO_FRESH_SQL, DB_TODAY);
   assert.ok(q.length > 300 && db.includes(q), 'MACRO_FRESH_SQL 복사본이 다르다');
 });
 
