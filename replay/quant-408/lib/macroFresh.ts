@@ -58,8 +58,8 @@ export function judgeFresh(row: MacroFreshRow, today: string): MacroFresh {
   const ageDays = dayNumber(today) - dayNumber(row.last_ref);
   const g = row.gap === null || row.gap === undefined ? NaN : Number(row.gap);
   const gapDays = Number.isFinite(g) ? g : null;
-  // 중앙값은 반올림하지 않는다(percentile_cont는 30.5 같은 반일 값을 낼 수 있다): 30.5 → 기준 91.5일, 92일이면 멈춤.
-  const limitDays = gapDays === null ? null : Math.max(FRESH_MIN_LIMIT_DAYS, FRESH_GAP_MULT * gapDays);
+  // 기준 = max(14, 3 × round(중앙값)): 중앙값을 먼저 반올림한 뒤 곱한다(30.5 → 31 → 93일). gapDays·cadence는 원래 중앙값.
+  const limitDays = gapDays === null ? null : Math.max(FRESH_MIN_LIMIT_DAYS, FRESH_GAP_MULT * Math.round(gapDays));
   return {
     series: row.series, source: row.source, lastRef: row.last_ref, ageDays,
     gapDays, limitDays, cadence: cadenceLabel(gapDays), stale: limitDays === null ? true : ageDays > limitDays,

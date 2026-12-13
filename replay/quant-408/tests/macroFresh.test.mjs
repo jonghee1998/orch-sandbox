@@ -51,24 +51,26 @@ test('judgeFresh 경계: gap 1 → 14/15일, gap 7 → 21/22일, gap 30 → 90/9
   }
 });
 
-test('judgeFresh: 반일 중앙값은 반올림하지 않는다(기준 = 3 × 중앙값 그대로)', () => {
-  // [gap, 멈춤 아닌 마지막 나이, 멈춤인 첫 나이, 기준]: 반올림하면 경계가 하루 밀리는 값들(x.5는 위로, x.4는 아래로)
-  for (const [gap, okAge, badAge, limit] of [
-    [30.5, 91, 92, 91.5], ['30.5', 91, 92, 91.5], [7.5, 22, 23, 22.5], [29.5, 88, 89, 88.5],
-    [6.4, 19, 20, 19.2], [4.5, 14, 15, 14], [4.7, 14, 15, 14.1], [1.5, 14, 15, 14],
+test('judgeFresh: 소수 중앙값은 먼저 반올림한 뒤 3배(기준 = max(14, 3 × round(gap)))', () => {
+  // [gap, 기준]: 기준 당일은 정상, 다음 날은 멈춤. x.5는 위로(Math.round), x.4는 아래로, 문자열도 같다.
+  for (const [gap, limit] of [
+    [30.5, 93], ['30.5', 93], [7.5, 24], ['7.5', 24], [29.5, 90], [30.4, 90], [6.4, 18], ['6.4', 18],
+    [6.5, 21], [4.5, 15], [4.7, 15], [4.4, 14], [1.5, 14], [2.5, 14], [0.5, 14], [45.5, 138], [365.5, 1098],
   ]) {
-    const ok = judgeFresh(row('FAKE_A', back(TODAY, okAge), gap), TODAY);
-    assert.ok(Math.abs(ok.limitDays - limit) < 1e-9, `gap ${gap}: 기준 ${limit}`);
-    assert.equal(ok.gapDays, Number(gap));
-    assert.equal(ok.stale, false, `gap ${gap}: ${okAge}일은 멈춤 아님`);
-    assert.equal(judgeFresh(row('FAKE_A', back(TODAY, badAge), gap), TODAY).stale, true, `gap ${gap}: ${badAge}일은 멈춤`);
+    const ok = judgeFresh(row('FAKE_A', back(TODAY, limit), gap), TODAY);
+    assert.equal(ok.limitDays, limit, `gap ${gap}: 기준 ${limit}`);
+    assert.ok(Number.isInteger(ok.limitDays), `gap ${gap}: 기준은 정수 일수`);
+    assert.equal(ok.gapDays, Number(gap), '원래 중앙값을 보존');
+    assert.equal(ok.cadence, cadenceLabel(Number(gap)), '주기 이름표는 원래 중앙값');
+    assert.equal(ok.stale, false, `gap ${gap}: ${limit}일은 멈춤 아님`);
+    assert.equal(judgeFresh(row('FAKE_A', back(TODAY, limit + 1), gap), TODAY).stale, true, `gap ${gap}: ${limit + 1}일은 멈춤`);
   }
 });
 
 test('judgeFresh: DB 문자열 숫자·gap null', () => {
   const s = judgeFresh(row('FAKE_A', TODAY, '7'), TODAY);
   assert.deepEqual(s, { series: 'FAKE_A', source: 'fake', lastRef: TODAY, ageDays: 0, gapDays: 7, limitDays: 21, cadence: '매주', stale: false });
-  assert.equal(judgeFresh(row('FAKE_A', TODAY, 4.4), TODAY).limitDays, 14); // 3×4.4=13.2 < 14
+  assert.equal(judgeFresh(row('FAKE_A', TODAY, 4.4), TODAY).limitDays, 14); // 3×round(4.4)=12 < 14
   for (const gap of [null, undefined]) {
     const n = judgeFresh(row('FAKE_A', TODAY, gap), TODAY);
     assert.equal(n.gapDays, null);

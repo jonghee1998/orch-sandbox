@@ -374,9 +374,18 @@ function macroFreshProblems(doc, { FRESH_WINDOW_DAYS, FRESH_MIN_LIMIT_DAYS, FRES
   }
   const win = sec.match(/오늘\(KST\) − (\d+)일 ~ 오늘/);
   if (!win || Number(win[1]) !== FRESH_WINDOW_DAYS) out.push(`창 일수가 FRESH_WINDOW_DAYS(${FRESH_WINDOW_DAYS})와 다르다`);
-  const lim = sec.match(/max\((\d+), (\d+) × 평소 간격\)/);
+  const lim = sec.match(/max\((\d+), (\d+) × round\(평소 간격\)\)/);
+  if (!lim) out.push('멈춤 공식 max(최소, 배수 × round(평소 간격)) 없음');
   if (!lim || Number(lim[1]) !== FRESH_MIN_LIMIT_DAYS) out.push(`최소 일수가 FRESH_MIN_LIMIT_DAYS(${FRESH_MIN_LIMIT_DAYS})와 다르다`);
   if (!lim || Number(lim[2]) !== FRESH_GAP_MULT) out.push(`배수가 FRESH_GAP_MULT(${FRESH_GAP_MULT})와 다르다`);
+  if (!sec.includes('먼저 정수 일로 반올림한 뒤 곱한다') || /반올림하지 않/.test(sec)) out.push('반올림 순서 설명(먼저 반올림한 뒤 곱함)이 없다');
+  // 예시 'X일 → R → 기준 L일'이 공식(먼저 반올림 → 곱함 → 최소값)과 맞는지
+  const ex = sec.match(/(\d+(?:\.\d+)?)일 → (\d+) → 기준 (\d+)일/);
+  if (!ex) out.push('반올림 예시(X일 → R → 기준 L일) 없음');
+  else {
+    const r = Math.round(Number(ex[1]));
+    if (Number(ex[2]) !== r || Number(ex[3]) !== Math.max(FRESH_MIN_LIMIT_DAYS, FRESH_GAP_MULT * r)) out.push('반올림 예시가 공식과 다르다');
+  }
   return out;
 }
 
@@ -388,9 +397,16 @@ test('지표 최신 날짜 문서 절이 lib/macroFresh.ts 상수와 맞다', as
 test('실패 (xvii): 지표 최신 날짜 절의 숫자가 상수와 다르거나 절이 없으면 잡힌다', async () => {
   const consts = await import('../lib/macroFresh.ts');
   const doc = read('docs/DATA_SOURCES.md');
-  const p = macroFreshProblems(doc.replace('max(14, 3 × 평소 간격)', 'max(15, 3 × 평소 간격)'), consts);
+  const p = macroFreshProblems(doc.replace('max(14, 3 × round(평소 간격))', 'max(15, 3 × round(평소 간격))'), consts);
   assert.ok(p.includes('최소 일수가 FRESH_MIN_LIMIT_DAYS(14)와 다르다'), p.join('\n'));
-  assert.deepEqual(macroFreshProblems(doc, { ...consts, FRESH_GAP_MULT: 4 }), ['배수가 FRESH_GAP_MULT(4)와 다르다']);
+  // 반올림이 빠진 공식·설명·틀린 예시도 잡는다
+  const noRound = macroFreshProblems(doc.replace('3 × round(평소 간격)', '3 × 평소 간격'), consts);
+  assert.ok(noRound.includes('멈춤 공식 max(최소, 배수 × round(평소 간격)) 없음'), noRound.join('\n'));
+  const noOrder = macroFreshProblems(doc.replace('먼저 정수 일로 반올림한 뒤 곱한다', '반올림하지 않는다'), consts);
+  assert.deepEqual(noOrder, ['반올림 순서 설명(먼저 반올림한 뒤 곱함)이 없다']);
+  assert.deepEqual(macroFreshProblems(doc.replace('30.5일 → 31 → 기준 93일', '30.5일 → 31 → 기준 92일'), consts), ['반올림 예시가 공식과 다르다']);
+  assert.deepEqual(macroFreshProblems(doc.replace('30.5일 → 31 → 기준 93일', '30.5일이면 기준 91.5일'), consts), ['반올림 예시(X일 → R → 기준 L일) 없음']);
+  assert.deepEqual(macroFreshProblems(doc, { ...consts, FRESH_GAP_MULT: 4 }), ['배수가 FRESH_GAP_MULT(4)와 다르다', '반올림 예시가 공식과 다르다']);
   assert.deepEqual(macroFreshProblems(doc, { ...consts, FRESH_WINDOW_DAYS: 365 }), ['창 일수가 FRESH_WINDOW_DAYS(365)와 다르다']);
   assert.deepEqual(macroFreshProblems(doc.replace('## 지표 최신 날짜(멈춤 점검)', '## 다른 절'), consts), ['절 제목 없음 ## 지표 최신 날짜(멈춤 점검)']);
 });
