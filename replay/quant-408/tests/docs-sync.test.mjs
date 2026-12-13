@@ -356,3 +356,40 @@ test('수집 연속 판정 문서·화면이 lib/streak.ts 상수와 맞다', as
   const page = read('app/data/page.tsx');
   for (const w of ['streakLabel(', '1단계 2주 연속', '미달(완료 기록 없음)', '최근 7일 수집 기록이 없어요.']) assert.ok(page.includes(w), w);
 });
+
+// ── docs/DATA_SOURCES.md '지표 최신 날짜(멈춤 점검)' 절 ↔ lib/macroFresh.ts 상수 ──
+const FRESH_HEADING = '## 지표 최신 날짜(멈춤 점검)';
+
+/** 절('## 지표 최신 날짜(멈춤 점검)' 줄부터 다음 '## ' 줄 전까지)의 어긋난 점. 빈 배열이면 맞음. */
+function freshProblems(docText, { FRESH_WINDOW_DAYS, FRESH_MIN_LIMIT_DAYS, FRESH_GAP_MULT }) {
+  const lines = docText.split('\n');
+  const start = lines.findIndex((l) => l.trim() === FRESH_HEADING);
+  if (start < 0) return [`DATA_SOURCES.md: 절 제목 없음 ${FRESH_HEADING}`];
+  let end = lines.length;
+  for (let i = start + 1; i < lines.length; i++) if (lines[i].startsWith('## ')) { end = i; break; }
+  const sec = lines.slice(start, end).join('\n');
+  const out = [];
+  for (const w of ['400', '14', '3 ×', 'replay/quant-408/lib/macroFresh.ts', '중앙값', 'ref_date', '주기 모름']) {
+    if (!sec.includes(w)) out.push(`DATA_SOURCES.md: 낱말 없음 ${w}`);
+  }
+  const win = sec.match(/오늘 − (\d+)일 ~ 오늘/);
+  if (!win || Number(win[1]) !== FRESH_WINDOW_DAYS) out.push(`DATA_SOURCES.md: 창 일수가 FRESH_WINDOW_DAYS(${FRESH_WINDOW_DAYS})와 다름`);
+  const lim = sec.match(/max\((\d+), (\d+) × 평소 간격\)/);
+  if (!lim || Number(lim[1]) !== FRESH_MIN_LIMIT_DAYS) out.push(`DATA_SOURCES.md: 최소 한도가 FRESH_MIN_LIMIT_DAYS(${FRESH_MIN_LIMIT_DAYS})와 다름`);
+  if (!lim || Number(lim[2]) !== FRESH_GAP_MULT) out.push(`DATA_SOURCES.md: 배수가 FRESH_GAP_MULT(${FRESH_GAP_MULT})와 다름`);
+  return out;
+}
+
+test('지표 최신 날짜 문서 절이 lib/macroFresh.ts 상수와 맞다', async () => {
+  const c = await import('../lib/macroFresh.ts');
+  assert.deepEqual(freshProblems(read('docs/DATA_SOURCES.md'), c), []);
+});
+
+test('실패 (xvii): 지표 최신 날짜 절의 숫자·제목이 상수와 다르면 잡힌다', async () => {
+  const c = await import('../lib/macroFresh.ts');
+  const doc = read('docs/DATA_SOURCES.md');
+  assert.ok(freshProblems(doc, { ...c, FRESH_WINDOW_DAYS: 365 }).some((x) => x.includes('FRESH_WINDOW_DAYS')));
+  assert.ok(freshProblems(doc, { ...c, FRESH_MIN_LIMIT_DAYS: 10 }).some((x) => x.includes('FRESH_MIN_LIMIT_DAYS')));
+  assert.ok(freshProblems(doc, { ...c, FRESH_GAP_MULT: 4 }).some((x) => x.includes('FRESH_GAP_MULT')));
+  assert.deepEqual(freshProblems(doc.replace(FRESH_HEADING, '## 다른 제목'), c), [`DATA_SOURCES.md: 절 제목 없음 ${FRESH_HEADING}`]);
+});
