@@ -1,0 +1,70 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { parseDuration, parseHms } from '../src/duration.mjs';
+
+const supported = [
+  ['1시간 30분', 90], ['1시간30분', 90], ['1 시간 30 분', 90], ['2시간', 120],
+  ['90분', 90], ['90 분', 90], ['0분', 0], ['1h30m', 90], ['1h 30m', 90],
+  ['1H30M', 90], ['2h', 120], ['45m', 45], ['0h0m', 0], ['1시간 30m', 90],
+  ['1시간 90분', 150], ['90', 90], ['0', 0], ['01h', 60], ['  1h30m  ', 90],
+  ['9999분', 9999],
+];
+
+const unsupported = [
+  null, undefined, 90, {}, '', '   ', 'abc', '시간', 'h', '-30분', '1.5시간',
+  '1.5h', '1시간 반', '1:30', '30초', '1일', '30분 1시간', '1h 2h', '1 30분',
+  '90분 정도', '１시간', '10000분', '1hour', '30min', '1'.repeat(51),
+];
+
+test('parseDuration: 지원하는 입력', () => {
+  for (const [input, expected] of supported) {
+    assert.equal(parseDuration(input), expected, JSON.stringify(input));
+  }
+});
+
+test('parseDuration: 지원 안 하는 입력은 null', () => {
+  for (const input of unsupported) {
+    assert.equal(parseDuration(input), null, String(input));
+  }
+});
+
+test('parseDuration: 같은 입력은 같은 결과', () => {
+  assert.equal(parseDuration('1h30m'), 90);
+  assert.equal(parseDuration('1h30m'), 90);
+});
+
+const hmsSupported = [
+  ['00:00:00', 0], ['0:00:00', 0], ['01:02:03', 3723], ['1:02:03', 3723],
+  ['00:59:59', 3599], ['23:59:59', 86399], ['24:00:00', 86400],
+  ['100:00:00', 360000], ['0001:00:00', 3600], ['9999:59:59', 35999999],
+  [' 01:02:03 ', 3723],
+];
+
+const hmsUnsupported = [
+  null, undefined, 3723, {}, '', '   ', 'abc', '1:30', '01:02', '00:60:00',
+  '00:00:60', '-1:00:00', '1:2:3', '01:02:3', '01:02:03.5', '01:02:03:04',
+  '10000:00:00', '01 : 02 : 03', '01-02-03', '１:02:03', '1h02m03s',
+  ' '.repeat(45) + '1:00:00',
+];
+
+test('parseHms: 지원하는 입력', () => {
+  for (const [input, expected] of hmsSupported) {
+    assert.equal(parseHms(input), expected, JSON.stringify(input));
+  }
+});
+
+test('parseHms: 지원 안 하는 입력은 null', () => {
+  for (const input of hmsUnsupported) {
+    assert.equal(parseHms(input), null, String(input));
+  }
+});
+
+test('parseHms: 길이 상한 경계(50자 허용, 51자 null)', () => {
+  assert.equal(parseHms(' '.repeat(43) + '1:00:00'), 3600);
+  assert.equal(parseHms(' '.repeat(44) + '1:00:00'), null);
+});
+
+test('parseHms: 같은 입력은 같은 결과', () => {
+  assert.equal(parseHms('01:02:03'), 3723);
+  assert.equal(parseHms('01:02:03'), 3723);
+});
