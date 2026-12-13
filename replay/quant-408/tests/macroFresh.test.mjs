@@ -1,0 +1,130 @@
+// 지표 최신 날짜·멈춤 판정(lib/macroFresh.ts). 가짜 계열(FAKE_)과 2030년대 고정 날짜만 쓴다(인터넷·DB 없음).
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import {
+  FRESH_WINDOW_DAYS, FRESH_MIN_LIMIT_DAYS, FRESH_GAP_MULT, MACRO_FRESH_SQL, macroSqlWithDate,
+  cadenceLabel, judgeFresh, buildMacroFresh,
+} from '../lib/macroFresh.ts';
+
+const read = (p) => readFileSync(fileURLToPath(new URL(p, import.meta.url)), 'utf8');
+const squash = (s) => s.replace(/\s+/g, ' ').trim();
+const TODAY = '2030-06-30';
+
+/** UTC 날짜 계산으로 today에서 n일 뺀 날 */
+const back = (today, n) => {
+  const [y, m, d] = today.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d - n)).toISOString().slice(0, 10);
+};
+const row = (series, last_ref, gap, extra = {}) => ({ series, source: 'fake', last_ref, points: '5', gap, ...extra });
+
+test('상수: 창 400일, 최소 14일, 간격 3배', () => {
+  assert.equal(FRESH_WINDOW_DAYS, 400);
+  assert.equal(FRESH_MIN_LIMIT_DAYS, 14);
+  assert.equal(FRESH_GAP_MULT, 3);
+});
+
+test('cadenceLabel 경계', () => {
+  assert.equal(cadenceLabel(null), '주기 모름');
+  assert.equal(cadenceLabel(1), '매일');
+  assert.equal(cadenceLabel(3), '매일');
+  assert.equal(cadenceLabel(3.5), '매주');
+  assert.equal(cadenceLabel(10), '매주');
+  assert.equal(cadenceLabel(10.5), '매달');
+  assert.equal(cadenceLabel(45), '매달');
+  assert.equal(cadenceLabel(46), '약 46일마다');
+  assert.equal(cadenceLabel(91.4), '약 91일마다');
+});
+
+test('judgeFresh 경계: gap 1 → 14/15일, gap 7 → 21/22일, gap 30 → 90/91일', () => {
+  for (const [gap, limit] of [[1, 14], [7, 21], [30, 90]]) {
+    const ok = judgeFresh(row('FAKE_A', back(TODAY, limit), gap), TODAY);
+    assert.equal(ok.ageDays, limit);
+    assert.equal(ok.limitDays, limit);
+    assert.equal(ok.stale, false, `gap ${gap}: ${limit}일은 멈춤 아님`);
+    const bad = judgeFresh(row('FAKE_A', back(TODAY, limit + 1), gap), TODAY);
+    assert.equal(bad.ageDays, limit + 1);
+    assert.equal(bad.stale, true, `gap ${gap}: ${limit + 1}일은 멈춤`);
+  }
+});
+
+test('judgeFresh: DB 문자열 숫자·반올림·gap null', () => {
+  const s = judgeFresh(row('FAKE_A', TODAY, '7'), TODAY);
+  assert.deepEqual(s, { series: 'FAKE_A', source: 'fake', lastRef: TODAY, ageDays: 0, gapDays: 7, limitDays: 21, cadence: '매주', stale: false });
+  assert.equal(judgeFresh(row('FAKE_A', TODAY, 30.5), TODAY).limitDays, 93); // round(30.5)=31
+  assert.equal(judgeFresh(row('FAKE_A', TODAY, 4.4), TODAY).limitDays, 14); // 3×4=12 < 14
+  for (const gap of [null, undefined]) {
+    const n = judgeFresh(row('FAKE_A', TODAY, gap), TODAY);
+    assert.equal(n.gapDays, null);
+    assert.equal(n.limitDays, null);
+    assert.equal(n.cadence, '주기 모름');
+    assert.equal(n.stale, true, '주기를 모르면 멈춤');
+  }
+});
+
+test('judgeFresh: 월 경계·윤년 나이 계산', () => {
+  assert.equal(judgeFresh(row('FAKE_A', '2030-01-31', 1), '2030-03-01').ageDays, 29);
+  assert.equal(judgeFresh(row('FAKE_A', '2032-02-28', 1), '2032-03-01').ageDays, 2); // 2032-02-29 있음
+  assert.equal(judgeFresh(row('FAKE_A', '2032-02-29', 1), '2032-03-01').ageDays, 1);
+  assert.equal(judgeFresh(row('FAKE_A', '2031-02-28', 1), '2031-03-01').ageDays, 1);
+  assert.equal(judgeFresh(row('FAKE_A', '2031-12-31', 1), '2032-01-01').ageDays, 1);
+  assert.equal(judgeFresh(row('FAKE_A', '2032-01-01', 1), '2033-01-01').ageDays, 366);
+});
+
+test('buildMacroFresh: 멈춤 먼저 → series 순, 잘못된 last_ref 버림', () => {
+  const rows = [
+    row('FAKE_W', back(TODAY, 3), 7),
+    row('FAKE_ONE', back(TODAY, 1), null),
+    row('FAKE_D', back(TODAY, 30), 1),
+    row('FAKE_B', back(TODAY, 1), 1),
+    row('FAKE_BAD1', '2030-6-30', 1),
+    row('FAKE_BAD2', null, 1),
+    row('FAKE_BAD3', '', 1),
+    row('FAKE_BAD4', '2030-06-30T00:00:00Z', 1),
+  ];
+  const out = buildMacroFresh(rows, TODAY);
+  assert.deepEqual(out.map((x) => [x.series, x.stale]), [
+    ['FAKE_D', true], ['FAKE_ONE', true], ['FAKE_B', false], ['FAKE_W', false],
+  ]);
+  assert.deepEqual(buildMacroFresh([], TODAY), []);
+});
+
+test('MACRO_FRESH_SQL: value를 읽지 않고 $1·창 상수만 쓴다', () => {
+  assert.ok(!/value/i.test(MACRO_FRESH_SQL), "문장에 'value'가 있으면 안 된다");
+  assert.ok(!/release_date/i.test(MACRO_FRESH_SQL), '발표일은 쓰지 않는다');
+  assert.ok(!/now\(\)|current_date/i.test(MACRO_FRESH_SQL));
+  assert.ok(MACRO_FRESH_SQL.includes('$1') && !MACRO_FRESH_SQL.includes('$2'));
+  assert.ok(MACRO_FRESH_SQL.includes(`- ${FRESH_WINDOW_DAYS})`));
+  assert.ok(/order by l\.series$/.test(MACRO_FRESH_SQL));
+});
+
+test('SQL 한 벌: tests/db/70_macro_fresh 복사본이 상수 문장 전체와 같다', () => {
+  const db = squash(read('./db/70_macro_fresh.test.sql'));
+  const q = macroSqlWithDate(MACRO_FRESH_SQL, TODAY);
+  assert.ok(q.length > 300 && !q.includes('$1'));
+  assert.ok(db.includes(q), 'MACRO_FRESH_SQL 복사본이 다르다');
+});
+
+test('lib/macroFresh.ts: 순수 모듈', () => {
+  const src = read('../lib/macroFresh.ts');
+  for (const bad of ['server-only', 'process.env', 'Date.now']) assert.ok(!src.includes(bad), bad);
+  assert.ok(!/^\s*import\s/m.test(src));
+});
+
+test('lib/status.ts: 상수를 그대로 실행하고 실패를 따로 받으며, 소스 이름표가 있다', () => {
+  const src = read('../lib/status.ts');
+  assert.ok(src.includes('sql.query(MACRO_FRESH_SQL, [today])'));
+  assert.ok(src.includes('buildMacroFresh(rows, today)'));
+  assert.ok(src.includes("console.error('getStatus: 지표 날짜 조회 실패', e instanceof Error ? e.name : 'unknown')"));
+  assert.ok(/macro: MacroFresh\[\] \| null/.test(src));
+  const rs = src.slice(src.indexOf('async function readStatus'));
+  assert.ok(!rs.includes('Date.now'), 'readStatus 안에서 Date.now를 부르면 안 된다');
+  assert.ok(/phase1, macro \}/.test(rs));
+  const names = src.slice(src.indexOf('const NAMES'), src.indexOf('};', src.indexOf('const NAMES')));
+  for (const [k, v] of [
+    ['westmetall', '구리 (Westmetall)'], ['opendart', '한국 재무 (OpenDART)'], ['ecos', '한국 경제 지표 (한국은행 ECOS)'],
+    ['opendart_filings', '한국 공시 목록 (OpenDART)'], ['sec_filings', '미국 공시 목록 (SEC)'],
+    ['tiingo', '미국 시세 (Tiingo)'], ['fred', '미국 경제 지표 (FRED)'],
+  ]) assert.ok(names.includes(`${k}: '${v}'`), k);
+});

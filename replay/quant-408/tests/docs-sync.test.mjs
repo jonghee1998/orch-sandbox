@@ -356,3 +356,41 @@ test('수집 연속 판정 문서·화면이 lib/streak.ts 상수와 맞다', as
   const page = read('app/data/page.tsx');
   for (const w of ['streakLabel(', '1단계 2주 연속', '미달(완료 기록 없음)', '최근 7일 수집 기록이 없어요.']) assert.ok(page.includes(w), w);
 });
+
+/** 원문에서 '## 지표 최신 날짜(멈춤 점검)' 절의 어긋난 점을 문구로 모은다. 빈 배열이면 맞음. */
+function macroFreshProblems(doc, { FRESH_WINDOW_DAYS, FRESH_MIN_LIMIT_DAYS, FRESH_GAP_MULT }) {
+  const heading = '## 지표 최신 날짜(멈춤 점검)';
+  const lines = doc.split('\n');
+  const start = lines.findIndex((l) => l.trim() === heading);
+  if (start < 0) return [`절 제목 없음 ${heading}`];
+  const prev = lines.slice(0, start).reverse().find((l) => l.startsWith('## '));
+  const out = [];
+  if (!prev || !prev.startsWith('## 수집 연속 판정')) out.push('수집 연속 판정 절 바로 뒤가 아니다');
+  let end = lines.length;
+  for (let i = start + 1; i < lines.length; i++) if (lines[i].startsWith('## ')) { end = i; break; }
+  const sec = lines.slice(start, end).join('\n');
+  for (const w of ['400', '14', '3 ×', 'replay/quant-408/lib/macroFresh.ts', '중앙값', 'ref_date', '주기 모름']) {
+    if (!sec.includes(w)) out.push(`낱말 없음 ${w}`);
+  }
+  const win = sec.match(/오늘\(KST\) − (\d+)일 ~ 오늘/);
+  if (!win || Number(win[1]) !== FRESH_WINDOW_DAYS) out.push(`창 일수가 FRESH_WINDOW_DAYS(${FRESH_WINDOW_DAYS})와 다르다`);
+  const lim = sec.match(/max\((\d+), (\d+) × 평소 간격\)/);
+  if (!lim || Number(lim[1]) !== FRESH_MIN_LIMIT_DAYS) out.push(`최소 일수가 FRESH_MIN_LIMIT_DAYS(${FRESH_MIN_LIMIT_DAYS})와 다르다`);
+  if (!lim || Number(lim[2]) !== FRESH_GAP_MULT) out.push(`배수가 FRESH_GAP_MULT(${FRESH_GAP_MULT})와 다르다`);
+  return out;
+}
+
+test('지표 최신 날짜 문서 절이 lib/macroFresh.ts 상수와 맞다', async () => {
+  const consts = await import('../lib/macroFresh.ts');
+  assert.deepEqual(macroFreshProblems(read('docs/DATA_SOURCES.md'), consts), []);
+});
+
+test('실패 (xvii): 지표 최신 날짜 절의 숫자가 상수와 다르거나 절이 없으면 잡힌다', async () => {
+  const consts = await import('../lib/macroFresh.ts');
+  const doc = read('docs/DATA_SOURCES.md');
+  const p = macroFreshProblems(doc.replace('max(14, 3 × 평소 간격)', 'max(15, 3 × 평소 간격)'), consts);
+  assert.ok(p.includes('최소 일수가 FRESH_MIN_LIMIT_DAYS(14)와 다르다'), p.join('\n'));
+  assert.deepEqual(macroFreshProblems(doc, { ...consts, FRESH_GAP_MULT: 4 }), ['배수가 FRESH_GAP_MULT(4)와 다르다']);
+  assert.deepEqual(macroFreshProblems(doc, { ...consts, FRESH_WINDOW_DAYS: 365 }), ['창 일수가 FRESH_WINDOW_DAYS(365)와 다르다']);
+  assert.deepEqual(macroFreshProblems(doc.replace('## 지표 최신 날짜(멈춤 점검)', '## 다른 절'), consts), ['절 제목 없음 ## 지표 최신 날짜(멈춤 점검)']);
+});
