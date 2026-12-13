@@ -11,6 +11,8 @@ import {
 const read = (p) => readFileSync(fileURLToPath(new URL(p, import.meta.url)), 'utf8');
 const squash = (s) => s.replace(/\s+/g, ' ').trim();
 const TODAY = '2030-06-30';
+/** tests/db/70_macro_fresh.test.sql 복사본의 기준일(400일 창 밖 행도 2030년대가 되도록 2031년) */
+const DB_TODAY = '2031-06-30';
 
 /** UTC 날짜 계산으로 today에서 n일 뺀 날 */
 const back = (today, n) => {
@@ -49,11 +51,24 @@ test('judgeFresh 경계: gap 1 → 14/15일, gap 7 → 21/22일, gap 30 → 90/9
   }
 });
 
-test('judgeFresh: DB 문자열 숫자·반올림·gap null', () => {
+test('judgeFresh: 반일 중앙값은 반올림하지 않는다(기준 = 3 × 중앙값 그대로)', () => {
+  // [gap, 멈춤 아닌 마지막 나이, 멈춤인 첫 나이, 기준]: 반올림하면 경계가 하루 밀리는 값들(x.5는 위로, x.4는 아래로)
+  for (const [gap, okAge, badAge, limit] of [
+    [30.5, 91, 92, 91.5], ['30.5', 91, 92, 91.5], [7.5, 22, 23, 22.5], [29.5, 88, 89, 88.5],
+    [6.4, 19, 20, 19.2], [4.5, 14, 15, 14], [4.7, 14, 15, 14.1], [1.5, 14, 15, 14],
+  ]) {
+    const ok = judgeFresh(row('FAKE_A', back(TODAY, okAge), gap), TODAY);
+    assert.ok(Math.abs(ok.limitDays - limit) < 1e-9, `gap ${gap}: 기준 ${limit}`);
+    assert.equal(ok.gapDays, Number(gap));
+    assert.equal(ok.stale, false, `gap ${gap}: ${okAge}일은 멈춤 아님`);
+    assert.equal(judgeFresh(row('FAKE_A', back(TODAY, badAge), gap), TODAY).stale, true, `gap ${gap}: ${badAge}일은 멈춤`);
+  }
+});
+
+test('judgeFresh: DB 문자열 숫자·gap null', () => {
   const s = judgeFresh(row('FAKE_A', TODAY, '7'), TODAY);
   assert.deepEqual(s, { series: 'FAKE_A', source: 'fake', lastRef: TODAY, ageDays: 0, gapDays: 7, limitDays: 21, cadence: '매주', stale: false });
-  assert.equal(judgeFresh(row('FAKE_A', TODAY, 30.5), TODAY).limitDays, 93); // round(30.5)=31
-  assert.equal(judgeFresh(row('FAKE_A', TODAY, 4.4), TODAY).limitDays, 14); // 3×4=12 < 14
+  assert.equal(judgeFresh(row('FAKE_A', TODAY, 4.4), TODAY).limitDays, 14); // 3×4.4=13.2 < 14
   for (const gap of [null, undefined]) {
     const n = judgeFresh(row('FAKE_A', TODAY, gap), TODAY);
     assert.equal(n.gapDays, null);
@@ -101,9 +116,27 @@ test('MACRO_FRESH_SQL: value를 읽지 않고 $1·창 상수만 쓴다', () => {
 
 test('SQL 한 벌: tests/db/70_macro_fresh 복사본이 상수 문장 전체와 같다', () => {
   const db = squash(read('./db/70_macro_fresh.test.sql'));
-  const q = macroSqlWithDate(MACRO_FRESH_SQL, TODAY);
+  const q = macroSqlWithDate(MACRO_FRESH_SQL, DB_TODAY);
   assert.ok(q.length > 300 && !q.includes('$1'));
   assert.ok(db.includes(q), 'MACRO_FRESH_SQL 복사본이 다르다');
+});
+
+test('테스트 날짜: DB·Node 테스트의 날짜 리터럴은 모두 2030년대', () => {
+  for (const p of ['./db/70_macro_fresh.test.sql', './macroFresh.test.mjs']) {
+    const days = read(p).match(/\b\d{4}-\d{1,2}-\d{1,2}\b/g) ?? [];
+    assert.ok(days.length > 10, p);
+    const bad = days.filter((d) => !d.startsWith('203'));
+    assert.deepEqual(bad, [], `${p}: 2030년대가 아닌 날짜`);
+  }
+});
+
+test('DB 테스트 검증문: NULL을 놓치는 <>·not between 단독 비교를 쓰지 않는다', () => {
+  const sql = read('./db/70_macro_fresh.test.sql');
+  const body = sql.slice(sql.indexOf('do $$'), sql.indexOf('end $$'));
+  assert.ok(!/<>|!=/.test(body), '<> 대신 is distinct from');
+  for (const m of body.matchAll(/\(select (\w+) from t70_fresh where series = '(\w+)'\) not between/g)) {
+    assert.ok(body.includes(`(select ${m[1]} from t70_fresh where series = '${m[2]}') is null`), `${m[2]}.${m[1]}: not between 앞에 is null 검사`);
+  }
 });
 
 test('lib/macroFresh.ts: 순수 모듈', () => {
