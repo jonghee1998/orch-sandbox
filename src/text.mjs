@@ -1,4 +1,4 @@
-// 메인 쪽 변경: 텍스트 유틸 (S9c 충돌 시험).
+// S9c: 오케스트레이터 시험용 텍스트 도구.
 
 /** Count words separated by whitespace. */
 export function wordCount(text) {
