@@ -1,4 +1,4 @@
-// Sample library used to exercise the orchestrator end to end.
+// S9c: 오케스트레이터 시험용 텍스트 도구.
 
 /** Count words separated by whitespace. */
 export function wordCount(text) {
