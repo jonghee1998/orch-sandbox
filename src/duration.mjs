@@ -1,4 +1,4 @@
-// 통합 브랜치 쪽 변경 1 (S13 레인 충돌 시험).
+// 통합 브랜치 쪽 변경 2 (S13 레인 충돌 시험).
 export function parseDuration(text) {
   if (typeof text !== 'string') return null;
   if (text.length > 50) return null;
