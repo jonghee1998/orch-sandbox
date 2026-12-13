@@ -79,13 +79,19 @@ Codex 판정은 `chatgpt-codex-connector[bot]`(id 199175422, type Bot)가 쓴 �
 | `src/strings.mjs` | `slugify` |
 | `src/roles.mjs` | `roleLabel`·`canEdit` |
 | `src/auth/password.mjs` | `passwordStrength` |
-| `src/duration.mjs` | `parseDuration` |
+| `src/duration.mjs` | `parseDuration`·`parseHms` |
 
 `parseDuration(text)`는 시간 길이 글을 분 단위 정수로 바꾸고, 알아볼 수 없으면 `null`을 돌려줍니다.
 
 - `'1시간 30분'` → `90`, `'90분'` → `90`, `'1h30m'` → `90`, `'90'` → `90`
 - `'1.5시간'` → `null`, `'1시간 반'` → `null`
 - 지원 단위는 시간/`h`, 분/`m` 뿐입니다. 소수·`반`·`1:30`·초·일은 지원하지 않습니다.
+
+`parseHms(text)`는 `시:분:초` 글을 초 단위 정수로 바꾸고, 알아볼 수 없으면 `null`을 돌려줍니다.
+
+- `'01:02:03'` → `3723`, `'24:00:00'` → `86400`
+- `'00:60:00'` → `null`, `'1:30'` → `null`
+- 시는 1~4자리이고 24 이상도 됩니다. 분·초는 두 자리 00~59입니다. 앞뒤 공백은 허용합니다.
 
 ## 필요한 설정
 
