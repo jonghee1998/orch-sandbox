@@ -1,4 +1,4 @@
-// Sample library used to exercise the orchestrator end to end.
+// 메인 쪽 변경: 텍스트 유틸 (S9c 충돌 시험).
 
 /** Count words separated by whitespace. */
 export function wordCount(text) {
