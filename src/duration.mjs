@@ -1,4 +1,4 @@
-/** 사람이 쓰는 시간 길이 글("1시간 30분", "90분", "1h30m")을 분 단위 정수로 바꾼다. 알아볼 수 없으면 null. */ // (S11)
+// 통합 브랜치 쪽 변경 1 (S11 레인 충돌 시험).
 export function parseDuration(text) {
   if (typeof text !== 'string') return null;
   if (text.length > 50) return null;
