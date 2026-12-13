@@ -9,3 +9,13 @@ export function parseDuration(text) {
   if (!m || (m[1] === undefined && m[2] === undefined)) return null;
   return Number(m[1] ?? 0) * 60 + Number(m[2] ?? 0);
 }
+
+export function parseHms(text) {
+  if (typeof text !== 'string') return null;
+  if (text.length > 50) return null;
+  const s = text.trim();
+  if (s === '') return null;
+  const m = /^(\d{1,4}):([0-5]\d):([0-5]\d)$/.exec(s);
+  if (!m) return null;
+  return Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]);
+}
