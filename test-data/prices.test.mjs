@@ -12,3 +12,4 @@ test(`데이터 테스트(퀀트 흉내, ${wait}초)`, { timeout: (wait + 60) * 
   assert.equal(average([1, "x", 3]), 2);
   assert.equal(average([]), null);
 });
+
