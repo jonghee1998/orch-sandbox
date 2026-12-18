@@ -1,4 +1,4 @@
 {
-  "lightTestPaths": ["src/ui/**", "test/ui-*.test.mjs", "docs/**", "*.md"],
+  "lightTestPaths": ["canary/**", "src/ui/**", "test/ui-*.test.mjs", "docs/**", "*.md"],
   "dataPaths": ["src/data/**", "test-data/**"]
 }
