@@ -90,7 +90,7 @@ async function weeklyLockWithLive(week: { capRaw: string; readings: WeekReading[
   const liveReading = liveWeekReading(live);
   const d = liveMemoDecision(liveReading, week.readings);
   // skip이 있어도 부른다(최신 확인 시각 등록·낡은 쓰기 뒤처리). 결과와 상관없이 화면 값·GET 응답은 같다. 실패는 다음 GET이 다시 쓴다(weekMemoSync).
-  if (d) await syncWeekMemo(d.reading, (x, ctx) => writeWeekMemo(x, process.env, undefined, { beforeWrite: ctx.beforeWrite }), { skip: d.skip });
+  if (d) await syncWeekMemo(d.reading, (x, ctx) => writeWeekMemo(x, process.env, undefined, { beforeWrite: ctx.beforeWrite, isOwn: ctx.isOwn }), { skip: d.skip });
   return weeklyLockView(week.capRaw, liveReading ? [...week.readings, liveReading] : week.readings);
 }
 

@@ -469,14 +469,23 @@ export { describe as describeGitHubError };
 
 // ---------------------------------------------------------------- Claude weekly lock (엔진 2.103.0, weeklyLock.ts)
 
-/** 잠금 %(허브 라벨)와 저장소별 사용량 메모(허브·시험장·등록된 저장소). 못 읽은 곳은 건너뜀. */
-export async function readWeeklyLock(repos: readonly string[], env: Env, f: Fetch = fetch): Promise<{ capRaw: string; readings: WeekReading[] }> {
+/**
+ * 잠금 %(허브 라벨)와 저장소별 사용량 메모(허브·시험장·등록된 저장소). 못 읽은 곳은 건너뜀.
+ * 2.104.6: 라벨 GET마다 제한 시간(기본 WEEK_MEMO_TIMEOUT_MS) — 응답 없는 GitHub 때문에 상황판 GET 전체가 멈추지 않게.
+ * 시간 초과·오류는 빈 값(못 읽음)이다. '메모 없음'으로 확정하지 않으므로 허브 메모 쓰기는 writeWeekMemo의 쓰기 직전 재조회가 다시 막는다.
+ */
+export async function readWeeklyLock(repos: readonly string[], env: Env, f: Fetch = fetch, opts: { timeoutMs?: number } = {}): Promise<{ capRaw: string; readings: WeekReading[] }> {
   const token = readToken(env);
   if (!token) return { capRaw: "", readings: [] };
   const all = [...new Set([HUB_REPO, SANDBOX_REPO, ...repos])];
-  const label = async (repo: string, name: string) => {
-    try { return ((await call(f, token, "GET", `/repos/${repo}/labels/${encodeURIComponent(name)}`)) as { description?: string } | null)?.description ?? ""; }
-    catch { return ""; }
+  const ms = opts.timeoutMs ?? weekTimeoutMs;
+  const label = async (repo: string, name: string): Promise<string> => {
+    try {
+      const r = await callTimed(f, token, "GET", `/repos/${repo}/labels/${encodeURIComponent(name)}`, ms);
+      if (r.status < 200 || r.status >= 300) return "";
+      const d = (JSON.parse(r.text) as { description?: unknown } | null)?.description;
+      return typeof d === "string" ? d : "";
+    } catch { return ""; }
   };
   const [capRaw, ...memos] = await Promise.all([label(HUB_REPO, WEEKLY_CAP_LABEL), ...all.map((r) => label(r, WEEKLY_MEMO_LABEL))]);
   return { capRaw: capRaw.trim(), readings: memos.map(parseWeekMemo).filter((r): r is WeekReading => !!r) };
@@ -504,6 +513,9 @@ export async function writeWeeklyCap(value: string, repos: readonly string[], en
 }
 
 export const WEEK_MEMO_TIMEOUT_MS = 8_000;
+let weekTimeoutMs = WEEK_MEMO_TIMEOUT_MS;
+/** 테스트용: 주간 잠금 라벨 읽기·메모 쓰기의 기본 제한 시간(null이면 WEEK_MEMO_TIMEOUT_MS로 되돌림). */
+export function setWeekMemoTimeoutForTest(ms: number | null): void { weekTimeoutMs = ms ?? WEEK_MEMO_TIMEOUT_MS; }
 
 /** 제한 시간이 있는 GitHub 호출(AbortController). 시간이 다 되면 중단하고 GitHubError(408)를 던진다. 본문 읽기까지 시간 안에. */
 async function callTimed(f: Fetch, token: string, method: string, path: string, ms: number, body?: unknown): Promise<{ status: number; text: string }> {
@@ -535,16 +547,18 @@ async function callTimed(f: Fetch, token: string, method: string, path: string, 
  * 상황판 실시간 확인 값을 허브 메모에 남긴다(엔진이 같은 값으로 판정하게).
  *   "written" — 실제로 썼다(PATCH, 라벨이 없으면 POST로 생성).
  *   "skipped" — 쓰기 직전에 다시 읽은 허브 메모가 더 새로워(확인 시각이 더 늦음, 또는 같은 시각의 같은 값) 보존했다.
+ *               같은 확인 시각의 다른 값도 보존한다(route.ts liveMemoDecision의 "newer"와 같은 규칙) — 단 opts.isOwn이
+ *               그 메모를 이 프로세스가 실제로 쓴 값이라고 하면(같은 시각에 나중에 등록된 실시간 값이 채택됨) 덮어쓴다.
  *   "failed"  — 쓰기 토큰 없음(호출 0회), 허브 상태 확인 불능(404 말고 오류·시간 초과, 200인데 description 없음·타입 틀림·
  *               JSON 예외, 비어 있지 않은데 형식이 틀린 메모 → 쓰기 0회), PATCH/POST 실패·시간 초과.
  * 404(라벨 없음)·빈 description(null 포함)·지난(초기화 시각이 지났거나 범위 밖) 메모는 '메모 없음'으로 보고 쓴다.
  * opts.beforeWrite: 재조회가 끝난 뒤 실제 PATCH 직전에 부른다. false면 쓰지 않고 "skipped"(호출자가 취소로 구분).
  * 보장 범위: 재조회와 PATCH 사이(수백 ms)에 엔진이 쓴 값은 덮을 수 있다 — GitHub 라벨에는 조건부 쓰기가 없어 완전한 원자성은 보장 못 한다.
  */
-export async function writeWeekMemo(r: WeekReading, env: Env, f: Fetch = fetch, opts: { timeoutMs?: number; beforeWrite?: () => boolean } = {}): Promise<"written" | "skipped" | "failed"> {
+export async function writeWeekMemo(r: WeekReading, env: Env, f: Fetch = fetch, opts: { timeoutMs?: number; beforeWrite?: () => boolean; isOwn?: (m: WeekReading) => boolean } = {}): Promise<"written" | "skipped" | "failed"> {
   const token = writeToken(env);
   if (!token) return "failed";
-  const ms = opts.timeoutMs ?? WEEK_MEMO_TIMEOUT_MS;
+  const ms = opts.timeoutMs ?? weekTimeoutMs;
   const path = `/repos/${HUB_REPO}/labels/${encodeURIComponent(WEEKLY_MEMO_LABEL)}`;
   const want = weekMemo(r);
   try {
@@ -561,7 +575,9 @@ export async function writeWeekMemo(r: WeekReading, env: Env, f: Fetch = fetch, 
         if (!m) return "failed"; // 잘리거나 잘못된 메모: 무엇이 들어 있는지 모르니 덮지 않는다
         if (pickWeekReading([m])) { // 지난 메모(초기화 시각이 지남 등)는 덮어쓴다
           const mt = Date.parse(m.checkedAt), rt = Date.parse(r.checkedAt);
-          if (mt > rt || (mt === rt && weekMemo(m) === want)) return "skipped";
+          if (mt > rt) return "skipped";
+          // 같은 확인 시각: 같은 값이면 이미 맞음, 다른 값이면 외부(엔진·다른 서버) 메모로 보고 보존 — 이 프로세스가 쓴 값만 덮는다.
+          if (mt === rt && (weekMemo(m) === want || !opts.isOwn?.(m))) return "skipped";
         }
       }
     }

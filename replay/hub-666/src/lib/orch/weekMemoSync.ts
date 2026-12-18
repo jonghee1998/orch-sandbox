@@ -8,6 +8,10 @@
 //     skip="same"은 이 프로세스가 실제로 쓴 적이 없거나 마지막 실제 쓰기가 같은 값으로 성공했을 때만 생략한다 —
 //     앞선 쓰기가 줄에 남아 있으면 판단을 그 쓰기들이 끝난 차례로 미룬다(실제로 시작한 쓰기만 기록에 남으므로).
 //   - write가 "skipped"(쓰기 직전 다시 읽은 허브 메모가 더 새로워 보존)를 돌려주면 done·마지막 실제 쓰기·시도 횟수는 그대로.
+//   - 생략 판단을 줄 차례로 미룬 skip="same" 쓰기에 '써야 하는' 같은 값 요청(skip 없음)이 합류하면 미룬 생략을 취소해 실제로 쓴다
+//     (요청 순서와 상관없이 그 값을 한 번 기록). 생략·stale로 이미 결정된 쓰기에는 합류하지 않는다.
+//   - write에 isOwn(m)을 넘긴다: 허브에서 다시 읽은 메모 m이 이 프로세스가 지금 확인 시각에 실제로 시작한 쓰기의 값인지.
+//     writeWeekMemo는 같은 확인 시각의 다른 값이 자기 값일 때만 덮고, 외부 값이면 보존한다.
 // 보장 범위: 한 서버 프로세스 안의 순서만 지킨다. 다른 인스턴스·엔진의 쓰기와는 원자적이지 않다(github.ts writeWeekMemo 참고).
 import type { WeekReading } from "./weeklyLock";
 
@@ -18,10 +22,12 @@ export type WeekMemoSyncOutcome = "written" | "reused" | "failed" | "stale" | "s
 /** write 결과: boolean(성공 여부) 또는 writeWeekMemo의 세 값. */
 export type WeekMemoWriteResult = boolean | "written" | "skipped" | "failed";
 /** write에 넘기는 도구: 실제 PATCH 직전에 beforeWrite()를 부르고 false면 쓰지 않는다. */
-export type WeekMemoWriteCtx = { beforeWrite: () => boolean };
+export type WeekMemoWriteCtx = { beforeWrite: () => boolean; isOwn: (m: WeekReading) => boolean };
 export type WeekMemoWrite = (r: WeekReading, ctx: WeekMemoWriteCtx) => Promise<WeekMemoWriteResult>;
 
-type Entry = { attempts: number; inflight: Promise<WeekMemoSyncOutcome> | null };
+/** defer: 줄 차례에 skip="same" 생략 여부를 다시 판단할지(써야 하는 요청이 합류하면 false). */
+type Job = { defer: boolean };
+type Entry = { attempts: number; inflight: Promise<WeekMemoSyncOutcome> | null; job: Job | null };
 /** 이 프로세스가 실제로 시작한 마지막 쓰기: ok는 진행 중이면 null, 끝나면 성공 여부(= lastIssued·lastOk). */
 type Issued = { r: WeekReading; t: number; key: string; ok: boolean | null };
 
@@ -29,12 +35,15 @@ let cur: number | null = null; // 지금 다루는 가장 새 실시간 값의 c
 let curKey: string | null = null; // cur에서 나중에 등록된(채택된) 값
 let entries = new Map<string, Entry>(); // cur 안에서 값별 시도 횟수·진행 중 쓰기
 let lastIssued: Issued | null = null;
+let own = new Set<string>(); // cur에서 이 프로세스가 실제로 시작한 쓰기의 `${checkedAt}|${값}`
 let pending = 0; // 줄에 들어갔지만 아직 끝나지 않은 쓰기 수
 let chain: Promise<unknown> = Promise.resolve();
 let epoch = 0; // resetWeekMemoSyncForTest 이전 쓰기가 새 상태를 건드리지 않게
 
 const keyOf = (r: WeekReading) => `${r.pct}|${Date.parse(r.resetsAt)}`;
 const sameValue = (a: WeekReading, b: WeekReading) => keyOf(a) === keyOf(b);
+const ownKey = (r: WeekReading) => `${Date.parse(r.checkedAt)}|${keyOf(r)}`;
+const isOwn = (m: WeekReading) => own.has(ownKey(m));
 /** skip="same" 생략 조건: 실제로 쓴 적 없음, 또는 마지막 실제 쓰기가 같은 값으로 성공. */
 const sameSatisfied = (r: WeekReading) => !lastIssued || (lastIssued.ok === true && sameValue(lastIssued.r, r));
 
@@ -57,11 +66,12 @@ export async function syncWeekMemo(r: WeekReading, write: WeekMemoWrite, opts: {
   if (cur === null || t > cur) {
     cur = t;
     entries = new Map(); // 이전 값의 쓰기는 chain에 남아 순서대로 끝난다(차례에서 stale)
+    own = new Set();
   }
   const key = keyOf(r);
   curKey = key; // 같은 checkedAt에서 다른 값이면 나중에 등록된 값을 채택
   let e = entries.get(key);
-  if (!e) { e = { attempts: 0, inflight: null }; entries.set(key, e); }
+  if (!e) { e = { attempts: 0, inflight: null, job: null }; entries.set(key, e); }
   // (나) 쓸 필요 판단
   if (opts.skip === "newer") {
     await awaitWeekMemoIdle();
@@ -73,7 +83,10 @@ export async function syncWeekMemo(r: WeekReading, write: WeekMemoWrite, opts: {
     return "skipped";
   }
   // (다) 같은 checkedAt·같은 값의 쓰기 규칙
-  if (e.inflight) return e.inflight;
+  if (e.inflight) {
+    if (!opts.skip && e.job) e.job.defer = false; // 써야 하는 요청이 합류: 미룬 생략을 취소
+    return e.inflight;
+  }
   if (lastIssued && lastIssued.ok === true && lastIssued.t === t && lastIssued.key === key) return "reused";
   if (e.attempts >= WEEK_MEMO_MAX_ATTEMPTS) return "failed";
   // (라) 쓰기 실행(한 줄로)
@@ -83,9 +96,13 @@ export async function syncWeekMemo(r: WeekReading, write: WeekMemoWrite, opts: {
   const myEpoch = epoch;
   const isCurrent = () => myEpoch === epoch && cur === t && curKey === key;
   const undoAttempt = () => { if (myEpoch === epoch && entry.attempts > 0) entry.attempts--; };
-  const run = chain.then(async (): Promise<WeekMemoSyncOutcome> => {
-    if (!isCurrent()) { undoAttempt(); return "stale"; }
-    if (deferSame && sameSatisfied(r)) { undoAttempt(); return "skipped"; } // 앞선 쓰기들이 끝난 뒤 다시 판단
+  const job: Job = { defer: deferSame };
+  // 쓰지 않기로 결정한 순간 합류 대상에서 뺀다 — 그 뒤 들어온 요청은 끝난 생략·stale에 합류하지 않고 새로 판단한다.
+  const detach = () => { if (myEpoch === epoch && entry.inflight === run) { entry.inflight = null; entry.job = null; } };
+  const run: Promise<WeekMemoSyncOutcome> = chain.then(async (): Promise<WeekMemoSyncOutcome> => {
+    if (!isCurrent()) { detach(); undoAttempt(); return "stale"; }
+    if (job.defer && sameSatisfied(r)) { detach(); undoAttempt(); return "skipped"; } // 앞선 쓰기들이 끝난 뒤 다시 판단
+    job.defer = false;
     let rec: Issued | null = null;
     let cancelled = false;
     const beforeWrite = () => {
@@ -93,10 +110,11 @@ export async function syncWeekMemo(r: WeekReading, write: WeekMemoWrite, opts: {
       if (!isCurrent()) { cancelled = true; return false; }
       rec = { r, t, key, ok: null };
       lastIssued = rec;
+      own.add(ownKey(r));
       return true;
     };
     let res: WeekMemoWriteResult;
-    try { res = await write(r, { beforeWrite }); } catch { res = false; }
+    try { res = await write(r, { beforeWrite, isOwn }); } catch { res = false; }
     if (cancelled && !rec) { undoAttempt(); return "stale"; }
     if (res === "skipped") { undoAttempt(); return "skipped"; } // 더 새 허브 메모 보존: 기록·횟수·done 그대로
     const ok = res === true || res === "written";
@@ -104,15 +122,17 @@ export async function syncWeekMemo(r: WeekReading, write: WeekMemoWrite, opts: {
     if (!rec && (typeof res === "boolean" || res === "written") && myEpoch === epoch) {
       rec = { r, t, key, ok: null };
       lastIssued = rec;
+      own.add(ownKey(r));
     }
     if (rec) (rec as Issued).ok = ok;
     return ok ? "written" : "failed";
   }).finally(() => {
     if (myEpoch !== epoch) return;
     pending--;
-    if (entry.inflight === run) entry.inflight = null;
+    if (entry.inflight === run) { entry.inflight = null; entry.job = null; }
   });
   entry.inflight = run;
+  entry.job = job;
   chain = run.catch(() => undefined);
   return run;
 }
@@ -136,6 +156,7 @@ export function resetWeekMemoSyncForTest(): void {
   curKey = null;
   entries = new Map();
   lastIssued = null;
+  own = new Set();
   pending = 0;
   chain = Promise.resolve();
 }
