@@ -697,3 +697,140 @@ test("실제 쓰기: 같은 checkedAt A·B·A / B·A·B를 마이크로태스크
     }
   }
 });
+
+// ---------------------------------------------------------------- 상한 직전 취소: 취소 확정과 선점 횟수 반환이 한 번에(Codex 수정 2회차)
+
+/** 실제 writeWeekMemo 에 isCurrent 엿보기: isCurrent 가 false 를 준 바로 그 순간 onCancel 을 부른다. */
+const realSpy = (h: ReturnType<typeof fakeHub>, onCancel: () => void): WeekMemoWrite =>
+  (x, ctx) => writeWeekMemo(x, ENV, h.f, { isCurrent: () => { const c = ctx.isCurrent(); if (!c) onCancel(); return c; } });
+const countOf = (h: ReturnType<typeof fakeHub>, method: string) => h.calls.filter((c) => c.method === method).length;
+const fail500 = () => new Response("{}", { status: 500 });
+async function until(cond: () => boolean) {
+  for (let i = 0; i < 200 && !cond(); i++) await flush();
+  assert.ok(cond(), "기다린 상태에 닿지 못함");
+}
+
+test("실제 쓰기: 상한 직전 취소(재조회 200·404, PATCH 뒤 POST 직전) 직후 같은 값 재등록 → 남은 세 번째 쓰기를 해서 written", async () => {
+  const A = rd(61, -1), B = rd(62, -1); // 같은 checkedAt, 다른 값
+  for (const where of ["reread200", "reread404", "post"] as const) {
+    for (const [x, y] of [[A, B], [B, A]]) {
+      for (const gap of [0, 1, 3, 8]) {
+        for (const lastFails of [false, true]) {
+          resetWeekMemoSyncForTest();
+          const name = `${where} ${x.pct}-${y.pct}-${x.pct} gap=${gap} lastFails=${lastFails}`;
+          const h = fakeHub(where === "reread200" ? weekMemo(rd(10, -10)) : undefined);
+          const gate = deferred<void>();
+          h.on = (m, n) => {
+            if (where === "post") {
+              if (m === "POST" && n <= 2) return fail500(); // 두 번: PATCH 404 → POST 500
+              if (m === "PATCH" && n === 3) return gate.promise; // 세 번째: PATCH 응답(404) 대기 중 y 등록 → POST 직전 취소
+              if (m === "POST" && n === 3 && lastFails) return fail500(); // 마지막 실제 시도의 POST
+              return undefined;
+            }
+            if (m === "PATCH" && n <= 2) return fail500(); // 두 번 실패
+            if (m === "GET" && n === 3) return gate.promise; // 세 번째: 다시 읽기 대기 중 y 등록 → PATCH 직전 취소
+            if (m === "PATCH" && n === 3 && lastFails) return fail500(); // 마지막 실제 시도
+            return undefined;
+          };
+          let p3: Promise<WeekMemoSyncOutcome> | undefined;
+          const w = realSpy(h, () => {
+            if (p3) return;
+            p3 = gap === 0 ? syncWeekMemo(x, w) : ticks(gap).then(() => syncWeekMemo(x, w)); // 취소 확정 바로 그 순간(또는 몇 틱 뒤) 같은 값 재등록
+          });
+          assert.equal(await syncWeekMemo(x, w), "failed", `${name}: 1번째 실제 실패`);
+          assert.equal(await syncWeekMemo(x, w), "failed", `${name}: 2번째 실제 실패`);
+          const before = { PATCH: countOf(h, "PATCH"), POST: countOf(h, "POST") };
+          const p1 = syncWeekMemo(x, w); // 세 번째 시도(선점)
+          await until(() => h.calls.length === (where === "post" ? 8 : 5)); // 게이트에 닿음
+          const p2 = syncWeekMemo(y, w);
+          gate.resolve();
+          const r1 = await p1;
+          const r2 = await p2;
+          await until(() => !!p3);
+          const r3 = await p3!;
+          await awaitWeekMemoIdle();
+          assert.ok(r1 === "stale" || r1 === "skipped", `${name}: 취소된 세 번째 예약은 쓰지 않음 (${r1})`);
+          assert.equal(r2, "stale", `${name}: 가운데 값은 최신이 아님`);
+          const addPatch = countOf(h, "PATCH") - before.PATCH, addPost = countOf(h, "POST") - before.POST;
+          if (where === "reread200") assert.deepEqual([addPatch, addPost], [1, 0], `${name}: 추가 PATCH 1·POST 0`);
+          if (where === "reread404") assert.deepEqual([addPatch, addPost], [1, lastFails ? 0 : 1], `${name}: 추가 PATCH 1(404 → POST 1, 마지막 실패면 500 → POST 0)`);
+          if (where === "post") assert.deepEqual([addPatch, addPost], [2, 1], `${name}: 취소된 시도의 PATCH(404) + 마지막 시도 PATCH 1·POST 1, 취소된 시도의 POST 0`);
+          assert.ok(!h.written.includes(weekMemo(y)), `${name}: 가운데 값 쓰기 0회`);
+          if (!lastFails) {
+            assert.equal(r3, "written", `${name}: 마지막 요청이 남은 세 번째 쓰기를 함`);
+            assert.equal(h.memo, weekMemo(x), `${name}: 최종 메모 = 마지막에 부른 값`);
+            assert.equal(await syncWeekMemo(x, w), "reused", `${name}: 그 뒤엔 재사용`);
+          } else {
+            assert.equal(r3, "failed", `${name}: 마지막 실제 시도도 실패`);
+            const n = h.calls.length;
+            assert.equal(await syncWeekMemo(x, w), "failed", `${name}: 실제 시도 3회 → 상한`);
+            assert.equal(h.calls.length, n, `${name}: 상한 뒤 추가 호출 0회(횟수 이중 반환 없음)`);
+          }
+        }
+      }
+    }
+  }
+});
+
+test("실제 쓰기: 상한 직전 실행 전 stale 취소 직후 같은 값 재등록 → written, 실제 시도 3회 뒤엔 failed", async () => {
+  const A = rd(61, -1), B = rd(62, -1), X = rd(63, -1); // 모두 같은 checkedAt
+  // (a) 실행 직전 stale 취소: 앞선 X 가 다시 읽기에서 멈춘 동안 A 세 번째 예약 → B 등록 → X·A 예약 취소 → A 재등록
+  for (const [x, y] of [[A, B], [B, A]]) {
+    resetWeekMemoSyncForTest();
+    const h = fakeHub(weekMemo(rd(10, -10)));
+    const gate = deferred<void>();
+    h.on = (m, n) => (m === "PATCH" && n <= 2 ? fail500() : m === "GET" && n === 3 ? gate.promise : undefined);
+    assert.equal(await syncWeekMemo(x, real(h)), "failed");
+    assert.equal(await syncWeekMemo(x, real(h)), "failed");
+    const pX = syncWeekMemo(X, real(h));
+    await until(() => h.calls.length === 5);
+    const p1 = syncWeekMemo(x, real(h)); // 예약(선점)
+    const p2 = syncWeekMemo(y, real(h));
+    gate.resolve();
+    const r1 = await p1;
+    const p3 = syncWeekMemo(x, real(h)); // 취소 확정 직후
+    assert.deepEqual([await pX, r1, await p2], ["stale", "stale", "stale"]);
+    assert.equal(await p3, "written", `${x.pct}: 남은 세 번째 쓰기`);
+    assert.equal(h.memo, weekMemo(x));
+    assert.equal(countOf(h, "PATCH"), 3, "실제 PATCH 는 x 의 3회뿐");
+  }
+  // (b) 연속 취소: 남은 시도 1회에서 취소·재등록을 두 번 거듭해도 반환은 매번 한 번 — 실제 시도 합계 3회
+  for (const lastFails of [false, true]) {
+    for (const [x, y] of [[A, B], [B, A]]) {
+      resetWeekMemoSyncForTest();
+      const name = `연속 취소 ${x.pct}-${y.pct} lastFails=${lastFails}`;
+      const h = fakeHub(weekMemo(rd(10, -10)));
+      const g3 = deferred<void>(), g4 = deferred<void>();
+      h.on = (m, n) => {
+        if (m === "PATCH" && (n <= 2 || (n === 3 && lastFails))) return fail500();
+        if (m === "GET" && n === 3) return g3.promise;
+        if (m === "GET" && n === 4) return g4.promise;
+        return undefined;
+      };
+      const later: Promise<WeekMemoSyncOutcome>[] = [];
+      const w = realSpy(h, () => { later.push(syncWeekMemo(x, w)); }); // 취소 확정 순간마다 같은 값 재등록
+      assert.equal(await syncWeekMemo(x, w), "failed");
+      assert.equal(await syncWeekMemo(x, w), "failed");
+      const p1 = syncWeekMemo(x, w);
+      await until(() => h.calls.length === 5);
+      void syncWeekMemo(y, w);
+      g3.resolve(); // 1번째 취소 → 재등록(later[0])
+      await until(() => countOf(h, "GET") === 4); // later[0] 이 다시 읽기에서 멈춤
+      void syncWeekMemo(y, w);
+      g4.resolve(); // 2번째 취소 → 재등록(later[1])
+      await p1;
+      await until(() => later.length === 2);
+      const rs = await Promise.all(later);
+      await awaitWeekMemoIdle();
+      assert.equal(rs[1], lastFails ? "failed" : "written", `${name}: 마지막 재등록이 세 번째 실제 시도 (${rs.join(",")})`);
+      assert.equal(countOf(h, "PATCH"), 3, `${name}: 실제 PATCH 합계 3회`);
+      if (lastFails) {
+        const n = h.calls.length;
+        assert.equal(await syncWeekMemo(x, w), "failed", `${name}: 상한`);
+        assert.equal(h.calls.length, n, `${name}: 추가 호출 0회`);
+      } else {
+        assert.equal(h.memo, weekMemo(x), `${name}: 최종 메모`);
+      }
+    }
+  }
+});

@@ -18,7 +18,8 @@ export type WeekMemoSyncOutcome = "written" | "reused" | "failed" | "stale" | "s
 /** 실제 쓰기 함수 결과. written: 이번에 실제로 씀 / skipped: 실제 쓰기 없음(허브에 더 새 값·이미 같은 메모·그새 더 새 값 등록 — 성공 기록·시도 횟수 그대로) / failed. */
 export type WeekMemoWriteResult = "written" | "skipped" | "failed";
 export interface WeekMemoWriteCtx {
-  /** 이 쓰기의 값이 아직 최신 등록 값인지. write 는 PATCH·POST 직전에 물어 false 면 쓰지 않고 "skipped" 를 돌려준다. */
+  /** 이 쓰기의 값이 아직 최신 등록 값인지. write 는 PATCH·POST 직전에 물어 false 면 쓰지 않고 "skipped" 를 돌려준다
+   *  (false 를 준 순간 이 예약의 시도 횟수가 반환되므로, false 를 받은 뒤 실제로 쓰면 안 된다). */
   isCurrent: () => boolean;
 }
 export type WeekMemoWrite = (r: WeekReading, ctx: WeekMemoWriteCtx) => Promise<boolean | WeekMemoWriteResult>;
@@ -88,20 +89,30 @@ export async function syncWeekMemo(r: WeekReading, write: WeekMemoWrite, opts: {
     entry.open = false;
     if (gen === myGen && inflight.get(key) === entry) inflight.delete(key);
   };
+  // 이 예약이 실제 쓰기 없이 끝나기로 정해진 순간(실행 직전 stale·PATCH/POST 직전 isCurrent false·결과 skipped) 부른다.
+  // 합류 차단(close)과 선점한 시도 횟수 반환을 한 동기 구간에서 함께 한다 — 취소 확정 직후 같은 값이 다시 와도 횟수가 남아 있다.
+  // 여러 경로에서 불려도 반환은 이 예약당 정확히 한 번(refunded). undoAttempt 의 gen·epoch·attempts 검사로 새 상태는 건드리지 않는다.
+  let refunded = false;
+  const cancel = () => {
+    close();
+    if (refunded) return;
+    refunded = true;
+    undoAttempt();
+  };
   entry.p = chain.then(async (): Promise<WeekMemoSyncOutcome> => {
-    if (gen !== myGen || !isCur(r)) { close(); undoAttempt(); return "stale"; } // 그새 더 새 값이 등록됨 → write 없이 취소
+    if (gen !== myGen || !isCur(r)) { cancel(); return "stale"; } // 그새 더 새 값이 등록됨 → write 없이 취소
     running = r;
     let res: WeekMemoWriteResult;
     const isCurrent = () => {
       const c = gen === myGen && isCur(r);
-      if (!c) close(); // write 가 PATCH 직전에 취소를 확인한 순간부터 합류 금지
+      if (!c) cancel(); // write 가 PATCH·POST 직전에 취소를 확인한 그 순간 합류 금지 + 횟수 반환
       return c;
     };
     try { res = toResult(await write(r, { isCurrent })); } catch { res = "failed"; }
-    close();
+    if (res === "skipped") cancel(); else close(); // 이미 취소돼 반환했으면 cancel 은 다시 반환하지 않는다
     if (gen !== myGen) return res === "skipped" ? "stale" : res;
     running = null;
-    if (res === "skipped") { undoAttempt(); return isCur(r) ? "skipped" : "stale"; }
+    if (res === "skipped") return isCur(r) ? "skipped" : "stale";
     last = { r, ok: res === "written" };
     return res;
   });
