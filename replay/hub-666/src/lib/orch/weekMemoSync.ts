@@ -11,6 +11,8 @@
 //     skip="same" 은 이 프로세스가 실제로 쓴 적이 없거나 마지막 실제 쓰기가 같은 값으로 성공했을 때만 생략한다
 //     (진행 중·대기 중 쓰기가 있으면 줄에서 차례가 왔을 때 그 시점의 실제 결과로 다시 판단).
 //   - write 결과 "skipped"(writeWeekMemo 가 쓰기 직전 허브를 다시 읽어 더 새 값을 보존)는 done·시도 횟수·실제 쓰기 기록을 바꾸지 않는다.
+//   - 실제 쓰기 기록(own·lastDone)과 다른 값의 done 은 write 가 ctx.onSend()(PATCH 직전)를 부른 뒤에만 바꾼다. 전송 전 실패
+//     (토큰 없음·재조회 실패·시간 초과·확인 불능)는 시도 횟수만 센다. 전송 뒤 실패는 반영됐을 수 있어 자기 쓰기로 남긴다.
 // 보장 범위: 같은 프로세스 안의 쓰기 순서만 보장한다. 엔진(GitHub Actions)이나 다른 서버 인스턴스의 쓰기와는 원자적이지 않다 —
 // 재조회와 PATCH 사이(수백 ms)에 엔진이 쓴 값은 덮을 수 있고, 다음 엔진 순찰·다음 GET 이 다시 맞춘다.
 import type { WeekReading } from "./weeklyLock";
@@ -25,7 +27,12 @@ export type WeekMemoWriteResult = "written" | "skipped" | "failed";
  * isOwn = 허브에서 읽은 메모가 이 프로세스가 지금 확인 시각에서 실제로 쓰기 시작한 값인가(같은 시각·다른 값이라도 자기 값이면
  * 외부 메모가 아니니 나중에 등록된 값으로 바꿔도 된다).
  */
-export type WeekMemoWriteCtx = { isCurrent: () => boolean; isOwn: (hub: WeekReading) => boolean };
+export type WeekMemoWriteCtx = {
+  isCurrent: () => boolean;
+  isOwn: (hub: WeekReading) => boolean;
+  /** 실제 쓰기 요청(PATCH)을 보내기 직전에 부른다. 이때부터만 '자기 쓰기'로 기록하고 다른 값의 성공 표시를 지운다. */
+  onSend: () => void;
+};
 export type WeekMemoWrite = (r: WeekReading, ctx: WeekMemoWriteCtx) => Promise<boolean | WeekMemoWriteResult>;
 
 type Job = { skipSame: boolean };
@@ -40,7 +47,7 @@ let values = new Map<string, ValueState>(); // cur 안의 값별 상태
 let pending = 0; // 줄에서 기다리는(아직 시작 전) 쓰기 수
 let running: Actual | null = null; // 지금 실행 중인 쓰기
 let lastDone: Actual | null = null; // 마지막으로 끝난 실제 쓰기(written 또는 failed — failed 도 반영됐을 수 있음)
-let own = new Set<string>(); // cur 에서 이 프로세스가 실제로 쓰기 시작한 값들(실패한 쓰기도 반영됐을 수 있어 포함)
+let own = new Set<string>(); // cur 에서 이 프로세스가 실제로 쓰기 요청을 보낸 값들(보낸 뒤 실패한 쓰기도 반영됐을 수 있어 포함)
 let chain: Promise<unknown> = Promise.resolve(); // 모든 쓰기를 한 줄로(실패해도 끊기지 않음)
 
 const keyOf = (r: WeekReading) => `${r.pct}@${new Date(Date.parse(r.resetsAt)).toISOString()}`;
@@ -98,7 +105,8 @@ export async function syncWeekMemo(r: WeekReading, write: WeekMemoWrite, opts: {
   }
 
   // (다) 같은 checkedAt·같은 값의 쓰기 규칙
-  if (state.done && lastDone?.ok === true && sameReading(lastDone.r, r)) return "reused";
+  // 다른 값의 쓰기가 진행 중이면(재조회 중이든 전송 중이든) 그 결과가 정해질 때까지 재사용하지 않고 그 뒤에 다시 맞춘다.
+  if (state.done && lastDone?.ok === true && sameReading(lastDone.r, r) && !(running && !sameValue(running.r, r))) return "reused";
   if (state.inflight) {
     if (opts.skip !== "same" && state.job) state.job.skipSame = false; // 꼭 써야 하는 요청이 합류하면 나중 생략 판단을 끈다
     return state.inflight;
@@ -127,19 +135,26 @@ export async function syncWeekMemo(r: WeekReading, write: WeekMemoWrite, opts: {
     if (!adopted()) { undo(); return "stale"; }
     // 기다리는 동안 앞 쓰기가 끝났으니 그 시점의 실제 결과로 skip="same" 을 다시 판단한다.
     if (job.skipSame && sameIsSafe(r)) { undo(); return "skipped"; }
+    // 단계: 예약(pending) → 시작(running, 다른 값의 성공 재사용만 막음) → 재조회 → 실제 전송(onSend) → 결과 확정.
+    // 실제 쓰기 기록(own·lastDone)과 다른 값의 성공 표시(done)는 '실제 전송'부터만 바꾼다 — 전송 전에 끝난 쓰기
+    // (토큰 없음·재조회 실패·시간 초과·확인 불능·재조회 보존·PATCH 직전 취소)는 허브를 바꾸지 않았으니 기록을 건드리지 않는다.
     const me: Actual = { r, ok: null };
     running = me;
-    // 이 쓰기가 허브를 바꿀 수 있으니, 같은 확인 시각의 다른 값들이 앞서 받은 성공(done)은 더는 '메모 = 그 값'을 뜻하지 않는다.
-    // 그 값이 다시 등록되면 reused 로 끝내지 말고 이 쓰기 뒤에 다시 맞춘다(같은 시각 A 성공 → B 진행 → A 재등록).
-    for (const [k, v] of values) if (k !== key) v.done = false;
-    const rk = readingKey(r);
-    const wasOwn = own.has(rk);
-    own.add(rk); // 실패(시간 초과 등)해도 허브에 반영됐을 수 있으니 시작할 때 기록
+    let sent = false;
+    const onSend = () => {
+      if (sent || myEpoch !== epoch) return;
+      sent = true;
+      if (cur !== t) return; // 더 새 확인 시각이 이미 등록됨: 새 상태는 건드리지 않음
+      // 이 전송이 허브를 바꾸니, 같은 확인 시각의 다른 값들이 앞서 받은 성공(done)은 더는 '메모 = 그 값'을 뜻하지 않는다.
+      for (const [k, v] of values) if (k !== key) v.done = false;
+      own.add(readingKey(r)); // 실패(시간 초과 등)해도 허브에 반영됐을 수 있으니 전송할 때 기록
+    };
     let res: WeekMemoWriteResult;
     try {
       const v = await write(r, {
         isCurrent: adopted,
         isOwn: (hub) => myEpoch === epoch && isOwnWeekMemo(hub),
+        onSend,
       });
       res = v === true || v === "written" ? "written" : v === "skipped" ? "skipped" : "failed";
     } catch {
@@ -147,13 +162,19 @@ export async function syncWeekMemo(r: WeekReading, write: WeekMemoWrite, opts: {
     }
     if (myEpoch !== epoch) return res;
     running = null;
+    if (res === "skipped" && sent) res = "failed"; // 보낸 뒤의 '생략'은 있을 수 없음 — 반영됐을 수 있으니 실패로
     if (res === "skipped") {
-      // 허브를 건드리지 않음: 실제 쓰기 기록(lastDone)·done·횟수 그대로.
-      if (!wasOwn && cur === t) own.delete(rk);
+      // 허브를 건드리지 않음: 실제 쓰기 기록(own·lastDone)·done·횟수 그대로.
       const still = adopted();
       undo();
       return still ? "skipped" : "stale";
     }
+    if (res === "failed" && !sent) {
+      // 전송 전 실패: 시도 횟수만 반영(상한), 실제 쓰기 기록·다른 값의 done 그대로.
+      release();
+      return "failed";
+    }
+    if (!sent) onSend(); // onSend 를 모르는 write 가 성공을 알림 = 보냈음
     me.ok = res === "written";
     lastDone = me;
     if (me.ok && cur === t) state.done = true;

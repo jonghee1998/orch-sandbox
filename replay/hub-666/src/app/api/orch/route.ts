@@ -93,7 +93,7 @@ async function weeklyLockWithLive(week: { capRaw: string; readings: WeekReading[
   const liveReading = liveWeekReading(live);
   const d = liveMemoDecision(liveReading, week.readings);
   // skip 이 있어도 부른다: 최신 확인 시각을 등록하고, 이 프로세스가 앞서 쓴 낡은 값이 있으면 메모를 다시 맞춘다. 결과는 화면에 쓰지 않는다.
-  if (d) await syncWeekMemo(d.reading, (x, ctx) => writeWeekMemo(x, process.env, undefined, { isCurrent: ctx.isCurrent, isOwn: ctx.isOwn }), { skip: d.skip });
+  if (d) await syncWeekMemo(d.reading, (x, ctx) => writeWeekMemo(x, process.env, undefined, { isCurrent: ctx.isCurrent, isOwn: ctx.isOwn, onSend: ctx.onSend }), { skip: d.skip });
   return weeklyLockView(week.capRaw, liveReading ? [...week.readings, liveReading] : week.readings);
 }
 

@@ -531,13 +531,14 @@ export const WEEK_MEMO_TIMEOUT_MS = 8000;
  * 재조회: 404 = 메모 없음, 빈 문자열(또는 null — GitHub 의 '설명 없음') description = 메모 없음, 형식은 맞지만 이미 지난(엔진이 안 쓰는)
  * 메모 = 덮어씀. 200 인데 description 키 없음·타입 틀림·JSON 예외·비어 있지 않은데(공백뿐 포함) 형식이 틀린 메모 = 확인 불능(쓰지 않음).
  * 같은 확인 시각·다른 값은 외부 메모로 보존하되, opts.isOwn(hub) 가 true(이 프로세스가 쓴 앞 값)면 바꾼다.
+ * opts.onSend 는 모든 확인을 통과해 실제 PATCH 를 보내기 직전에 한 번 부른다(그 전에 끝나면 부르지 않음).
  * 재조회·PATCH·POST 마다 제한 시간 timeoutMs(기본 8초). 엔진과의 원자성은 없다: 재조회와 PATCH 사이에 엔진이 쓴 값은 덮을 수 있다.
  */
 export async function writeWeekMemo(
   r: WeekReading,
   env: Env,
   f: Fetch = fetch,
-  opts: { isCurrent?: () => boolean; isOwn?: (hub: WeekReading) => boolean; timeoutMs?: number } = {},
+  opts: { isCurrent?: () => boolean; isOwn?: (hub: WeekReading) => boolean; onSend?: () => void; timeoutMs?: number } = {},
 ): Promise<"written" | "skipped" | "failed"> {
   const token = writeToken(env);
   if (!token) return "failed";
@@ -564,5 +565,6 @@ export async function writeWeekMemo(
     if (ht > t || (ht === t && !same && !opts.isOwn?.(hub))) return "skipped";
   }
   if (opts.isCurrent && !opts.isCurrent()) return "skipped";
+  opts.onSend?.(); // 여기서부터 허브를 바꿀 수 있음(보낸 뒤 실패·시간 초과도 반영됐을 수 있음)
   try { await putLabel(f, token, HUB_REPO, WEEKLY_MEMO_LABEL, weekMemo(r), ms); return "written"; } catch { return "failed"; }
 }

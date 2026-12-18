@@ -498,3 +498,24 @@ test("2.104.6 GET: 이 프로세스가 쓴 같은 확인 시각·다른 값의 �
     assert.equal(labels[HUB_REPO][WEEKLY_MEMO_LABEL], ext);
   }, liveOpt);
 });
+
+test("2.104.6 GET: 재조회 실패로 전송하지 못한 같은 확인 시각 값은 자기 쓰기로 치지 않아 외부 메모를 보존", async () => {
+  for (const [livePct, extPct] of [[60, 61], [61, 60]]) {
+    const liveOpt: LiveOpt = { live: { pct: livePct, resetsAt: inMs(2 * DAY) } };
+    await withRoute({}, ENV_LIVE, async ({ get, calls, labels, opts }) => {
+      const live = await fillLive();
+      const extReading = { ...live, pct: extPct };
+      const ext = weekMemo(extReading); // 외부(엔진·다른 서버)가 같은 확인 시각에 쓴 다른 값
+      labels[HUB_REPO] = { [WEEKLY_MEMO_LABEL]: ext };
+      // 이 프로세스도 같은 값을 쓰려 했지만 쓰기 직전 재조회가 500 → PATCH 를 보내지 않음
+      opts.failMemoReads = true;
+      assert.equal(await syncWeekMemo(extReading, (x, ctx) => writeWeekMemo(x, process.env, undefined, ctx)), "failed");
+      opts.failMemoReads = false;
+      assert.equal(hubMemoWrites(calls).length, 0);
+      await get(); // 메모 ext(같은 시각·다른 값)를 읽음 → 자기 값이 아니니 보존
+      await get();
+      assert.equal(hubMemoWrites(calls).length, 0, `${livePct}/${extPct}: PATCH·POST 0회`);
+      assert.equal(labels[HUB_REPO][WEEKLY_MEMO_LABEL], ext, "외부 메모 문자열 그대로");
+    }, liveOpt);
+  }
+});

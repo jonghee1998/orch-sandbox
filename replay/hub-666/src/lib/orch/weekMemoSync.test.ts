@@ -3,7 +3,7 @@
 //   생략(skipped)은 성공(done)이 아님, 쓰기 직전 허브를 다시 읽어 더 새 값(엔진)을 보존.
 import assert from "node:assert/strict";
 import test, { beforeEach } from "node:test";
-import { WEEK_MEMO_MAX_ATTEMPTS, awaitWeekMemoIdle, resetWeekMemoSyncForTest, syncWeekMemo, weekMemoSyncStateForTest, type WeekMemoSyncOutcome } from "./weekMemoSync";
+import { WEEK_MEMO_MAX_ATTEMPTS, awaitWeekMemoIdle, isOwnWeekMemo, resetWeekMemoSyncForTest, syncWeekMemo, weekMemoSyncStateForTest, type WeekMemoSyncOutcome } from "./weekMemoSync";
 import { HUB_REPO, WEEKLY_MEMO_LABEL, weekMemo, type WeekReading } from "./weeklyLock";
 import { writeWeekMemo } from "./github";
 
@@ -30,18 +30,23 @@ function track<T>(p: Promise<T>) {
   return o;
 }
 
-type Plan = boolean | "throw" | "skipped" | Deferred<boolean>;
-/** 가짜 저장소 + write. plan 앞에서부터 결과를 꺼낸다(없으면 성공). 실행 중 개수로 동시 실행을 잰다. */
+type Plan = boolean | "throw" | "skipped" | "presend" | Deferred<boolean>;
+/**
+ * 가짜 저장소 + write. plan 앞에서부터 결과를 꺼낸다(없으면 성공). 실행 중 개수로 동시 실행을 잰다.
+ * writeWeekMemo 처럼 실제 전송(PATCH) 직전에 ctx.onSend()를 부른다 — "skipped"·"presend"(전송 전 실패)는 부르지 않는다.
+ */
 function fakeStore(initial: string | null = null) {
   const s = { memo: initial, calls: [] as WeekReading[], running: 0, maxRunning: 0, plan: [] as Plan[] };
-  const write = async (r: WeekReading): Promise<boolean | "skipped"> => {
+  const write = async (r: WeekReading, ctx?: { onSend?: () => void }): Promise<boolean | "skipped" | "failed"> => {
     s.calls.push(r);
     s.running++;
     s.maxRunning = Math.max(s.maxRunning, s.running);
     try {
       const p = s.plan.shift() ?? true;
-      if (p === "throw") throw new Error("boom");
       if (p === "skipped") return "skipped";
+      if (p === "presend") return "failed";
+      ctx?.onSend?.();
+      if (p === "throw") throw new Error("boom");
       const ok = typeof p === "boolean" ? p : await p.promise;
       if (ok) s.memo = weekMemo(r);
       return ok;
@@ -395,10 +400,13 @@ test("쓰기 직전 재조회가 더 새 허브 값을 보존하면 skipped, don
 // ---------------------------------------------------------------- writeWeekMemo(실제 GitHub 쓰기) + 가짜 허브
 
 const LABEL_PATH = `/repos/${HUB_REPO}/labels/${encodeURIComponent(WEEKLY_MEMO_LABEL)}`;
-type HubMode = { get?: "ok" | 500 | "hang" | "nodesc" | "badtype" | "badjson"; post?: "ok" | 500; hangPatches?: number };
-/** 허브 메모 라벨 하나만 흉내 낸다. memo: undefined = 라벨 없음(404), null = 설명 없음. hang은 signal 중단을 보고 멈춘다. */
+type HubMode = { get?: "ok" | 500 | "hang" | "nodesc" | "badtype" | "badjson"; post?: "ok" | 500; hangPatches?: number; patch?: "ok" | 500 };
+/**
+ * 허브 메모 라벨 하나만 흉내 낸다. memo: undefined = 라벨 없음(404), null = 설명 없음. hang은 signal 중단을 보고 멈춘다.
+ * getGate·patchGate 가 있으면 그 GET·PATCH 는 풀릴 때까지 기다린다. patch: 500 이면 PATCH 가 500(전송 뒤 실패).
+ */
 function fakeHub(memo: string | null | undefined, mode: HubMode = {}) {
-  const h = { memo, mode, calls: [] as { method: string; path: string }[], aborted: 0, getGate: null as Deferred<void> | null };
+  const h = { memo, mode, calls: [] as { method: string; path: string }[], aborted: 0, getGate: null as Deferred<void> | null, patchGate: null as Deferred<void> | null };
   const json = (status: number, j: unknown) => new Response(JSON.stringify(j), { status, headers: { "content-type": "application/json" } });
   const hang = (init?: RequestInit) => new Promise<Response>((_, rej) => {
     init?.signal?.addEventListener("abort", () => { h.aborted++; rej(new DOMException("aborted", "AbortError")); });
@@ -419,6 +427,9 @@ function fakeHub(memo: string | null | undefined, mode: HubMode = {}) {
     }
     if (u.pathname === LABEL_PATH && method === "PATCH") {
       if ((h.mode.hangPatches ?? 0) > 0) { h.mode.hangPatches!--; return hang(init); }
+      const p500 = h.mode.patch === 500; // 요청을 받은 순간의 설정으로 응답
+      if (h.patchGate) await h.patchGate.promise;
+      if (p500) return json(500, {});
       if (h.memo === undefined) return json(404, { message: "Not Found" });
       h.memo = JSON.parse(String(init!.body)).description;
       return json(200, {});
@@ -680,7 +691,8 @@ test("writeWeekMemo+syncWeekMemo: 외부가 쓴 같은 확인 시각·다른 값
   g.h.memo = ext;
   const n = g.writes();
   assert.equal(await syncWeekMemo(R(61, 0), w), "skipped");
-  assert.equal(await syncWeekMemo(R(60, 0), w), "skipped", "앞서 쓴 60도 외부 값을 덮지 않음");
+  // 61 은 재조회에서 생략돼 허브를 바꾸지 않았으니 60 의 성공 표시는 그대로(수정 2회차) — reused 로 쓰기 없이 끝나 외부 값을 덮지 않음
+  assert.equal(await syncWeekMemo(R(60, 0), w), "reused", "앞서 쓴 60도 외부 값을 덮지 않음");
   assert.equal(g.writes(), n, "PATCH·POST 0회");
   assert.equal(g.h.memo, ext);
 });
@@ -707,4 +719,154 @@ test("writeWeekMemo: 공백만 있는 설명은 확인 불능(쓰기 0회 failed
   const paddedOld = fakeHub(`  ${weekMemo(R(70, 0))} `);
   assert.equal(await writeWeekMemo(r, ENV_W, paddedOld.f), "written", "더 오래된 정상 메모 → 덮어씀");
   assert.equal(paddedOld.h.memo, weekMemo(r));
+});
+
+// ---------------------------------------------------------------- 전송 전에 끝난 쓰기는 실제 쓰기 기록을 바꾸지 않음(수정 2회차, Codex 지적 1·2)
+
+const PAIRS: [WeekReading, WeekReading][] = [[R(60, 0), R(61, 0)], [R(61, 0), R(60, 0)]];
+type Ctx = Parameters<Parameters<typeof syncWeekMemo>[1]>[1];
+
+test("수정 2회차: 외부 같은 시각 메모 A → A 쓰기가 전송 전 실패(500·시간 초과·잘못된 응답·토큰 없음) → 같은 시각 B는 쓰기 0회 skipped, 외부 A 보존(두 순서)", async () => {
+  for (const [A, B] of PAIRS) {
+    for (const fail of [500, "hang", "badtype", "badjson", "nodesc", "token"] as const) {
+      const label = `${A.pct}→${B.pct} ${fail}`;
+      resetWeekMemoSyncForTest();
+      const ext = weekMemo(A); // 엔진·다른 서버가 이미 쓴 같은 시각 메모
+      const g = fakeHub(ext, fail === "token" ? {} : { get: fail });
+      let env: Record<string, string> = fail === "token" ? {} : ENV_W;
+      const w = (x: WeekReading, ctx: Ctx) => writeWeekMemo(x, env, g.f, { ...ctx, timeoutMs: 30 });
+      assert.equal(await syncWeekMemo(A, w), "failed", label);
+      assert.equal(g.writes(), 0, `${label}: PATCH 를 보내지 않음`);
+      assert.equal(isOwnWeekMemo(A), false, `${label}: 전송하지 않은 값은 자기 쓰기가 아님`);
+      let st = weekMemoSyncStateForTest();
+      assert.equal(st.values[keyOf(A)].attempts, 1, `${label}: 실패 횟수는 반영`);
+      assert.equal(st.values[keyOf(A)].done, false, label);
+      assert.equal(st.last, null, `${label}: 실제 쓰기 기록 없음`);
+      g.h.mode.get = "ok";
+      env = ENV_W;
+      assert.equal(await syncWeekMemo(B, w), "skipped", `${label}: 외부 메모 A 를 자기 앞 값으로 오인하지 않음`);
+      assert.equal(g.writes(), 0, `${label}: PATCH·POST 0회`);
+      assert.equal(g.h.memo, ext, `${label}: 외부 메모 문자열 그대로`);
+      st = weekMemoSyncStateForTest();
+      assert.deepEqual(st.values[keyOf(B)], { attempts: 0, done: false }, label);
+      assert.equal(st.values[keyOf(A)].attempts, 1, label);
+      assert.equal(st.last, null, label);
+    }
+    // 같은 경우를 가짜 write 로(동기화 모듈만): 전송 전 실패("presend")는 자기 쓰기·마지막 실제 기록을 남기지 않음
+    resetWeekMemoSyncForTest();
+    const { s, write } = fakeStore();
+    s.plan.push("presend");
+    assert.equal(await syncWeekMemo(A, write), "failed");
+    assert.equal(isOwnWeekMemo(A), false);
+    assert.equal(weekMemoSyncStateForTest().last, null);
+    assert.equal(await syncWeekMemo(A, write), "written", "전송 전 실패도 다음 요청에서 다시 시도");
+    assert.equal(isOwnWeekMemo(A), true, "실제로 보낸 뒤에는 자기 쓰기");
+  }
+});
+
+test("수정 2회차: A 성공 → 더 새 허브 메모 → 같은 시각 B가 재조회에서 생략되면 A의 성공 표시·횟수·마지막 실제 기록 그대로(두 순서)", async () => {
+  for (const [A, B] of PAIRS) {
+    for (const kind of ["engine-newer", "external-same-time"] as const) {
+      const label = `${A.pct}→${B.pct} ${kind}`;
+      resetWeekMemoSyncForTest();
+      const g = fakeHub(undefined);
+      const w = (x: WeekReading, ctx: Ctx) => writeWeekMemo(x, ENV_W, g.f, ctx);
+      assert.equal(await syncWeekMemo(A, w), "written", label);
+      const C = kind === "engine-newer" ? weekMemo(R(80, 20)) : weekMemo(R(62, 0));
+      g.h.memo = C;
+      const before = weekMemoSyncStateForTest();
+      assert.deepEqual(before.values[keyOf(A)], { attempts: 1, done: true }, label);
+      const n = g.writes();
+      assert.equal(await syncWeekMemo(B, w), "skipped", label);
+      assert.equal(g.writes(), n, `${label}: PATCH·POST 0회`);
+      const after = weekMemoSyncStateForTest();
+      assert.deepEqual(after.values[keyOf(A)], { attempts: 1, done: true }, `${label}: A 의 성공 표시·횟수 그대로`);
+      assert.deepEqual(after.values[keyOf(B)], { attempts: 0, done: false }, `${label}: B 횟수 0`);
+      assert.deepEqual(after.last, before.last, `${label}: 마지막 실제 기록(A) 그대로`);
+      assert.equal(isOwnWeekMemo(A), true, label);
+      assert.equal(isOwnWeekMemo(B), false, `${label}: 생략한 B 는 자기 쓰기가 아님`);
+      assert.equal(await syncWeekMemo(A, w), "reused", `${label}: A 는 그대로 reused`);
+      assert.equal(g.writes(), n, label);
+      assert.equal(g.h.memo, C, `${label}: 더 새 허브 메모 그대로`);
+    }
+    // 동기화 모듈만(가짜 write 가 "skipped")
+    resetWeekMemoSyncForTest();
+    const { s, write } = fakeStore();
+    assert.equal(await syncWeekMemo(A, write), "written");
+    s.plan.push("skipped");
+    assert.equal(await syncWeekMemo(B, write), "skipped");
+    assert.deepEqual(weekMemoSyncStateForTest().values[keyOf(A)], { attempts: 1, done: true });
+    assert.equal(await syncWeekMemo(A, write), "reused");
+    assert.equal(s.calls.length, 2);
+  }
+});
+
+test("수정 2회차: B 재조회 중과 B 전송 중 A 재등록을 구분 — 재조회 중에는 A의 성공 표시 유지, 전송 중에는 재사용 없이 B 뒤에 A를 다시 씀(두 순서, B 성공·실패)", async () => {
+  for (const [A, B] of PAIRS) {
+    // (1) B 재조회 중: 아직 허브를 바꾸지 않았으니 A 의 성공 표시를 지우지 않는다. A 가 다시 채택되면 B 는 PATCH 직전 검사로 쓰지 않는다.
+    resetWeekMemoSyncForTest();
+    const g = fakeHub(undefined);
+    const w = (x: WeekReading, ctx: Ctx) => writeWeekMemo(x, ENV_W, g.f, ctx);
+    assert.equal(await syncWeekMemo(A, w), "written");
+    const gate = deferred<void>();
+    g.h.getGate = gate;
+    const pB = syncWeekMemo(B, w);
+    await tick();
+    assert.equal(weekMemoSyncStateForTest().values[keyOf(A)].done, true, `${A.pct}→${B.pct}: B 재조회 중에는 A 의 done 유지`);
+    assert.equal(isOwnWeekMemo(B), false, "B 는 아직 보내지 않음");
+    const pA = syncWeekMemo(A, w);
+    await tick();
+    g.h.getGate = null;
+    gate.resolve();
+    assert.deepEqual([await pB, await pA], ["stale", "written"]);
+    assert.equal(isOwnWeekMemo(B), false, "B 는 끝내 보내지 않음");
+    assert.equal(g.h.memo, weekMemo(A));
+    // (2) B 전송 중: PATCH 가 나갔으니 A 의 이전 성공은 '메모 = A' 를 뜻하지 않는다 → 기다렸다가 B 뒤에 A 를 다시 쓴다.
+    for (const okB of [true, false]) {
+      const label = `${A.pct}→${B.pct}→${A.pct} B전송=${okB}`;
+      resetWeekMemoSyncForTest();
+      const h = fakeHub(undefined);
+      const wh = (x: WeekReading, ctx: Ctx) => writeWeekMemo(x, ENV_W, h.f, ctx);
+      assert.equal(await syncWeekMemo(A, wh), "written", label);
+      const pg = deferred<void>();
+      h.h.patchGate = pg;
+      if (!okB) h.h.mode.patch = 500;
+      const pB2 = syncWeekMemo(B, wh);
+      await tick();
+      assert.equal(h.count("PATCH"), 2, `${label}: B 의 PATCH 가 나감`);
+      h.h.mode.patch = "ok";
+      assert.equal(isOwnWeekMemo(B), true, `${label}: 보낸 B 는 자기 쓰기`);
+      assert.equal(weekMemoSyncStateForTest().values[keyOf(A)].done, false, `${label}: 전송이 시작되면 A 의 done 을 지움`);
+      const a2 = track(syncWeekMemo(A, wh));
+      await tick();
+      assert.equal(a2.settled, false, `${label}: B 전송 중에는 A 를 재사용하지 않고 기다림`);
+      h.h.patchGate = null;
+      pg.resolve();
+      assert.equal(await pB2, okB ? "written" : "failed", label);
+      await awaitWeekMemoIdle();
+      await tick();
+      assert.equal(a2.value, "written", label);
+      assert.equal(h.count("PATCH"), 3, `${label}: B 뒤에 A 를 다시 씀`);
+      assert.equal(h.h.memo, weekMemo(A), `${label}: 최종 A`);
+    }
+  }
+});
+
+test("수정 2회차: 전송 뒤 실패(PATCH 500)는 반영됐을 수 있어 자기 쓰기로 남고 다른 값 성공 재사용도 막음(두 순서)", async () => {
+  for (const [A, B] of PAIRS) {
+    const label = `${A.pct}→${B.pct}`;
+    resetWeekMemoSyncForTest();
+    const g = fakeHub(undefined);
+    const w = (x: WeekReading, ctx: Ctx) => writeWeekMemo(x, ENV_W, g.f, ctx);
+    assert.equal(await syncWeekMemo(A, w), "written", label);
+    g.h.mode.patch = 500;
+    assert.equal(await syncWeekMemo(B, w), "failed", label);
+    g.h.mode.patch = "ok";
+    assert.equal(isOwnWeekMemo(B), true, `${label}: 보낸 뒤 실패한 B 는 자기 쓰기로 남음`);
+    const st = weekMemoSyncStateForTest();
+    assert.deepEqual(st.last, { pct: B.pct, checkedAt: B.checkedAt, ok: false }, `${label}: 마지막 실제 기록 = 실패한 B`);
+    assert.equal(st.values[keyOf(A)].done, false, label);
+    assert.equal(await syncWeekMemo(A, w), "written", `${label}: A 를 재사용하지 않고 다시 씀`);
+    assert.equal(g.h.memo, weekMemo(A));
+  }
 });
