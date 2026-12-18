@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, mkdtempSync, writeFileSync, mkdirSync, copyFileSync, chmodSync, existsSync } from "node:fs";
-import { screenChangedResult, changedPaths, parseNameOnlyZ, buildFromHtml, screenFiles, screenCommits, driftMinutes, driftAge, SCREEN_PATH_RE, COMPARE_FILES_CAP, COMMIT_FILE_PAGES_CAP, COMMIT_FILES_API_CAP, DRIFT_BUDGET_MS, REQUEST_TIMEOUT_MS, nextLink, isGithubApiUrl, ghPage, collectCommitFiles } from "./deploy-verify.mjs";
+import { screenChangedResult, changedPaths, parseNameOnlyZ, buildFromHtml, screenFiles, screenCommits, driftMinutes, driftAge, SCREEN_PATH_RE, COMPARE_FILES_CAP, COMMIT_FILE_PAGES_CAP, COMMIT_FILES_API_CAP, DRIFT_BUDGET_MS, REQUEST_TIMEOUT_MS, nextLink, isGithubApiUrl, ghPage, collectCommitFiles, waitForLive, buildMatches, waitMsFrom } from "./deploy-verify.mjs";
 import { execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { tmpdir } from "node:os";
@@ -518,8 +518,20 @@ test("driftAge: 확인 못 한 커밋은 증명되는 최소 시간으로 재고
 // 운영 주소를 모르면 '확인 건너뜀'으로 성공 처리했다 → [deploy] Issue에 적고 실패로 끝낸다.
 // 자식 프로세스에 mock fetch 모듈을 --import로 넣는다. 정해진 주소 밖은 예외(실제 네트워크 차단).
 const FAKE_EXPECT = "0123456789abcdef0123456789abcdef01234567";
+// MOCK_PROD: (없음) 즉시 EXPECT 응답 / hang 응답 없음 / bodyhang 헤더만 오고 본문 멈춤 / truncated 본문이 meta 중간에서 끊김 / bodyreset 본문 읽기 중 연결 끊김 / late 응답 직전 시계 +MOCK_LATE_MIN(기본 13)분.
+// hang·bodyhang은 참조된 타이머로 이벤트 루프를 붙잡고, signal이 abort될 때만 풀린다(signal 없으면 spawnSync 60초 제한까지 대기).
+// AbortSignal.timeout에 넘어온 제한 시간은 method "TIMEOUT" 줄로 기록한다.
 const MOCK_FETCH_SRC = `
+let off = 0; const realNow = Date.now; Date.now = () => realNow() + off;
 import { appendFileSync } from "node:fs";
+const realTimeout = AbortSignal.timeout.bind(AbortSignal);
+AbortSignal.timeout = (ms) => { appendFileSync(process.env.MOCK_LOG, JSON.stringify({ url: "", method: "TIMEOUT", ms }) + "\\n"); return realTimeout(ms); };
+const hold = (signal) => new Promise((_, reject) => {
+  const timer = setInterval(() => {}, 1000);
+  if (!signal) return;
+  const stop = () => { clearInterval(timer); reject(signal.reason); };
+  if (signal.aborted) stop(); else signal.addEventListener("abort", stop, { once: true });
+});
 const API = "https://api.github.com/repos/o/r";
 const json = (status, body) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 globalThis.fetch = async (input, init = {}) => {
@@ -530,14 +542,21 @@ globalThis.fetch = async (input, init = {}) => {
   if (method === "GET" && url.startsWith(API + "/issues?labels=")) return json(200, process.env.MOCK_OPEN_ISSUE ? [{ number: 7 }] : []);
   if (method === "POST" && url === API + "/issues") return json(201, {});
   if (method === "POST" && url === API + "/issues/7/comments") return json(201, {});
+  if (method === "PATCH" && url === API + "/issues/7") return json(200, {});
   if (method === "GET" && url.startsWith("https://prod.example.invalid/")) {
+    if (process.env.MOCK_PROD === "hang") return hold(init.signal);
+    if (process.env.MOCK_PROD === "bodyhang") return { ok: true, status: 200, text: () => hold(init.signal) };
+    if (process.env.MOCK_PROD === "truncated") return new Response('<html><head><meta name="orch-build" cont', { status: 200, headers: { "content-type": "text/html" } });
+    if (process.env.MOCK_PROD === "bodyreset") return { ok: true, status: 200, text: () => Promise.reject(new TypeError("terminated: other side closed")) };
+    if (process.env.MOCK_PROD === "late") off = Number(process.env.MOCK_LATE_MIN || 13) * 60000;
     return new Response('<html><head><meta name="orch-build" content="' + process.env.EXPECT + '"></head></html>', { status: 200, headers: { "content-type": "text/html" } });
   }
   throw new Error("mock fetch: 허용 안 된 주소 " + method + " " + url);
 };
 `;
 
-function runVerify(mode, { prodUrl, homepage, openIssue = false, stepSummary = false } = {}) {
+// expect·waitMin: undefined면 기본값(FAKE_EXPECT·'1'), null이면 환경변수를 넣지 않는다.
+function runVerify(mode, { prodUrl, homepage, openIssue = false, stepSummary = false, mockProd, lateMin, waitMin = "1", expect = FAKE_EXPECT } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "deploy-verify-mock-"));
   const mock = join(dir, "mock-fetch.mjs");
   writeFileSync(mock, MOCK_FETCH_SRC);
@@ -547,7 +566,11 @@ function runVerify(mode, { prodUrl, homepage, openIssue = false, stepSummary = f
   writeFileSync(summary, "");
   const env = {
     PATH: process.env.PATH, HOME: process.env.HOME ?? dir,
-    GITHUB_REPOSITORY: "o/r", GITHUB_TOKEN: "x", EXPECT: FAKE_EXPECT, WAIT_MIN: "1", MOCK_LOG: log,
+    GITHUB_REPOSITORY: "o/r", GITHUB_TOKEN: "x", MOCK_LOG: log,
+    ...(expect !== null ? { EXPECT: expect } : {}),
+    ...(waitMin !== null ? { WAIT_MIN: waitMin } : {}),
+    ...(mockProd ? { MOCK_PROD: mockProd } : {}),
+    ...(lateMin !== undefined ? { MOCK_LATE_MIN: String(lateMin) } : {}),
     ...(prodUrl ? { ORCH_PROD_URL: prodUrl } : {}),
     ...(homepage ? { MOCK_HOMEPAGE: homepage } : {}),
     ...(openIssue ? { MOCK_OPEN_ISSUE: "1" } : {}),
@@ -555,11 +578,13 @@ function runVerify(mode, { prodUrl, homepage, openIssue = false, stepSummary = f
   };
   const root = fileURLToPath(new URL("..", import.meta.url));
   const script = fileURLToPath(new URL("./deploy-verify.mjs", import.meta.url));
+  const started = Date.now();
   const r = spawnSync("node", ["--import", pathToFileURL(mock).href, script, mode], { cwd: root, env, encoding: "utf8", timeout: 60000 });
+  const elapsed = Date.now() - started;
   const calls = readFileSync(log, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
   const count = (method, url) => calls.filter((c) => c.method === method && c.url === url).length;
   const why = `\n--- stdout ---\n${r.stdout}\n--- stderr ---\n${r.stderr}\n--- calls ---\n${JSON.stringify(calls, null, 1)}`;
-  return { code: r.status, stdout: r.stdout, stderr: r.stderr, calls, count, why, summary: readFileSync(summary, "utf8") };
+  return { code: r.status, stdout: r.stdout, stderr: r.stderr, calls, count, why, elapsed, summary: readFileSync(summary, "utf8") };
 }
 
 const API_REPO = "https://api.github.com/repos/o/r";
@@ -641,5 +666,263 @@ test("drift는 커밋별 파일을 다음 페이지까지 시간 예산 안에�
   assert.match(src, /inspected\.push\(\{[^}]*complete/);
   assert.equal(DRIFT_BUDGET_MS, 480000);
   assert.equal(REQUEST_TIMEOUT_MS, 20000);
+});
+
+// 재현 685 스텝 1: wait가 WAIT_MIN(기본 12분)을 반복 시작 때만 봐서, 요청·본문 읽기가 멈추거나 마감 뒤 응답이 와도
+// 끝나지 않거나 성공으로 쳤다. 가짜 시계(now)와 가짜 sleep(시계를 앞으로 옮김)으로 단언한다.
+function fakeClock(start = 0) {
+  const c = { t: start, sleeps: [], now: () => c.t, sleep: async (ms) => { c.sleeps.push(ms); c.t += ms; } };
+  return c;
+}
+
+test("waitForLive: 마감 전에 일치 응답이 오면 ok:true", async () => {
+  const c = fakeClock();
+  let fetches = 0;
+  const r = await waitForLive({ fetchBuild: async () => { fetches++; return "abc1234"; }, matches: async (s) => s === "abc1234", deadline: 60000, now: c.now, sleep: c.sleep });
+  assert.deepEqual(r, { ok: true, seen: "abc1234" });
+  assert.equal(fetches, 1);
+  assert.deepEqual(c.sleeps, []);
+});
+
+test("waitForLive: 응답 뒤 시계가 마감 이상이면 일치해도 ok:false", async () => {
+  const c = fakeClock();
+  let judged = 0;
+  const r = await waitForLive({ fetchBuild: async () => { c.t = 60000; return "abc1234"; }, matches: async () => { judged++; return true; }, deadline: 60000, now: c.now, sleep: c.sleep });
+  assert.deepEqual(r, { ok: false, seen: "abc1234" });
+  assert.equal(judged, 0, "마감 뒤 응답은 판정하지 않음");
+  // 마감 1ms 넘김도 같음
+  const c2 = fakeClock();
+  const r2 = await waitForLive({ fetchBuild: async () => { c2.t = 60001; return "abc1234"; }, matches: async () => true, deadline: 60000, now: c2.now, sleep: c2.sleep });
+  assert.deepEqual(r2, { ok: false, seen: "abc1234" });
+});
+
+test("waitForLive: matches가 시계를 마감 이상으로 진행시킨 뒤 true여도 ok:false", async () => {
+  const c = fakeClock();
+  let fetches = 0;
+  const r = await waitForLive({ fetchBuild: async () => { fetches++; return "def5678"; }, matches: async () => { c.t = 60000; return true; }, deadline: 60000, now: c.now, sleep: c.sleep });
+  assert.deepEqual(r, { ok: false, seen: "def5678" });
+  assert.equal(fetches, 1);
+  assert.deepEqual(c.sleeps, []);
+});
+
+test("waitForLive: fetchBuild·matches 예외에도 reject 없이 다시 시도하거나 마감 종료", async () => {
+  const c = fakeClock();
+  let fetches = 0, judged = 0;
+  const r = await waitForLive({
+    fetchBuild: async () => { fetches++; if (fetches === 1) throw new Error("network"); return "abc1234"; },
+    matches: async () => { judged++; if (judged === 1) throw new Error("git"); return true; },
+    deadline: 120000, now: c.now, sleep: c.sleep,
+  });
+  assert.deepEqual(r, { ok: true, seen: "abc1234" });
+  assert.equal(fetches, 3);
+  assert.equal(judged, 2);
+  // 늘 던지면 마감에서 ok:false로 끝난다(reject 없음)
+  const c2 = fakeClock();
+  const r2 = await waitForLive({ fetchBuild: async () => { throw new Error("network"); }, matches: async () => true, deadline: 60000, now: c2.now, sleep: c2.sleep });
+  assert.deepEqual(r2, { ok: false, seen: null });
+  const c3 = fakeClock();
+  const r3 = await waitForLive({ fetchBuild: async () => "abc1234", matches: () => { throw new Error("sync"); }, deadline: 60000, now: c3.now, sleep: c3.sleep });
+  assert.deepEqual(r3, { ok: false, seen: "abc1234" });
+});
+
+test("waitForLive: fetchBuild가 늘 null이면 마감까지 다시 시도하고 ok:false, seen:null", async () => {
+  const c = fakeClock();
+  const at = [];
+  const r = await waitForLive({ fetchBuild: async () => { at.push(c.t); return null; }, matches: async () => true, deadline: 60000, now: c.now, sleep: c.sleep });
+  assert.deepEqual(r, { ok: false, seen: null });
+  assert.deepEqual(at, [0, 20000, 40000]);
+  assert.equal(c.t, 60000, "마감을 넘겨 기다리지 않음");
+});
+
+test("waitForLive: 요청 제한 시간은 min(20000, 남은 시간), 대기는 min(pollMs, 남은 시간)", async () => {
+  const c = fakeClock();
+  const limits = [];
+  const r = await waitForLive({ fetchBuild: async (t) => { limits.push(t); return "0ld0000"; }, matches: async () => false, deadline: 45000, now: c.now, sleep: c.sleep });
+  assert.deepEqual(limits, [20000, 20000, 5000], "남은 5000ms이면 5000");
+  assert.deepEqual(c.sleeps, [20000, 20000, 5000]);
+  assert.deepEqual(r, { ok: false, seen: "0ld0000" });
+  // 요청이 시간을 쓰면 대기는 응답 뒤 남은 시간까지만
+  const c2 = fakeClock();
+  await waitForLive({ fetchBuild: async () => { c2.t += 3000; return null; }, matches: async () => false, deadline: 10000, now: c2.now, sleep: c2.sleep });
+  assert.deepEqual(c2.sleeps, [7000]);
+  // pollMs가 짧으면 pollMs씩
+  const c3 = fakeClock();
+  await waitForLive({ fetchBuild: async () => null, matches: async () => false, deadline: 16000, now: c3.now, sleep: c3.sleep, pollMs: 7000 });
+  assert.deepEqual(c3.sleeps, [7000, 7000, 2000]);
+});
+
+test("waitForLive: 마감이 이미 지났거나 NaN이면 fetchBuild 호출 0회", async () => {
+  for (const [start, deadline] of [[1000, 500], [1000, 1000], [0, NaN]]) {
+    const c = fakeClock(start);
+    let fetches = 0;
+    const r = await waitForLive({ fetchBuild: async () => { fetches++; return "abc1234"; }, matches: async () => true, deadline, now: c.now, sleep: c.sleep });
+    assert.equal(fetches, 0, `start=${start} deadline=${deadline}`);
+    assert.deepEqual(r, { ok: false, seen: null });
+    assert.deepEqual(c.sleeps, []);
+  }
+});
+
+test("waitForLive: 기본 시계는 () => Date.now() 화살표다 (소스)", () => {
+  const src = readFileSync(new URL("./deploy-verify.mjs", import.meta.url), "utf8");
+  const at = src.indexOf("export async function waitForLive");
+  assert.ok(at > 0);
+  const end = src.indexOf("\nexport ", at + 1);
+  const body = src.slice(at, end > 0 ? end : undefined);
+  assert.ok(body.includes("now = () => Date.now()"), "now 기본값은 () => Date.now()");
+  assert.ok(!body.includes("now = Date.now"), "now = Date.now는 진입 시점 참조를 고정함");
+});
+
+/** 가짜 git 실행기: 호출(인자·timeout)을 기록하고, on[명령]이 있으면 그 동작(시계 진행·예외)을 한다. */
+function fakeRun(c, on = {}) {
+  const calls = [];
+  const run = async (args, timeoutMs) => { calls.push({ cmd: args[0], args, timeoutMs }); const f = on[args[0]]; if (f) return f(); return ""; };
+  return { calls, run };
+}
+
+test("buildMatches: 접두사 일치면 git 0회로 true, 빈 EXPECT는 false", async () => {
+  const c = fakeClock();
+  const g = fakeRun(c);
+  assert.equal(await buildMatches({ expect: FAKE_EXPECT, seen: FAKE_EXPECT.slice(0, 7), deadline: 60000, now: c.now, run: g.run }), true);
+  assert.equal(await buildMatches({ expect: FAKE_EXPECT.slice(0, 7), seen: FAKE_EXPECT, deadline: 60000, now: c.now, run: g.run }), true);
+  assert.equal(await buildMatches({ expect: "", seen: FAKE_EXPECT, deadline: 60000, now: c.now, run: g.run }), false);
+  assert.equal(g.calls.length, 0);
+});
+
+test("buildMatches: 마감이 지났으면 git 0회·false, 남은 700ms면 timeout ≤ 700", async () => {
+  const late = fakeClock(1000);
+  const g1 = fakeRun(late);
+  assert.equal(await buildMatches({ expect: FAKE_EXPECT, seen: "fedcba9", deadline: 1000, now: late.now, run: g1.run }), false);
+  assert.equal(g1.calls.length, 0);
+  const c = fakeClock(1000);
+  const g2 = fakeRun(c);
+  assert.equal(await buildMatches({ expect: FAKE_EXPECT, seen: "fedcba9", deadline: 1700, now: c.now, run: g2.run }), true);
+  assert.deepEqual(g2.calls.map((x) => x.cmd), ["fetch", "merge-base"]);
+  assert.deepEqual(g2.calls[0].args, ["fetch", "-q", "origin", "fedcba9"]);
+  assert.deepEqual(g2.calls[1].args, ["merge-base", "--is-ancestor", FAKE_EXPECT, "fedcba9"]);
+  for (const x of g2.calls) assert.ok(x.timeoutMs > 0 && x.timeoutMs <= 700, `timeout ${x.timeoutMs}`);
+  assert.equal(g2.calls[0].timeoutMs, 700);
+  // 남은 시간이 길어도 git 하나는 60초까지
+  const g3 = fakeRun(c);
+  await buildMatches({ expect: FAKE_EXPECT, seen: "fedcba9", deadline: 1000 + 600000, now: c.now, run: g3.run });
+  assert.equal(g3.calls[0].timeoutMs, 60000);
+});
+
+test("buildMatches: fetch 뒤 마감 소진이면 merge-base 없이 false (fetch 예외 포함)", async () => {
+  for (const throws of [false, true]) {
+    const c = fakeClock(0);
+    const g = fakeRun(c, { fetch: () => { c.t = 5000; if (throws) throw new Error("ETIMEDOUT"); } });
+    assert.equal(await buildMatches({ expect: FAKE_EXPECT, seen: "fedcba9", deadline: 5000, now: c.now, run: g.run }), false, `throws=${throws}`);
+    assert.deepEqual(g.calls.map((x) => x.cmd), ["fetch"], `throws=${throws}`);
+  }
+});
+
+test("buildMatches: fetch 예외 뒤 merge-base 성공은 true, merge-base 예외·시간 초과는 false", async () => {
+  const c = fakeClock(0);
+  const ok = fakeRun(c, { fetch: () => { throw new Error("fetch failed"); } });
+  assert.equal(await buildMatches({ expect: FAKE_EXPECT, seen: "fedcba9", deadline: 60000, now: c.now, run: ok.run }), true);
+  assert.deepEqual(ok.calls.map((x) => x.cmd), ["fetch", "merge-base"]);
+  const notAncestor = fakeRun(c, { "merge-base": () => { throw Object.assign(new Error("exit 1"), { status: 1 }); } });
+  assert.equal(await buildMatches({ expect: FAKE_EXPECT, seen: "fedcba9", deadline: 60000, now: c.now, run: notAncestor.run }), false);
+  const timedOut = fakeRun(c, { "merge-base": () => { c.t = 60000; throw Object.assign(new Error("spawnSync git ETIMEDOUT"), { code: "ETIMEDOUT" }); } });
+  assert.equal(await buildMatches({ expect: FAKE_EXPECT, seen: "fedcba9", deadline: 60000, now: c.now, run: timedOut.run }), false);
+});
+
+test("waitMsFrom: 설정 없음은 12분, 빈 값·숫자 아님·0·음수·오버플로는 null, 소수 밀리초는 내림", () => {
+  assert.equal(waitMsFrom(undefined), 720000);
+  assert.equal(waitMsFrom("12"), 720000);
+  assert.equal(waitMsFrom("0.1"), 6000);
+  assert.equal(waitMsFrom("0.016675"), 1000);
+  for (const bad of ["", "   ", "abc", "0", "-1", "1e308", "Infinity", "NaN", "0.0000001"]) assert.equal(waitMsFrom(bad), null, JSON.stringify(bad));
+});
+
+const PROD = "https://prod.example.invalid";
+const prodGets = (r) => r.calls.filter((c) => c.method === "GET" && c.url.startsWith(`${PROD}/`)).length;
+const issueBody = (r) => JSON.parse(r.calls.find((c) => c.method === "POST" && c.url === `${API_REPO}/issues`).body).body;
+
+function assertStuckFailsInTime(mockProd) {
+    const r = runVerify("wait", { prodUrl: PROD, mockProd, waitMin: "0.1" });
+    assert.notEqual(r.code, null, `60초 제한에 걸림${r.why}`);
+    assert.equal(r.code, 1, r.why);
+    assert.ok(prodGets(r) >= 1, r.why);
+    assert.equal(r.count("POST", `${API_REPO}/issues`), 1, r.why);
+    assert.match(issueBody(r), /확인 안 됨/);
+    assert.match(issueBody(r), /0\.1분이 지나도/);
+    const limits = r.calls.filter((c) => c.method === "TIMEOUT").map((c) => c.ms);
+    assert.ok(limits.length >= 1, `AbortSignal.timeout이 쓰여야 함${r.why}`);
+    for (const ms of limits) assert.ok(Number.isInteger(ms) && ms > 0 && ms <= 6000, `제한 시간 ${ms}ms는 WAIT_MIN 0.1(6000ms) 안이어야 함`);
+    assert.ok(r.elapsed < 20000, `경과 ${r.elapsed}ms`);
+}
+
+test("⑥ wait: 운영 주소가 응답하지 않으면(hang) WAIT_MIN 마감 안에 실패로 끝난다", () => {
+  assertStuckFailsInTime("hang");
+});
+
+test("⑦ wait: 헤더 뒤 본문이 멈추면(bodyhang) WAIT_MIN 마감 안에 실패로 끝난다", () => {
+  assertStuckFailsInTime("bodyhang");
+});
+
+test("⑬ wait: 응답 본문이 중간에 끊기면(truncated·bodyreset) 성공으로 치지 않는다", () => {
+  for (const mockProd of ["truncated", "bodyreset"]) {
+    const r = runVerify("wait", { prodUrl: PROD, mockProd, waitMin: "0.02" });
+    assert.notEqual(r.code, null, `${mockProd}: 60초 제한에 걸림${r.why}`);
+    assert.equal(r.code, 1, `${mockProd}${r.why}`);
+    assert.ok(prodGets(r) >= 1, r.why);
+    assert.equal(r.count("POST", `${API_REPO}/issues`), 1, r.why);
+    assert.match(issueBody(r), /확인 안 됨/, mockProd);
+    assert.doesNotMatch(r.stderr ?? "", /TypeError|Unhandled/, mockProd);
+  }
+});
+
+test("⑧ wait: 일치 응답이 마감 뒤에 오면(late) 실패로 본다", () => {
+  const r = runVerify("wait", { prodUrl: PROD, mockProd: "late", waitMin: "12" });
+  assert.equal(r.code, 1, r.why);
+  assert.equal(r.count("POST", `${API_REPO}/issues`), 1, r.why);
+  assert.match(issueBody(r), new RegExp(`12분이 지나도 .*빌드가 ${FAKE_EXPECT.slice(0, 7)}`));
+});
+
+test("⑨ wait: WAIT_MIN 설정 없음은 기본 12분(11분 늦음은 성공, 13분 늦음은 실패)", () => {
+  const early = runVerify("wait", { prodUrl: PROD, mockProd: "late", lateMin: 11, waitMin: null });
+  assert.equal(early.code, 0, early.why);
+  assert.equal(early.calls.filter((c) => c.method === "POST").length, 0, early.why);
+  const late = runVerify("wait", { prodUrl: PROD, mockProd: "late", lateMin: 13, waitMin: null });
+  assert.equal(late.code, 1, late.why);
+  assert.equal(late.count("POST", `${API_REPO}/issues`), 1, late.why);
+  assert.match(issueBody(late), /12분이 지나도/);
+});
+
+test("⑩ wait: EXPECT 없음·빈 값·공백이면 종료 코드 1, Issue를 닫지 않는다", () => {
+  for (const expect of [null, "", "   "]) {
+    const r = runVerify("wait", { prodUrl: PROD, expect, openIssue: true });
+    const tag = `EXPECT=${JSON.stringify(expect)}`;
+    assert.equal(r.code, 1, tag + r.why);
+    assert.equal(r.count("PATCH", `${API_REPO}/issues/7`), 0, tag + r.why);
+    assert.equal(r.count("POST", `${API_REPO}/issues/7/comments`), 1, tag + r.why);
+    const c = r.calls.find((x) => x.method === "POST" && x.url === `${API_REPO}/issues/7/comments`);
+    assert.match(JSON.parse(c.body).body, /확인 못 함 — EXPECT 없음/);
+    assert.doesNotMatch(JSON.parse(c.body).body, /^해결:/);
+    assert.equal(prodGets(r), 0, tag + r.why);
+    assert.doesNotMatch(r.stderr, /TypeError|Cannot read/, tag + r.why);
+  }
+});
+
+test("⑪ wait: WAIT_MIN 빈 값·숫자 아님·0·음수·1e308이면 바로 종료 코드 1", () => {
+  for (const waitMin of ["", "abc", "0", "-1", "1e308"]) {
+    const r = runVerify("wait", { prodUrl: PROD, waitMin });
+    const tag = `WAIT_MIN=${JSON.stringify(waitMin)}`;
+    assert.notEqual(r.code, null, tag + r.why);
+    assert.equal(r.code, 1, tag + r.why);
+    assert.equal(prodGets(r), 0, tag + r.why);
+    assert.equal(r.count("POST", `${API_REPO}/issues`), 1, tag + r.why);
+    assert.match(issueBody(r), /확인 못 함 — WAIT_MIN/);
+    assert.ok(r.elapsed < 20000, `${tag} 경과 ${r.elapsed}ms`);
+  }
+});
+
+test("⑫ wait: WAIT_MIN 0.016675(소수 밀리초)도 정상 응답이면 성공", () => {
+  const r = runVerify("wait", { prodUrl: PROD, waitMin: "0.016675" });
+  assert.equal(r.code, 0, r.why);
+  assert.ok(prodGets(r) >= 1, r.why);
+  assert.equal(r.calls.filter((c) => c.method === "POST").length, 0, r.why);
+  for (const ms of r.calls.filter((c) => c.method === "TIMEOUT").map((c) => c.ms)) assert.ok(Number.isInteger(ms) && ms <= 1000, `제한 시간 ${ms}`);
 });
 
