@@ -34,7 +34,7 @@ import { GitHubError, approvePlan, checkIdea, createIdea, describeGitHubError, r
 import { pickWeekReading, validCap, weeklyLockView, type WeekReading, type WeeklyLockView } from "@/lib/orch/weeklyLock";
 import type { ClaudeLiveView } from "@/lib/orch/model";
 import { clearRepoCache, readRepoCached, readWeeklyLockCached } from "@/lib/orch/repoCache";
-import { syncWeekMemo } from "@/lib/orch/weekMemoSync";
+import { afterWeekMemoIdle, syncWeekMemo } from "@/lib/orch/weekMemoSync";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -146,9 +146,18 @@ async function handleAction(b: Record<string, unknown>): Promise<Response> {
     const pick = pickWeekReading(liveReading ? [...week.readings, liveReading] : week.readings);
     if (!pick) return NextResponse.json({ error: "week_unknown" }, { status: 503, headers: NOSTORE });
     const stored = `${pct}@${new Date(Date.parse(pick.resetsAt)).toISOString()}`;
+    // 엔진을 깨우기 전에 실시간 값부터 허브 메모에 맞춘다(2.104.6). 실패해도 잠금 % 저장·깨우기는 그대로 한다.
+    const d = liveMemoDecision(liveReading, week.readings);
+    let memo: "written" | "already" | "skipped" | "failed" = "skipped";
+    if (d) {
+      const o = await syncWeekMemo(d.reading, (x, ctx) => writeWeekMemo(x, process.env, undefined, { beforeWrite: ctx.commit }), { skip: d.skip });
+      memo = o === "written" ? "written" : o === "reused" ? "already" : o === "failed" ? "failed" : "skipped";
+    }
+    // d가 없거나 낡은 값이어도, 이 프로세스에서 진행 중이던(기다리는 동안 추가된 것 포함) 메모 쓰기가 모두 끝난 뒤에 cap 저장·깨우기로 간다.
+    // 마지막 사슬 확인과 cap 저장 시작은 같은 동기 구간이어야 해서(그 사이 await 금지) afterWeekMemoIdle 안에서 시작한다.
     try {
-      const r = await writeWeeklyCap(stored, repos, process.env);
-      return NextResponse.json({ ok: true, cap: pct, stored, woke: r.woke }, { headers: NOSTORE });
+      const r = await afterWeekMemoIdle(() => writeWeeklyCap(stored, repos, process.env));
+      return NextResponse.json({ ok: true, cap: pct, stored, woke: r.woke, memo }, { headers: NOSTORE });
     } catch (e) {
       return NextResponse.json({ error: "github_error", detail: describeGitHubError(e) }, { status: 502, headers: NOSTORE });
     }

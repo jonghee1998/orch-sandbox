@@ -218,10 +218,19 @@ export async function syncWeekMemo(r: WeekReading, write: WeekMemoWriter, opts: 
 
 /** 지금 시작·대기 중인 모든 메모 쓰기가 끝날 때까지 기다린다(기다리는 중 들어온 쓰기 포함, reject 없음, 새 쓰기 시작 없음). */
 export async function awaitWeekMemoIdle(): Promise<void> {
+  return afterWeekMemoIdle(() => undefined);
+}
+
+/**
+ * 메모 쓰기가 모두 끝난 것을 확인한 바로 그 동기 실행 구간에서 next를 시작한다. awaitWeekMemoIdle() 뒤에 이어서 쓰면
+ * 반환~재개 사이에 새 쓰기가 등록될 수 있으므로(그 쓰기가 끝나기 전에 next가 돌아감), 마지막 사슬 확인과 next 호출 사이에
+ * await를 두지 않는다. next가 시작된 뒤에 등록된 쓰기는 기다리지 않는다.
+ */
+export async function afterWeekMemoIdle<T>(next: () => T | Promise<T>): Promise<T> {
   for (;;) {
     const c = chain;
     await c.then(() => undefined, () => undefined);
-    if (c === chain) return;
+    if (c === chain) return next();
   }
 }
 
