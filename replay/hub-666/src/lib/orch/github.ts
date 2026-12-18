@@ -528,15 +528,16 @@ export const WEEK_MEMO_TIMEOUT_MS = 8000;
  * 상황판 실시간 확인 값을 허브 메모에 남긴다(엔진이 같은 값으로 판정하게). 2.104.6: 쓰기 직전 허브 메모를 다시 읽는다.
  *   "written" = 실제로 씀 · "skipped" = 쓰지 않음(허브에 더 새 메모 — 확인 시각이 더 늦거나, 같은 시각에 다른 값 —
  *   또는 재조회 뒤 isCurrent() 가 false) · "failed" = 쓰기 토큰 없음(호출 0회), 재조회 실패·시간 초과·확인 불능, 쓰기 실패.
- * 재조회: 404 = 메모 없음, 빈(또는 null — GitHub 의 '설명 없음') description = 메모 없음, 형식은 맞지만 이미 지난(엔진이 안 쓰는)
- * 메모 = 덮어씀. 200 인데 description 키 없음·타입 틀림·JSON 예외·비어 있지 않은데 형식이 틀린 메모 = 확인 불능(쓰지 않음).
+ * 재조회: 404 = 메모 없음, 빈 문자열(또는 null — GitHub 의 '설명 없음') description = 메모 없음, 형식은 맞지만 이미 지난(엔진이 안 쓰는)
+ * 메모 = 덮어씀. 200 인데 description 키 없음·타입 틀림·JSON 예외·비어 있지 않은데(공백뿐 포함) 형식이 틀린 메모 = 확인 불능(쓰지 않음).
+ * 같은 확인 시각·다른 값은 외부 메모로 보존하되, opts.isOwn(hub) 가 true(이 프로세스가 쓴 앞 값)면 바꾼다.
  * 재조회·PATCH·POST 마다 제한 시간 timeoutMs(기본 8초). 엔진과의 원자성은 없다: 재조회와 PATCH 사이에 엔진이 쓴 값은 덮을 수 있다.
  */
 export async function writeWeekMemo(
   r: WeekReading,
   env: Env,
   f: Fetch = fetch,
-  opts: { isCurrent?: () => boolean; timeoutMs?: number } = {},
+  opts: { isCurrent?: () => boolean; isOwn?: (hub: WeekReading) => boolean; timeoutMs?: number } = {},
 ): Promise<"written" | "skipped" | "failed"> {
   const token = writeToken(env);
   if (!token) return "failed";
@@ -547,8 +548,9 @@ export async function writeWeekMemo(
     if (!j || typeof j !== "object" || !("description" in j)) return "failed";
     const d = (j as { description: unknown }).description;
     if (d !== null && typeof d !== "string") return "failed";
-    const text = (d ?? "").trim();
-    if (text) {
+    // 진짜 빈 문자열·null 만 '메모 없음'. 공백뿐인 문자열은 비어 있지 않은 잘못된 메모 → 확인 불능.
+    const text = d ?? "";
+    if (text !== "") {
       hub = parseWeekMemo(text);
       if (!hub) return "failed"; // 잘리거나 잘못된 메모: 무엇이 있는지 모르니 덮지 않음
     }
@@ -558,7 +560,8 @@ export async function writeWeekMemo(
   if (hub && pickWeekReading([hub])) {
     const ht = Date.parse(hub.checkedAt), t = Date.parse(r.checkedAt);
     const same = hub.pct === r.pct && Date.parse(hub.resetsAt) === Date.parse(r.resetsAt);
-    if (ht > t || (ht === t && !same)) return "skipped";
+    // 같은 시각·다른 값이라도 이 프로세스가 쓴 앞 값이면 외부 메모가 아니니 나중에 등록된 값으로 바꾼다.
+    if (ht > t || (ht === t && !same && !opts.isOwn?.(hub))) return "skipped";
   }
   if (opts.isCurrent && !opts.isCurrent()) return "skipped";
   try { await putLabel(f, token, HUB_REPO, WEEKLY_MEMO_LABEL, weekMemo(r), ms); return "written"; } catch { return "failed"; }

@@ -9,7 +9,8 @@ import { WEEKLY_CAP_LABEL, WEEKLY_MEMO_LABEL, HUB_REPO, SANDBOX_REPO, capFor, ca
 import { resetRepoCacheForTest } from "./repoCache";
 import { resetCodexCacheForTest } from "./codexLive";
 import { claudeLive, resetLiveCacheForTest } from "./liveUsage";
-import { resetWeekMemoSyncForTest } from "./weekMemoSync";
+import { resetWeekMemoSyncForTest, syncWeekMemo } from "./weekMemoSync";
+import { writeWeekMemo } from "./github";
 
 type Core = {
   validCap: (v: unknown) => number | null;
@@ -471,4 +472,29 @@ test("2.104.6 GET: 낡은 60초 캐시가 메모 없음을 보여 줘도 쓰기 
     assert.equal(hubMemoWrites(calls).length, 1, "PATCH·POST 가 늘지 않음");
     assert.equal(labels[HUB_REPO][WEEKLY_MEMO_LABEL], C);
   }, { live: { pct: 63, resetsAt: inMs(2 * DAY) } }, { failMemoWrites: 1 });
+});
+
+test("2.104.6 GET: 이 프로세스가 쓴 같은 확인 시각·다른 값의 허브 메모는 실시간 값으로 다시 맞추고, 외부 값은 보존", async () => {
+  const liveOpt: LiveOpt = { live: { pct: 60, resetsAt: inMs(2 * DAY) } };
+  // 이 프로세스가 같은 확인 시각에 61%를 먼저 썼다(겹친 실시간 조회가 다른 값을 줌) → GET 이 60%로 다시 맞춘다.
+  await withRoute({}, ENV_LIVE, async ({ get, calls, labels }) => {
+    const live = await fillLive();
+    const own = { ...live, pct: 61 };
+    assert.equal(await syncWeekMemo(own, (x, ctx) => writeWeekMemo(x, process.env, undefined, ctx)), "written");
+    assert.equal(labels[HUB_REPO][WEEKLY_MEMO_LABEL], weekMemo(own));
+    const n = hubMemoWrites(calls).length;
+    await get();
+    assert.equal(labels[HUB_REPO][WEEKLY_MEMO_LABEL], weekMemo(live), "자기 앞 값은 나중 실시간 값으로 교체");
+    assert.equal(hubMemoWrites(calls).length, n + 1);
+  }, liveOpt);
+  // 같은 확인 시각·다른 값을 외부(엔진·다른 서버)가 썼다면 보존한다.
+  await withRoute({}, ENV_LIVE, async ({ get, calls, labels }) => {
+    const live = await fillLive();
+    const ext = weekMemo({ ...live, pct: 61 });
+    labels[HUB_REPO] = { [WEEKLY_MEMO_LABEL]: ext };
+    await get();
+    await get();
+    assert.equal(hubMemoWrites(calls).length, 0, "PATCH·POST 0회");
+    assert.equal(labels[HUB_REPO][WEEKLY_MEMO_LABEL], ext);
+  }, liveOpt);
 });

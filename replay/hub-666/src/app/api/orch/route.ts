@@ -34,7 +34,7 @@ import { GitHubError, approvePlan, checkIdea, createIdea, describeGitHubError, r
 import { pickWeekReading, validCap, weeklyLockView, type WeekReading, type WeeklyLockView } from "@/lib/orch/weeklyLock";
 import type { ClaudeLiveView } from "@/lib/orch/model";
 import { clearRepoCache, readRepoCached, readWeeklyLockCached } from "@/lib/orch/repoCache";
-import { syncWeekMemo } from "@/lib/orch/weekMemoSync";
+import { isOwnWeekMemo, syncWeekMemo } from "@/lib/orch/weekMemoSync";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -71,7 +71,8 @@ function liveWeekReading(live: ClaudeLiveView | null): WeekReading | null {
 /**
  * 유효한 실시간 값을 허브 메모에 맞출지(2.104.6). null = 유효한 실시간 값 없음. reading 은 항상 실시간 값 그대로.
  * skip 없음 = 써야 함(메모 없음, 또는 실시간이 더 새롭고 값이 다름) · "newer" = 메모가 더 새로움(값이 같아도 먼저 이쪽 —
- * 더 새 메모의 시각을 되돌리지 않게) 또는 같은 시각에 값이 다름 · "same" = 메모가 같거나 이전 시각이고 값이 같음.
+ * 더 새 메모의 시각을 되돌리지 않게) 또는 같은 시각에 값이 다른 외부 메모 · "same" = 메모가 같거나 이전 시각이고 값이 같음.
+ * 같은 시각에 값이 다른 메모가 이 프로세스가 쓴 앞 값(isOwnWeekMemo)이면 skip 없음 — 나중 실시간 값으로 바꾼다.
  */
 function liveMemoDecision(liveReading: WeekReading | null, readings: WeekReading[]): { reading: WeekReading; skip?: "same" | "newer" } | null {
   if (!liveReading || !pickWeekReading([liveReading])) return null;
@@ -82,6 +83,8 @@ function liveMemoDecision(liveReading: WeekReading | null, readings: WeekReading
   if (bt > lt) return { reading: liveReading, skip: "newer" };
   if (same) return { reading: liveReading, skip: "same" };
   if (lt > bt) return { reading: liveReading };
+  // 같은 시각·다른 값: 이 프로세스가 쓴 앞 값이면 나중 실시간 값으로 바꾸고, 외부(엔진·다른 서버) 값이면 보존한다.
+  if (isOwnWeekMemo(best)) return { reading: liveReading };
   return { reading: liveReading, skip: "newer" };
 }
 
@@ -90,7 +93,7 @@ async function weeklyLockWithLive(week: { capRaw: string; readings: WeekReading[
   const liveReading = liveWeekReading(live);
   const d = liveMemoDecision(liveReading, week.readings);
   // skip 이 있어도 부른다: 최신 확인 시각을 등록하고, 이 프로세스가 앞서 쓴 낡은 값이 있으면 메모를 다시 맞춘다. 결과는 화면에 쓰지 않는다.
-  if (d) await syncWeekMemo(d.reading, (x, ctx) => writeWeekMemo(x, process.env, undefined, { isCurrent: ctx.isCurrent }), { skip: d.skip });
+  if (d) await syncWeekMemo(d.reading, (x, ctx) => writeWeekMemo(x, process.env, undefined, { isCurrent: ctx.isCurrent, isOwn: ctx.isOwn }), { skip: d.skip });
   return weeklyLockView(week.capRaw, liveReading ? [...week.readings, liveReading] : week.readings);
 }
 
