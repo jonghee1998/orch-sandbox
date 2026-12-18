@@ -337,6 +337,27 @@ test("A 진행 → B 대기 → C 등록: A 성공·실패 각각 B 취소, 최�
   }
 });
 
+const ticks = async (k: number) => { for (let i = 0; i < k; i++) await Promise.resolve(); };
+
+test("같은 checkedAt A·B 뒤 취소된 A 예약에 합류하지 않음: 다시 온 A는 새로 써서 written", async () => {
+  const A = rd(61, -1), B = rd(62, -1);
+  for (const [x, y] of [[A, B], [B, A]]) {
+    for (let k = 0; k <= 8; k++) {
+      resetWeekMemoSyncForTest();
+      const { s, write } = store();
+      const p1 = syncWeekMemo(x, write);
+      const p2 = syncWeekMemo(y, write);
+      await ticks(k);
+      const p3 = syncWeekMemo(x, write);
+      const [r1, r2, r3] = await Promise.all([p1, p2, p3]);
+      const name = `${x.pct}-${y.pct}-${x.pct} k=${k} → ${r1},${r2},${r3}`;
+      assert.equal(r3, "written", name);
+      assert.deepEqual(s.last, x, `${name}: 마지막에 부른 값이 기록`);
+      assert.ok(s.log.filter((r) => r.pct === x.pct).length <= 1, `${name}: 같은 값 실제 쓰기 1회 이하`);
+    }
+  }
+});
+
 test("쓰기 직전 다시 읽어 더 새 값 보존(skipped): done·쓰기 기록·시도 횟수 그대로", async () => {
   {
     const { s, write } = store([false, false, "skipped", "skipped", false, true]);
@@ -447,8 +468,38 @@ test("실제 쓰기: 다시 읽기 404·빈 설명·null 설명·공백 설명·
   }
   resetWeekMemoSyncForTest();
   const h = fakeHub(weekMemo(A));
-  assert.equal(await syncWeekMemo(A, real(h)), "written");
+  assert.equal(await syncWeekMemo(A, real(h)), "skipped", "실제 쓰기가 없으면 written 이 아님");
   assert.equal(writesOf(h), 0, "이미 같은 메모면 PATCH·POST 0회");
+});
+
+test("실제 쓰기: 다시 읽은 메모가 이미 같으면 skipped(성공 기록 아님), 메모가 비워진 뒤 같은 값은 다시 써서 복구", async () => {
+  const A = rd(61, -2);
+  const h = fakeHub(weekMemo(A));
+  assert.equal(await writeWeekMemo(A, ENV, h.f), "skipped", "writeWeekMemo 자체도 실제 쓰기 없으면 skipped");
+  assert.equal(await syncWeekMemo(A, real(h)), "skipped");
+  assert.equal(await syncWeekMemo(A, real(h), { skip: "same" }), "skipped", "쓴 기록이 없어 same 생략(허브 메모를 건드리지 않음)");
+  assert.equal(writesOf(h), 0);
+  h.memo = ""; // 누가 허브 메모를 비움
+  assert.equal(await syncWeekMemo(A, real(h)), "written", "reused 가 아니라 다시 읽고 실제로 써서 복구");
+  assert.equal(writesOf(h), 1);
+  assert.equal(h.memo, weekMemo(A));
+  assert.equal(await syncWeekMemo(A, real(h)), "reused", "실제 쓰기 성공 뒤에만 reused");
+  assert.equal(writesOf(h), 1);
+
+  // 같은 메모 skipped 는 시도 횟수에 안 셈: 2번 실패 뒤 skipped 가 여러 번 나와도 3번째 실제 시도가 남는다
+  resetWeekMemoSyncForTest();
+  const old = weekMemo(rd(10, -10));
+  const g = fakeHub(old);
+  g.on = (m, n) => (m === "PATCH" && n <= 2 ? new Response("{}", { status: 500 }) : undefined);
+  assert.equal(await syncWeekMemo(A, real(g)), "failed");
+  assert.equal(await syncWeekMemo(A, real(g)), "failed");
+  g.memo = weekMemo(A); // 다른 쪽이 같은 값을 씀
+  assert.equal(await syncWeekMemo(A, real(g)), "skipped");
+  assert.equal(await syncWeekMemo(A, real(g)), "skipped");
+  g.memo = old; // 다시 낡은 값으로
+  assert.equal(await syncWeekMemo(A, real(g)), "written", "3번째 실제 시도");
+  assert.equal(g.memo, weekMemo(A));
+  assert.equal(g.calls.filter((c) => c.method === "PATCH").length, 3);
 });
 
 test("실제 쓰기: 다시 읽기 500·description 없음·타입 틀림·JSON 예외·잘린 메모는 쓰기 0회 failed", async () => {
@@ -613,4 +664,36 @@ test("실제 쓰기: 같은 값 동시 두 호출 → 다시 읽기 1회·PATCH 
   assert.deepEqual(await Promise.all([syncWeekMemo(A, real(h)), syncWeekMemo({ ...A }, real(h))]), ["written", "written"]);
   assert.deepEqual(h.calls.map((c) => c.method), ["GET", "PATCH", "POST"]);
   assert.equal(h.memo, weekMemo(A));
+});
+
+test("실제 쓰기: 같은 checkedAt A·B·A / B·A·B를 마이크로태스크 간격 0~8로 → 취소된 예약에 합류하지 않고 마지막 값이 기록", async () => {
+  const A = rd(61, -1), B = rd(62, -1), X = rd(50, -2);
+  for (const mode of ["free", "reread", "queued"] as const) {
+    for (const [x, y] of [[A, B], [B, A]]) {
+      for (let t1 = -1; t1 <= 8; t1++) { // -1 = await 없이 바로(같은 동기 구간)
+        for (let t2 = -1; t2 <= 8; t2++) {
+          if (mode !== "free" && t1 > -1) continue; // 게이트가 있는 경우는 둘째 간격만 바꾼다
+          resetWeekMemoSyncForTest();
+          const h = fakeHub(weekMemo(rd(10, -10)));
+          const gate = deferred<void>();
+          if (mode !== "free") h.on = (m, n) => (m === "GET" && n === 1 ? gate.promise : undefined);
+          if (mode === "queued") { void syncWeekMemo(X, real(h)); await flush(); } // X 가 다시 읽기에서 멈춤 → x 는 예약 대기
+          const p1 = syncWeekMemo(x, real(h));
+          if (mode === "reread") await flush(); // x 가 다시 읽기에서 멈춤(진행 중)
+          if (t1 >= 0) await ticks(t1);
+          const p2 = syncWeekMemo(y, real(h));
+          gate.resolve();
+          if (t2 >= 0) await ticks(t2);
+          const p3 = syncWeekMemo(x, real(h));
+          const rs = await Promise.all([p1, p2, p3]);
+          await awaitWeekMemoIdle();
+          const name = `${mode} ${x.pct}-${y.pct}-${x.pct} t1=${t1} t2=${t2} → ${rs.join(",")}`;
+          assert.equal(h.memo, weekMemo(x), `${name}: 마지막에 부른 값이 남음`);
+          assert.ok(rs[2] === "written" || rs[2] === "reused", `${name}: 마지막 호출이 취소되지 않음`);
+          assert.ok(h.written.every((w, i) => i === 0 || w !== h.written[i - 1]), `${name}: 같은 값 연달아 두 번 쓰기 없음 (${h.written.length})`);
+          assert.ok(!h.written.includes(weekMemo(X)), `${name}: 낡은 X 쓰기 0회`);
+        }
+      }
+    }
+  }
 });

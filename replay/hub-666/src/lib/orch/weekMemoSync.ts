@@ -15,7 +15,7 @@ import type { WeekReading } from "./weeklyLock";
 
 export const WEEK_MEMO_MAX_ATTEMPTS = 3;
 export type WeekMemoSyncOutcome = "written" | "reused" | "failed" | "stale" | "skipped";
-/** 실제 쓰기 함수 결과. written: 허브 메모가 이 값이 됨 / skipped: 쓰지 않음(허브에 더 새 값이 있거나, 그새 더 새 값이 등록됨) / failed. */
+/** 실제 쓰기 함수 결과. written: 이번에 실제로 씀 / skipped: 실제 쓰기 없음(허브에 더 새 값·이미 같은 메모·그새 더 새 값 등록 — 성공 기록·시도 횟수 그대로) / failed. */
 export type WeekMemoWriteResult = "written" | "skipped" | "failed";
 export interface WeekMemoWriteCtx {
   /** 이 쓰기의 값이 아직 최신 등록 값인지. write 는 PATCH·POST 직전에 물어 false 면 쓰지 않고 "skipped" 를 돌려준다. */
@@ -35,8 +35,9 @@ let epoch = 0;
 let gen = 0;
 /** cur.at 안에서 값별 시도 횟수. */
 let attempts = new Map<string, number>();
-/** cur.at 안에서 값별 진행 중(예약 포함) 쓰기. */
-let inflight = new Map<string, Promise<WeekMemoSyncOutcome>>();
+/** cur.at 안에서 값별 진행 중(예약 포함) 쓰기. open=false 면 이미 쓰지 않기로(취소) 또는 결과가 정해진 것 — 합류하지 않는다. */
+interface Entry { p: Promise<WeekMemoSyncOutcome>; open: boolean }
+let inflight = new Map<string, Entry>();
 /** 실제로 시작한(write 를 부른) 지금 진행 중인 쓰기의 값. */
 let running: WeekReading | null = null;
 /** 마지막으로 끝난 실제 쓰기(허브에 쓰려고 한 것)의 값과 성공 여부. 생략·취소된 쓰기는 바꾸지 않는다. */
@@ -73,28 +74,39 @@ export async function syncWeekMemo(r: WeekReading, write: WeekMemoWrite, opts: {
   // (다) 같은 값: 성공한 쓰기가 마지막이면 재사용, 진행 중이면 합류, 상한이면 실패
   if (!running && last?.ok && sameFull(last.r, r)) return "reused";
   const joined = inflight.get(key);
-  if (joined) return joined;
+  if (joined?.open) return joined.p;
   const n = attempts.get(key) ?? 0;
   if (n >= WEEK_MEMO_MAX_ATTEMPTS) return "failed";
   // (라) 쓰기 예약
   attempts.set(key, n + 1);
   const myEpoch = epoch, myGen = gen, myAttempts = attempts;
   const undoAttempt = () => { if (gen === myGen && epoch === myEpoch && attempts === myAttempts) attempts.set(key, Math.max(0, (attempts.get(key) ?? 1) - 1)); };
-  const job = chain.then(async (): Promise<WeekMemoSyncOutcome> => {
-    if (gen !== myGen || !isCur(r)) { undoAttempt(); return "stale"; } // 그새 더 새 값이 등록됨 → write 없이 취소
+  const entry: Entry = { p: undefined as unknown as Promise<WeekMemoSyncOutcome>, open: true };
+  // 결과가 정해지거나(취소 포함) 쓰지 않기로 한 순간 동기적으로 닫는다 — 그 뒤 온 같은 값은 합류하지 않고 새로 예약한다(취소된 예약에 합류해 최신 값이 빠지는 일 방지).
+  const close = () => {
+    if (!entry.open) return;
+    entry.open = false;
+    if (gen === myGen && inflight.get(key) === entry) inflight.delete(key);
+  };
+  entry.p = chain.then(async (): Promise<WeekMemoSyncOutcome> => {
+    if (gen !== myGen || !isCur(r)) { close(); undoAttempt(); return "stale"; } // 그새 더 새 값이 등록됨 → write 없이 취소
     running = r;
     let res: WeekMemoWriteResult;
-    try { res = toResult(await write(r, { isCurrent: () => gen === myGen && isCur(r) })); } catch { res = "failed"; }
+    const isCurrent = () => {
+      const c = gen === myGen && isCur(r);
+      if (!c) close(); // write 가 PATCH 직전에 취소를 확인한 순간부터 합류 금지
+      return c;
+    };
+    try { res = toResult(await write(r, { isCurrent })); } catch { res = "failed"; }
+    close();
     if (gen !== myGen) return res === "skipped" ? "stale" : res;
     running = null;
     if (res === "skipped") { undoAttempt(); return isCur(r) ? "skipped" : "stale"; }
     last = { r, ok: res === "written" };
     return res;
   });
-  const p: Promise<WeekMemoSyncOutcome> = job.finally(() => {
-    if (gen === myGen && inflight.get(key) === p) inflight.delete(key);
-  });
-  inflight.set(key, p);
+  const p = entry.p;
+  inflight.set(key, entry);
   chain = settle(p);
   return p;
 }

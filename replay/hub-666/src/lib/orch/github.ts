@@ -541,7 +541,7 @@ const ok2xx = (s: number) => s >= 200 && s < 300;
 
 /**
  * 상황판 실시간 확인 값을 허브 메모에 남긴다(엔진이 같은 값으로 판정하게). 2.104.6: 결과 세 가지.
- *   written: 허브 메모가 이 값이 됨(이미 정확히 같은 메모면 쓰지 않고 written) / skipped: 쓰지 않음 / failed: 실패·확인 불능.
+ *   written: 이번에 PATCH·POST 로 실제로 씀 / skipped: 실제 쓰기 없음(허브에 더 새 값, 이미 같은 메모, 그새 더 새 값 등록) / failed: 실패·확인 불능.
  * 쓰기 직전에 허브 메모를 다시 읽는다: 404·빈 설명(null 포함)은 메모 없음, 형식은 맞지만 지난(무효) 메모는 덮어씀,
  * 확인 시각이 r 보다 늦은 유효 메모(엔진이 쓴 더 새 값)는 보존(skipped). 읽기 실패(500·시간 초과)·description 없음·타입 틀림·
  * JSON 예외·비어 있지 않은 잘못된 메모는 확인 불능 → 쓰지 않고 failed. 쓰기 토큰 없으면 호출 없이 failed.
@@ -571,7 +571,7 @@ export async function writeWeekMemo(r: WeekReading, env: Env, f: Fetch = fetch, 
       if (!hub) return "failed"; // 잘리거나 잘못된 메모: 무엇인지 모르니 덮지 않는다
       if (pickWeekReading([hub])) { // 지난·무효 메모는 덮어쓴다
         if (Date.parse(hub.checkedAt) > Date.parse(r.checkedAt)) return "skipped"; // 더 새 허브 값 보존
-        if (desc === want) return "written";
+        if (desc === want) return "skipped"; // 이미 같은 메모: 실제 쓰기가 없으니 성공(written)으로 치지 않는다 — 다음 요청이 다시 읽어 확인한다
       }
     }
   }
