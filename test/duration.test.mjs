@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseDuration, parseHms } from '../src/duration.mjs';
+import { parseDuration, parseHms, formatMinutes } from '../src/duration.mjs';
 
 const supported = [
   ['1시간 30분', 90], ['1시간30분', 90], ['1 시간 30 분', 90], ['2시간', 120],
@@ -67,4 +67,20 @@ test('parseHms: 길이 상한 경계(50자 허용, 51자 null)', () => {
 test('parseHms: 같은 입력은 같은 결과', () => {
   assert.equal(parseHms('01:02:03'), 3723);
   assert.equal(parseHms('01:02:03'), 3723);
+});
+
+test('formatMinutes: 정수가 아니면 null', () => {
+  for (const v of [-1, 1.5, '90', '', null, undefined, NaN, Infinity, {}]) {
+    assert.equal(formatMinutes(v), null, String(v));
+  }
+});
+
+test('formatMinutes: 분 단위 변환', () => {
+  const cases = [[0, '0분'], [59, '59분'], [60, '1시간'], [61, '1시간 1분'], [125, '2시간 5분'], [120, '2시간']];
+  for (const [n, expected] of cases) assert.equal(formatMinutes(n), expected, String(n));
+});
+
+test('formatMinutes: 같은 입력은 같은 결과', () => {
+  assert.equal(formatMinutes(125), '2시간 5분');
+  assert.equal(formatMinutes(125), '2시간 5분');
 });
