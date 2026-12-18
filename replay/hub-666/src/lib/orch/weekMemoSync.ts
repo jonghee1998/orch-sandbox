@@ -80,7 +80,8 @@ export async function syncWeekMemo(r: WeekReading, write: WeekMemoWrite, opts: {
   }
   // (나) 쓸 필요 판단
   if (opts.skip === "newer") { await idle(); return "skipped"; }
-  if (opts.skip === "same" && sameSkipOk(r)) { await idle(); return "skipped"; }
+  // 같은 값의 쓰기가 이미 예약·실행 중이면 생략하지 않고 그 쓰기에 합류한다(두 요청이 같은 결과를 받음).
+  if (opts.skip === "same" && !inflight.has(key) && sameSkipOk(r)) { await idle(); return "skipped"; }
   // (다) 같은 값 재사용·합류·상한
   const issued = lastIssued();
   if (doneKey === key && !running && issued && lastOk() === true && tOf(issued) === t && keyOf(issued) === key) return "reused";

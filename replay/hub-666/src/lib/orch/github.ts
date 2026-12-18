@@ -11,7 +11,7 @@
 import type { PatchNote } from "@/lib/patchnotes";
 import { ARCH_MAX_BYTES, USAGE_RETRY_MS, appFromEnv, parseAppLink, type RoadmapApp, type DeployMode, parseArchitecture, type Architecture, deployEveryFromVars, isSelfRepo, parseRoadmap, parseRun, parseUsage, parseRetro, type RetroView, sortRuns, switchesFromVars, usageStale, type Idea, type OrchRun, type PendingPlan, type RepoView, type Roadmap, type UsageRefresh, type UsageView, parsePatchNotes, parseAiJobs, type AiJob } from "./model";
 import { isPlanCandidate, parsePendingPlan, type PlanComment, type PlanIssue } from "./plans";
-import { HUB_REPO, SANDBOX_REPO, WEEKLY_CAP_LABEL, WEEKLY_MEMO_LABEL, parseWeekMemo, weekMemo, type WeekReading } from "./weeklyLock";
+import { HUB_REPO, SANDBOX_REPO, WEEKLY_CAP_LABEL, WEEKLY_MEMO_LABEL, parseWeekMemo, pickWeekReading, weekMemo, type WeekReading } from "./weeklyLock";
 import { IDEA_PREFIX, MAX_MINE, isIdeaCandidate, parseIdea, type IdeaComment, type IdeaIssue } from "./ideas";
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -526,10 +526,11 @@ async function withTimeout<T>(ms: number, fn: (signal: AbortSignal) => Promise<T
  *             등록됨(opts.stillCurrent가 false — PATCH·POST 직전마다 확인)
  *   failed  — 쓰기 토큰 없음, 허브 메모를 확인할 수 없음(404 말고 오류·시간 초과·JSON 예외·description이 문자열/null이 아님·
  *             비어 있지 않은데 메모 형식이 아님), PATCH·POST 실패·시간 초과
- * 라벨 없음(404)·빈 description은 메모 없음으로 보고 쓴다. 정상 형식이지만 더 낡은 메모는 덮어쓴다.
+ * 라벨 없음(404)·빈 description은 메모 없음으로 보고 쓴다. 정상 형식이지만 더 낡은 메모, 또는 확인 시각이 더 늦어도
+ * 만료·무효인 메모(pickWeekReading이 버리는 것: 초기화 시각이 지났거나 8일 넘게 앞, 확인 시각이 5분 넘게 미래)는 덮어쓴다.
  * 보장 범위: 재조회와 PATCH 사이에 엔진이 쓰면 덮을 수 있다(라벨 API에 조건부 쓰기가 없음). 이 프로세스 안 순서는 weekMemoSync가 지킨다.
  */
-export async function writeWeekMemo(r: WeekReading, env: Env, f: Fetch = fetch, opts: { timeoutMs?: number; stillCurrent?: () => boolean } = {}): Promise<"written" | "skipped" | "failed"> {
+export async function writeWeekMemo(r: WeekReading, env: Env, f: Fetch = fetch, opts: { timeoutMs?: number; stillCurrent?: () => boolean; nowMs?: number } = {}): Promise<"written" | "skipped" | "failed"> {
   const token = writeToken(env);
   if (!token) return "failed";
   const ms = opts.timeoutMs ?? WEEK_MEMO_FETCH_TIMEOUT_MS;
@@ -548,7 +549,9 @@ export async function writeWeekMemo(r: WeekReading, env: Env, f: Fetch = fetch, 
   if (text) {
     const hub = parseWeekMemo(text);
     if (!hub) return "failed"; // 잘리거나 잘못된 메모: 무엇이 적혀 있는지 모르니 덮지 않는다
-    if (Date.parse(hub.checkedAt) > Date.parse(r.checkedAt)) return "skipped";
+    // 엔진·상황판이 쓰지 않는 메모(초기화 시각이 지났거나 너무 멀거나, 확인 시각이 미래)는 확인 시각과 상관없이 덮어쓴다.
+    const live = pickWeekReading([hub], opts.nowMs ?? Date.now());
+    if (live && Date.parse(live.checkedAt) > Date.parse(r.checkedAt)) return "skipped";
   }
   const description = weekMemo(r);
   if (opts.stillCurrent && !opts.stillCurrent()) return "skipped";
