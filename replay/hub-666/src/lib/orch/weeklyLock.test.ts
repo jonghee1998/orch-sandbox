@@ -104,6 +104,8 @@ type MemoOpt = {
   timeoutMs?: number;
   /** 2.104.6 Step 2: 허브 메모 라벨 쓰기(PATCH·생성 POST)의 description이 match면 until이 풀릴 때까지 응답을 미룸. fail이면 풀린 뒤 500. */
   holdMemoWrites?: { match: (description: string) => boolean; until: Promise<void>; fail?: boolean }[];
+  /** 수정 1회차: 이 저장소 메모 라벨의 n번째 GET은 values[n](null이면 404)을 줌. 끝을 넘으면 마지막 값 반복. */
+  memoReadScript?: { repo: string; values: (string | null)[] };
 };
 
 function fakeGitHub(labels: Record<string, Record<string, string>>, liveOpt: LiveOpt = {}, memoOpt: MemoOpt = {}) {
@@ -117,6 +119,7 @@ function fakeGitHub(labels: Record<string, Record<string, string>>, liveOpt: Liv
     hung.set(h, n + 1);
     return true;
   };
+  let scriptReads = 0;
   let memoWriteFails = 0;
   const failMemoWrite = () => { if (memoWriteFails < (memoOpt.failMemoWrites ?? 0)) { memoWriteFails++; return true; } return false; };
   const holdWrite = async (body: unknown) => {
@@ -144,6 +147,11 @@ function fakeGitHub(labels: Record<string, Record<string, string>>, liveOpt: Liv
       const name = decodeURIComponent(lm[1]);
       if (method === "GET" && hangRead(repo, name)) return new Promise<Response>((_, reject) => init?.signal?.addEventListener("abort", () => reject(new Error("aborted"))));
       if (name === WEEKLY_MEMO_LABEL && method === "GET" && memoOpt.failMemoReads) return json(500, { message: "boom" });
+      if (name === WEEKLY_MEMO_LABEL && method === "GET" && memoOpt.memoReadScript?.repo === repo) {
+        const vals = memoOpt.memoReadScript.values;
+        const v = vals[Math.min(scriptReads++, vals.length - 1)];
+        return v == null ? json(404, { message: "Not Found" }) : json(200, { name, description: v });
+      }
       if (name === WEEKLY_MEMO_LABEL && repo === HUB_REPO && method === "PATCH" && await holdWrite(init!.body)) return json(500, { message: "boom" });
       if (name === WEEKLY_MEMO_LABEL && repo === HUB_REPO && method === "PATCH" && failMemoWrite()) return json(500, { message: "boom" });
       if (method === "GET") return labels[repo]?.[name] == null ? json(404, { message: "Not Found" }) : json(200, { name, description: labels[repo][name] });
@@ -771,18 +779,37 @@ test("2.104.6 POST (g) 실시간 값이 없는 POST도 진행 중인 메모 쓰�
   }
 });
 
-test("2.104.6 POST 쓰기 직전 재조회에서 더 새 엔진 메모 발견 → memo skipped, 쓰기 0회, 기존 문자열 그대로", async () => {
-  const engine = memoOf(2 * DAY, 2 * 60_000, 80);
-  await withRoute({ [HUB_REPO]: { [WEEKLY_MEMO_LABEL]: engine } }, ENV_LIVE, async ({ post, calls, labels }) => {
-    await fillLive();
+/** 최초 허브 조회는 first, 그 뒤(쓰기 직전 재조회)는 second를 돌려주는 POST. */
+async function rereadCase(first: string | null, second: string, expectMemo: "skipped" | "written") {
+  await withRoute({ [HUB_REPO]: { [WEEKLY_MEMO_LABEL]: second } }, ENV_LIVE, async ({ post, calls, labels }) => {
+    const live = await fillLive();
     const r = await post({ action: "claude-cap", value: 70 });
     assert.equal(r.status, 200);
-    assert.equal(((await r.json()) as CapRes).memo, "skipped");
-    assert.equal(memoOnlyWrites(calls).length, 0);
-    assert.equal(labels[HUB_REPO][WEEKLY_MEMO_LABEL], engine);
+    assert.equal(((await r.json()) as CapRes).memo, expectMemo);
+    const hubReads = calls.filter((c) => c.method === "GET" && c.path === memoLabelPath).length;
+    assert.ok(hubReads >= 2, "최초 조회 뒤 쓰기 직전에 허브 메모를 다시 읽음");
+    if (expectMemo === "skipped") {
+      assert.equal(memoOnlyWrites(calls).length, 0, "메모 쓰기 0회");
+      assert.equal(labels[HUB_REPO][WEEKLY_MEMO_LABEL], second, "기존 문자열 그대로");
+    } else {
+      assert.equal(memoOnlyWrites(calls).length, 1);
+      assert.equal(labels[HUB_REPO][WEEKLY_MEMO_LABEL], weekMemo(live));
+    }
     assert.ok(capWrites(calls).length >= 1);
     assert.ok(dispatchPosts(calls).length >= 1);
-  }, { live: { pct: 63, resetsAt: inMs(2 * DAY) } });
+  }, { live: { pct: 63, resetsAt: inMs(2 * DAY) } }, { memoReadScript: { repo: HUB_REPO, values: [first, second] } });
+}
+
+test("2.104.6 POST 최초 조회 메모 없음 → 재조회에서 더 새 엔진 메모 발견: skipped, 쓰기 0회, 문자열 보존", async () => {
+  await rereadCase(null, memoOf(2 * DAY, 2 * 60_000, 80), "skipped");
+});
+
+test("2.104.6 POST 최초 조회는 낡은 메모 → 재조회에서 더 새 엔진 메모 발견: skipped, 쓰기 0회, 문자열 보존", async () => {
+  await rereadCase(memoOf(2 * DAY, -10 * 60_000, 30), memoOf(2 * DAY, 2 * 60_000, 80), "skipped");
+});
+
+test("2.104.6 POST 최초 조회 메모 없음 → 재조회도 낡은 메모면 그대로 씀(written)", async () => {
+  await rereadCase(null, memoOf(2 * DAY, -10 * 60_000, 30), "written");
 });
 
 test("2.104.6 POST 쓰기 직전 허브 재조회 실패 → memo failed, 메모 쓰기 0회, cap·dispatch 진행", async () => {
