@@ -203,11 +203,70 @@ async function prodUrl(repo) {
   return r.homepage || null;
 }
 
-async function liveBuild(url) {
+/** signal이 중단되면 reject하는 약속(본문 읽기가 signal을 무시하는 구현에서도 멈추지 않게). */
+function abortedBy(signal) {
+  return new Promise((_, reject) => {
+    if (signal.aborted) reject(signal.reason);
+    else signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+  });
+}
+
+/** 실제 주소의 빌드 커밋. 요청과 본문 읽기를 합쳐 timeoutMs 안에 끝낸다. 실패·중단·시간 초과는 null. */
+async function liveBuild(url, timeoutMs) {
   try {
-    const res = await fetch(`${url.replace(/\/$/, "")}/?orch-verify=${Date.now()}`, { headers: { "cache-control": "no-cache" } });
-    return res.ok ? buildFromHtml(await res.text()) : null;
+    const signal = AbortSignal.timeout(timeoutMs);
+    const res = await fetch(`${url.replace(/\/$/, "")}/?orch-verify=${Date.now()}`, { headers: { "cache-control": "no-cache" }, signal });
+    if (!res.ok) return null;
+    const html = await Promise.race([res.text(), abortedBy(signal)]);
+    return buildFromHtml(html);
   } catch { return null; }
+}
+
+/** WAIT_MIN(분)을 정수 밀리초로. 설정 없음(undefined)은 12분. 빈 값·숫자 아님·0 이하·변환 오버플로는 null. */
+export function parseWaitMin(raw) {
+  const min = raw === undefined ? 12 : String(raw).trim() === "" ? NaN : Number(raw);
+  if (!Number.isFinite(min) || min <= 0) return null;
+  const ms = Math.floor(min * 60000);
+  return Number.isSafeInteger(ms) && ms > 0 ? ms : null;
+}
+
+/** 실제 주소 빌드가 기대 빌드가 될 때까지 deadline 안에서 기다린다. 요청·판정·대기 모두 마감을 넘지 않는다.
+ *  응답이나 판정이 마감 뒤에 끝나면 맞더라도 성공으로 치지 않는다. 예외는 밖으로 던지지 않는다.
+ *  seen은 마지막 회차에 읽은 값(실패면 null) — 옛 회차 값을 남기지 않는다. */
+export async function waitForLive({ fetchBuild, matches, deadline, now = () => Date.now(), sleep = (ms) => new Promise((r) => setTimeout(r, ms)), pollMs = 20000, requestTimeoutMs = REQUEST_TIMEOUT_MS }) {
+  let seen = null;
+  for (;;) {
+    const remaining = deadline - now();
+    if (!(remaining > 0)) return { ok: false, seen };
+    try { seen = (await fetchBuild(Math.min(requestTimeoutMs, remaining))) ?? null; } catch { seen = null; }
+    if (!(now() < deadline)) return { ok: false, seen };
+    if (seen) {
+      let hit = false;
+      try { hit = (await matches(seen)) === true; } catch { hit = false; }
+      if (!(now() < deadline)) return { ok: false, seen };
+      if (hit) return { ok: true, seen };
+    }
+    const left = deadline - now();
+    if (!(left > 0)) return { ok: false, seen };
+    await sleep(Math.min(pollMs, left));
+  }
+}
+
+/** 실제 주소 빌드 seen이 기대 빌드 expect이거나 그 뒤인지. git 호출마다 직전에 남은 시간을 다시 재고,
+ *  마감이 지났으면 그 호출과 이후 호출을 하지 않고 false. 호출 예외(시간 초과 포함)는 던지지 않는다. */
+export async function buildMatches({ expect, seen, deadline, now = () => Date.now(), run = (args, timeoutMs) => gitOpts({ stdio: "pipe", timeout: timeoutMs }, ...args) }) {
+  if (!expect || !seen) return false;
+  if (expect.startsWith(seen) || seen.startsWith(expect)) return true;
+  const budget = () => {
+    const left = deadline - now();
+    return left > 0 ? Math.max(1, Math.floor(Math.min(60000, left))) : 0;
+  };
+  let t = budget();
+  if (!t) return false;
+  try { await run(["fetch", "-q", "origin", seen], t); } catch {}
+  t = budget();
+  if (!t) return false;
+  try { await run(["merge-base", "--is-ancestor", expect, seen], t); return true; } catch { return false; }
 }
 
 async function report(repo, ok, text) {
@@ -250,19 +309,19 @@ async function main() {
     process.exit(1);
   }
   if (mode === "wait") {
-    const expect = process.env.EXPECT;
-    const deadline = Date.now() + Number(process.env.WAIT_MIN ?? 12) * 60000;
-    let seen = null;
-    while (Date.now() < deadline) {
-      seen = await liveBuild(url);
-      if (seen) {
-        if (expect.startsWith(seen) || seen.startsWith(expect)) break;
-        try { git("fetch", "-q", "origin", seen); } catch {}
-        try { git("merge-base", "--is-ancestor", expect, seen); break; } catch {}
-      }
-      await new Promise((r) => setTimeout(r, 20000));
-    }
-    const ok = Boolean(seen) && (() => { if (expect.startsWith(seen) || seen.startsWith(expect)) return true; try { git("merge-base", "--is-ancestor", expect, seen); return true; } catch { return false; } })();
+    // 입력을 확인 못 하면 '확인 못 함'으로 실패 보고한다(빈 EXPECT는 startsWith가 늘 true, 잘못된 WAIT_MIN은 마감이 NaN·Infinity).
+    const failInput = async (line) => {
+      console.log(line);
+      if (process.env.GITHUB_STEP_SUMMARY) execFileSync("bash", ["-c", `echo "$0" >> "$GITHUB_STEP_SUMMARY"`, line]);
+      await report(repo, false, line);
+      process.exit(1);
+    };
+    const expect = (process.env.EXPECT ?? "").trim();
+    if (!expect) return failInput(`확인 못 함 — EXPECT 없음(기대 빌드 커밋이 비어 있음) — 실제 주소 ${url} 빌드를 비교하지 못했어요`);
+    const waitMs = parseWaitMin(process.env.WAIT_MIN);
+    const deadline = waitMs === null ? NaN : Date.now() + waitMs;
+    if (!Number.isSafeInteger(deadline)) return failInput(`확인 못 함 — WAIT_MIN 값이 잘못됨(유한한 양수 분이어야 함: ${JSON.stringify(String(process.env.WAIT_MIN).slice(0, 40))}) — 실제 주소 ${url} 확인을 시작하지 않았어요`);
+    const { ok, seen } = await waitForLive({ fetchBuild: (t) => liveBuild(url, t), matches: (s) => buildMatches({ expect, seen: s, deadline }), deadline });
     const line = ok ? `실제 주소 ${url} 가 ${seen.slice(0, 7)} 빌드로 바뀜 (요청 ${expect.slice(0, 7)})` : `배포 요청(${expect.slice(0, 7)}) 뒤 ${process.env.WAIT_MIN ?? 12}분이 지나도 실제 주소 ${url} 빌드가 ${seen ? seen.slice(0, 7) : "확인 안 됨"} — Vercel Deployments에서 빌드 실패인지 확인`;
     console.log(line);
     if (process.env.GITHUB_STEP_SUMMARY) execFileSync("bash", ["-c", `echo "$0" >> "$GITHUB_STEP_SUMMARY"`, line]);
@@ -271,7 +330,7 @@ async function main() {
     return;
   }
   if (mode === "drift") {
-    const seen = await liveBuild(url);
+    const seen = await liveBuild(url, REQUEST_TIMEOUT_MS);
     if (!seen) { await report(repo, false, `실제 주소 ${url} 에서 빌드 표시(orch-build)를 못 읽음 — 옛 빌드이거나 사이트가 안 열림`); return; }
     const cmp = await gh(`/repos/${repo}/compare/${seen}...main`);
     const cmpFiles = cmp.files ?? [];
