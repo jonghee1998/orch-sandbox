@@ -671,6 +671,53 @@ test("2.104.6 POST (g) 실시간 값 없는 POST도 진행 중 메모 쓰기가 
   }
 });
 
+test("2.104.6 POST: 대기 종료 직후 등록된 B도 끝나기 전에는 cap 저장·깨우기 0", async () => {
+  // A 종료 → (depth칸 뒤) B 등록 → B 지연. 대기 종료와 cap 저장 시작 사이에 await 틈이 있으면 B가 끝나기 전에 cap이 저장된다.
+  let strict = 0;
+  for (const failB of [false, true]) for (let depth = 0; depth <= 3; depth++) {
+    const old = weekMemo({ pct: 40, resetsAt: inMs(2 * DAY), checkedAt: inMs(-10 * 60_000) }); // 허브에 낡은 메모가 있어 A·B 모두 PATCH 한 번
+    await withRoute({ [HUB_REPO]: { [WEEKLY_MEMO_LABEL]: old } }, ENV_LIVE, async ({ post, calls, opts }) => {
+      const label = `depth=${depth} failB=${failB}`;
+      const A: WeekReading = { pct: 64, resetsAt: inMs(2 * DAY), checkedAt: new Date().toISOString() };
+      const B: WeekReading = { ...A, pct: 65, checkedAt: new Date(Date.parse(A.checkedAt) + 1000).toISOString() };
+      const hold1 = deferred(), hold2 = deferred();
+      opts.holdMemoWrites = hold1.p;
+      const aDone = syncWeekMemo(A, (x, ctx) => writeViaRoute(x, ctx.commit));
+      await waitFor(() => hubMemoWritesOf(calls).length === 1, `${label}: A 쓰기 시작`);
+      const reads = hubMemoReadsOf(calls);
+      let settled = false;
+      const p = post({ action: "claude-cap", value: 70 }).then((r) => { settled = true; return r; });
+      await reachSyncPoint(calls, reads);
+      opts.holdMemoWrites = hold2.p;
+      let bDone: Promise<string> | null = null;
+      let capStartedBeforeB = false; // cap 저장이 이미 시작된 뒤 등록된 B는 기다릴 대상이 아니다(시작 뒤 등록)
+      void aDone.then(async () => {
+        for (let i = 0; i < depth; i++) await Promise.resolve();
+        capStartedBeforeB = capWritesOf(calls).length > 0;
+        bDone = syncWeekMemo(B, (x, ctx) => writeViaRoute(x, ctx.commit));
+      });
+      hold1.release();
+      await aDone;
+      await waitFor(() => hubMemoWritesOf(calls).length === 2, `${label}: B의 허브 메모 PATCH 시작`);
+      await sleep(40);
+      assert.ok(bDone, `${label}: B 등록됨`);
+      if (failB) opts.failMemoWrites = 1;
+      if (!capStartedBeforeB) {
+        strict++;
+        assert.equal(settled, false, `${label}: B가 끝나기 전 POST는 끝나지 않음`);
+        assert.equal(capWritesOf(calls).length, 0, `${label}: cap 쓰기 0`);
+        assert.equal(dispatchesOf(calls).length, 0, `${label}: 깨우기 0`);
+      }
+      hold2.release();
+      const r = await p;
+      assert.equal(r.status, 200);
+      assert.equal(await bDone, failB ? "failed" : "written");
+      assert.ok(capWritesOf(calls).length > 0 && dispatchesOf(calls).length > 0);
+    }, { fail: true });
+  }
+  assert.ok(strict >= 2, `cap 시작 전에 B가 등록된 경우를 실제로 시험함(${strict})`);
+});
+
 test("2.104.6 POST: A 대기 중 GET B 등록 → B 지연이 풀리기 전엔 cap 저장·깨우기 0", async () => {
   for (const failB of [false, true]) {
     // 허브에 낡은 메모가 있어 A·B 모두 PATCH 한 번으로 쓴다

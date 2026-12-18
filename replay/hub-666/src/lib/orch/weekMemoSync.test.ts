@@ -4,7 +4,7 @@
 // 앞쪽은 가짜 write로 줄 세우기 규칙을, 뒤쪽은 실제 writeWeekMemo(다시 읽기·PATCH·POST)를 가짜 허브에 이어 본다.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { WEEK_MEMO_MAX_ATTEMPTS, awaitWeekMemoIdle, resetWeekMemoSyncForTest, syncWeekMemo, weekMemoKey, weekMemoSyncSnapshotForTest, type WeekMemoSyncOutcome, type WeekMemoWriter } from "./weekMemoSync";
+import { WEEK_MEMO_MAX_ATTEMPTS, afterWeekMemoIdle, awaitWeekMemoIdle, resetWeekMemoSyncForTest, syncWeekMemo, weekMemoKey, weekMemoSyncSnapshotForTest, type WeekMemoSyncOutcome, type WeekMemoWriter } from "./weekMemoSync";
 import { writeWeekMemo } from "./github";
 import { HUB_REPO, WEEKLY_MEMO_LABEL, weekMemo, type WeekReading } from "./weeklyLock";
 
@@ -913,5 +913,49 @@ test("A·B·A 세 호출을 네 때(예약·진행·성공·실패)·모든 순�
       const sameCount = h.writes.filter((m) => m === weekMemo(last)).length;
       assert.equal(sameCount, 1, `${label}: ${JSON.stringify(h.writes)}`);
     }
+  }
+});
+
+// ---------------------------------------------------------------- 수정 1/2: 대기 종료와 다음 일(cap 저장) 시작 사이의 경쟁
+test("afterWeekMemoIdle: 쓰기 없으면 바로 next, 마지막 사슬 확인과 같은 동기 구간에서 시작", async () => {
+  resetWeekMemoSyncForTest();
+  let started = 0;
+  assert.equal(await afterWeekMemoIdle(() => { started++; return "ok"; }), "ok");
+  assert.equal(started, 1);
+  // next 안에서 등록된 쓰기는 next가 이미 시작된 뒤이므로 기다리지 않는다(경계)
+  const bGate = deferred<boolean>();
+  let bDone: Promise<WeekMemoSyncOutcome> | null = null;
+  const r = await afterWeekMemoIdle(() => { bDone = syncWeekMemo(rd(10, 1), () => bGate.promise); return "started"; });
+  assert.equal(r, "started");
+  bGate.resolve(true);
+  assert.equal(await bDone, "written");
+});
+
+test("afterWeekMemoIdle: A 종료 직후 0~6칸 뒤 등록된 B도 cap 시작 전이면 끝난 뒤에 next", async () => {
+  for (const failB of [false, true]) for (let depth = 0; depth <= 6; depth++) {
+    resetWeekMemoSyncForTest();
+    const aGate = deferred<boolean>(), bGate = deferred<boolean>(), cGate = deferred<boolean>();
+    const live = new Set<string>(); // 등록됐고 아직 안 끝난 쓰기
+    const reg = (name: string, p: Promise<WeekMemoSyncOutcome>) => { live.add(name); void p.then(() => live.delete(name)); return p; };
+    let nextSaw: string[] | null = null;
+    const aDone = reg("A", syncWeekMemo(rd(10, 1), () => aGate.promise));
+    const idle = afterWeekMemoIdle(() => { nextSaw = [...live]; });
+    let bDone: Promise<WeekMemoSyncOutcome> | null = null, cDone: Promise<WeekMemoSyncOutcome> | null = null;
+    void aDone.then(async () => {
+      for (let i = 0; i < depth; i++) await Promise.resolve(); // A 종료 뒤 depth칸 지나서 B 등록
+      bDone = reg("B", syncWeekMemo(rd(11, 2), () => bGate.promise));
+      void bDone.then(() => { cDone = reg("C", syncWeekMemo(rd(12, 3), () => cGate.promise)); }); // B 종료 직후 C 등록
+    });
+    aGate.resolve(true);
+    await flush(3);
+    const label = `depth=${depth} failB=${failB}`;
+    if (nextSaw) assert.deepEqual(nextSaw, [], `${label}: next 시작 때 진행 중 쓰기 없음`);
+    else assert.ok(bDone, `${label}: next가 안 돌았다면 B가 등록돼 있어야 함`);
+    if (bDone) bGate.resolve(!failB);
+    await flush(3);
+    if (cDone) { assert.equal(nextSaw === null || (nextSaw as string[]).length === 0, true); cGate.resolve(true); }
+    await idle;
+    assert.ok(nextSaw, `${label}: 결국 next 실행`);
+    assert.deepEqual(nextSaw, [], `${label}: next 시작 때 이미 등록된 쓰기는 모두 끝남`);
   }
 });
