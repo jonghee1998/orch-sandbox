@@ -201,6 +201,11 @@ export async function awaitWeekMemoIdle(): Promise<void> {
   }
 }
 
+/** 지금 이 순간 대기·진행 중인 메모 쓰기가 있는가(동기). await 없이 바로 이어서 일해야 '확인~다음 일' 사이에 새 쓰기가 끼지 못한다. */
+export function weekMemoBusy(): boolean {
+  return pending > 0;
+}
+
 /** 테스트용 상태 보기(값별 시도 횟수 등). */
 export function weekMemoSyncStateForTest(): { cur: { t: number; key: string } | null; entries: Record<string, { attempts: number; done: boolean; inflight: boolean }>; lastIssued: WeekReading | null; lastOk: boolean | null; pending: number } {
   const out: Record<string, { attempts: number; done: boolean; inflight: boolean }> = {};
