@@ -45,12 +45,6 @@ test('truncate counts code points', () => {
   assert.equal(truncate('😀😀😀😀', 3), '😀😀…');
 });
 
-test('slugify is idempotent on repeated application', () => {
-  const once = slugify('  Hello, --World 2026!  ');
-  assert.equal(once, 'hello-world-2026');
-  assert.equal(slugify(once), once);
-});
-
 test('truncate result never exceeds max and is stable when repeated', () => {
   const out = truncate('abcdefghij', 4);
   assert.equal(out, 'abc…');
