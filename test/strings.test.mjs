@@ -1,6 +1,44 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { slugify, capitalize, padCenter, countWords } from '../src/strings.mjs';
+import { slugify, capitalize, padCenter, countWords, initials } from '../src/strings.mjs';
+
+test('initials returns empty string for non-strings', () => {
+  assert.equal(initials(null), '');
+  assert.equal(initials(undefined), '');
+  assert.equal(initials(42), '');
+  assert.equal(initials({}), '');
+  assert.equal(initials(), '');
+});
+
+test('initials empty and whitespace-only', () => {
+  assert.equal(initials(''), '');
+  assert.equal(initials('   '), '');
+  assert.equal(initials(' \t\n '), '');
+});
+
+test('initials handles single word and consecutive whitespace', () => {
+  assert.equal(initials('Hello'), 'H');
+  assert.equal(initials('  Ab   Cd \t Ef\n'), 'ACE');
+});
+
+test('initials uppercases ASCII lowercase', () => {
+  assert.equal(initials('john ronald reuel'), 'JRR');
+  assert.equal(initials('Ann bob'), 'AB');
+});
+
+test('initials uses code points for emoji', () => {
+  assert.equal(initials('😀 smile 🎉party'), '😀S🎉');
+});
+
+test('initials handles Korean words', () => {
+  assert.equal(initials('안녕 하세요  세계'), '안하세');
+});
+
+test('initials is stateless across repeated calls', () => {
+  assert.equal(initials('a b'), 'AB');
+  assert.equal(initials('a b'), 'AB');
+  assert.equal(initials(''), '');
+});
 
 test('countWords returns 0 for non-strings', () => {
   assert.equal(countWords(null), 0);
