@@ -18,3 +18,17 @@ export function median(values) {
   // 부호가 다르면 합이 넘칠 수 없고, 같으면 차이가 넘칠 수 없다.
   return a < 0 !== b < 0 ? (a + b) / 2 : a + (b - a) / 2;
 }
+
+/** 숫자 목록의 최댓값 - 최솟값. 숫자가 아닌 값은 건너뛰고, 남는 게 없으면 null. */
+export function spread(values) {
+  let min = Infinity;
+  let max = -Infinity;
+  let found = false;
+  for (const v of values ?? []) {
+    if (typeof v !== "number" || !Number.isFinite(v)) continue;
+    found = true;
+    if (v < min) min = v;
+    if (v > max) max = v;
+  }
+  return found ? max - min : null;
+}
