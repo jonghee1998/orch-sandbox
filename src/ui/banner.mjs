@@ -1,7 +1,9 @@
 // 시험장: 화면 쪽 코드 흉내(데이터를 건드리지 않음). 가벼운 검사만으로 충분한 경로.
 
 /** 제목 글자를 대괄호로 감싼다. 빈 값이면 빈 글자. */
-export function banner(title) {
+export function banner(title, sub) {
   const t = String(title ?? "").trim();
-  return t ? `[${t}]` : "";
+  if (!t) return "";
+  const s = String(sub ?? "").trim();
+  return s ? `[${t}] ${s}` : `[${t}]`;
 }
