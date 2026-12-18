@@ -128,6 +128,15 @@ export function awaitWeekMemoIdle(): Promise<void> {
   return settle(chain);
 }
 
+/** 사슬이 더는 바뀌지 않을 때까지 기다린다: 기다리는 동안 새로 붙은 쓰기도 끝나야 돌아온다(POST claude-cap 이 cap 저장 직전에 부름). */
+export async function awaitWeekMemoQuiet(): Promise<void> {
+  for (;;) {
+    const c = chain;
+    await settle(c);
+    if (c === chain) return;
+  }
+}
+
 export function resetWeekMemoSyncForTest(): void {
   cur = null;
   epoch++;
