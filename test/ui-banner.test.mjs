@@ -20,6 +20,27 @@ test("footer: 빈 값이면 빈 글자", () => {
   assert.equal(footer("  "), "");
 });
 
+test("footer: 공백 제거 후 최대 글자 수 적용", () => {
+  assert.equal(footer("abcdef", 3), "— abc —");
+  assert.equal(footer("  가나다  ", 2), "— 가나 —");
+  assert.equal(footer("🙂끝", 1), "— 🙂 —");
+  assert.equal(footer("abc", 3), "— abc —");
+  assert.equal(footer("abc", 4), "— abc —");
+});
+
+test("footer: 양의 정수가 아닌 max는 무시", () => {
+  assert.equal(footer("abcdef"), "— abcdef —");
+  for (const max of [0, -1, 1.5, "2", NaN, Infinity, null]) {
+    assert.equal(footer("abcdef", max), "— abcdef —");
+  }
+});
+
+test("footer: max가 있어도 빈 값은 빈 글자", () => {
+  for (const text of ["", "  ", null, undefined]) {
+    assert.equal(footer(text, 2), "");
+  }
+});
+
 test("badge: 빈 label이면 빈 글자", () => {
   assert.equal(badge("", 3), "");
   assert.equal(badge("  ", 3), "");
