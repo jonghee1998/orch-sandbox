@@ -18,6 +18,15 @@ export function formatMinutes(n) {
   return m === 0 ? `${h}시간` : `${h}시간 ${m}분`;
 }
 
+export function formatHms(seconds) {
+  if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds < 0) return '';
+  const total = BigInt(Math.floor(seconds));
+  const h = total / 3600n;
+  const m = (total % 3600n) / 60n;
+  const s = total % 60n;
+  return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
 export function parseHms(text) {
   if (typeof text !== 'string') return null;
   if (text.length > 50) return null;

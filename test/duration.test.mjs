@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseDuration, parseHms, formatMinutes } from '../src/duration.mjs';
+import { parseDuration, parseHms, formatMinutes, formatHms } from '../src/duration.mjs';
 
 const supported = [
   ['1시간 30분', 90], ['1시간30분', 90], ['1 시간 30 분', 90], ['2시간', 120],
@@ -83,4 +83,32 @@ test('formatMinutes: 분 단위 변환', () => {
 test('formatMinutes: 같은 입력은 같은 결과', () => {
   assert.equal(formatMinutes(125), '2시간 5분');
   assert.equal(formatMinutes(125), '2시간 5분');
+});
+
+test('formatHms: 잘못된 입력은 빈 문자열', () => {
+  for (const v of ['90', '', null, undefined, NaN, Infinity, -Infinity, -1, -0.5, {}, [], true]) {
+    assert.equal(formatHms(v), '', String(v));
+  }
+});
+
+test('formatHms: 경계값 변환', () => {
+  const cases = [[0, '0:00:00'], [59, '0:00:59'], [60, '0:01:00'], [3599, '0:59:59'], [3600, '1:00:00'], [3723, '1:02:03'], [86400, '24:00:00']];
+  for (const [n, expected] of cases) assert.equal(formatHms(n), expected, String(n));
+});
+
+test('formatHms: 소수는 내림', () => {
+  assert.equal(formatHms(59.9), '0:00:59');
+  assert.equal(formatHms(0.9), '0:00:00');
+  assert.equal(formatHms(3599.999), '0:59:59');
+});
+
+test('formatHms: 아주 큰 값', () => {
+  assert.equal(formatHms(360000), '100:00:00');
+  assert.equal(formatHms(35999999), '9999:59:59');
+  assert.equal(formatHms(1e21), '277777777777777777:46:40');
+});
+
+test('formatHms: 같은 입력은 같은 결과', () => {
+  assert.equal(formatHms(3723), '1:02:03');
+  assert.equal(formatHms(3723), '1:02:03');
 });
