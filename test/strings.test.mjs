@@ -1,6 +1,34 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { slugify, capitalize, padCenter } from '../src/strings.mjs';
+import { slugify, capitalize, padCenter, countWords } from '../src/strings.mjs';
+
+test('countWords returns 0 for non-strings', () => {
+  assert.equal(countWords(null), 0);
+  assert.equal(countWords(undefined), 0);
+  assert.equal(countWords(42), 0);
+  assert.equal(countWords({}), 0);
+  assert.equal(countWords(), 0);
+});
+
+test('countWords empty and whitespace-only', () => {
+  assert.equal(countWords(''), 0);
+  assert.equal(countWords('   '), 0);
+  assert.equal(countWords(' \t\n '), 0);
+});
+
+test('countWords collapses consecutive spaces', () => {
+  assert.equal(countWords('hello'), 1);
+  assert.equal(countWords('  a   b    c  '), 3);
+});
+
+test('countWords splits on tabs and newlines', () => {
+  assert.equal(countWords('a\tb\nc\r\nd'), 4);
+});
+
+test('countWords counts Korean words', () => {
+  assert.equal(countWords('안녕하세요 세계'), 2);
+  assert.equal(countWords('  가  나\t다\n라 '), 4);
+});
 
 test('capitalize basic and preserves rest', () => {
   assert.equal(capitalize('hello'), 'Hello');
