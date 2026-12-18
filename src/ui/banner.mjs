@@ -7,3 +7,9 @@ export function banner(title, sub) {
   const s = String(sub ?? "").trim();
   return s ? `[${t}] ${s}` : `[${t}]`;
 }
+
+/** 글자를 "— 글자 —" 형태로 감싼다. 빈 값이면 빈 글자. */
+export function footer(text) {
+  const t = String(text ?? "").trim();
+  return t ? `— ${t} —` : "";
+}
