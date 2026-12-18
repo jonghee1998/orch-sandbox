@@ -518,7 +518,8 @@ test("driftAge: 확인 못 한 커밋은 증명되는 최소 시간으로 재고
 // 운영 주소를 모르면 '확인 건너뜀'으로 성공 처리했다 → [deploy] Issue에 적고 실패로 끝낸다.
 // 자식 프로세스에 mock fetch 모듈을 --import로 넣는다. 정해진 주소 밖은 예외(실제 네트워크 차단).
 const FAKE_EXPECT = "0123456789abcdef0123456789abcdef01234567";
-// MOCK_PROD: (없음) 즉시 EXPECT 응답 / hang 응답 없음 / bodyhang 헤더만 오고 본문 멈춤 / truncated 본문이 meta 중간에서 끊김 / bodyreset 본문 읽기 중 연결 끊김 / late 응답 직전 시계 +MOCK_LATE_MIN(기본 13)분.
+// MOCK_PROD: (없음) 즉시 EXPECT 응답 / hang 응답 없음 / bodyhang 헤더만 오고 본문 멈춤 / truncated 본문이 meta 중간에서 끊김 / bodyreset 본문 읽기 중 연결 끊김 / late 응답 직전 시계 +MOCK_LATE_MIN(기본 13)분 /
+// oldthenhang·oldthenfail·oldthentruncated·oldthenbodyreset 첫 응답은 옛 빌드, 그 뒤는 응답 없음·연결 실패·본문 끊김·본문 읽기 중 연결 끊김.
 // hang·bodyhang은 참조된 타이머로 이벤트 루프를 붙잡고, signal이 abort될 때만 풀린다(signal 없으면 spawnSync 60초 제한까지 대기).
 // AbortSignal.timeout에 넘어온 제한 시간은 method "TIMEOUT" 줄로 기록한다.
 const MOCK_FETCH_SRC = `
@@ -533,6 +534,12 @@ const hold = (signal) => new Promise((_, reject) => {
   if (signal.aborted) stop(); else signal.addEventListener("abort", stop, { once: true });
 });
 const API = "https://api.github.com/repos/o/r";
+let prodN = 0;
+// oldthen*: 20초 이상 대기(재시도 간격)는 실제로 기다리지 않고 가짜 시계(off)만 앞으로 옮긴다.
+if (String(process.env.MOCK_PROD).startsWith("oldthen")) {
+  const realSetTimeout = globalThis.setTimeout;
+  globalThis.setTimeout = (fn, ms, ...a) => (ms >= 20000 ? (off += ms, realSetTimeout(fn, 0, ...a)) : realSetTimeout(fn, ms, ...a));
+}
 const json = (status, body) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 globalThis.fetch = async (input, init = {}) => {
   const url = String(input);
@@ -548,6 +555,13 @@ globalThis.fetch = async (input, init = {}) => {
     if (process.env.MOCK_PROD === "bodyhang") return { ok: true, status: 200, text: () => hold(init.signal) };
     if (process.env.MOCK_PROD === "truncated") return new Response('<html><head><meta name="orch-build" cont', { status: 200, headers: { "content-type": "text/html" } });
     if (process.env.MOCK_PROD === "bodyreset") return { ok: true, status: 200, text: () => Promise.reject(new TypeError("terminated: other side closed")) };
+    if (String(process.env.MOCK_PROD).startsWith("oldthen")) {
+      if (++prodN === 1) return new Response('<html><head><meta name="orch-build" content="fedcba9876543210fedcba9876543210fedcba98"></head></html>', { status: 200, headers: { "content-type": "text/html" } });
+      if (process.env.MOCK_PROD === "oldthenhang") return hold(init.signal);
+      if (process.env.MOCK_PROD === "oldthentruncated") return new Response('<html><head><meta name="orch-build" cont', { status: 200, headers: { "content-type": "text/html" } });
+      if (process.env.MOCK_PROD === "oldthenbodyreset") return { ok: true, status: 200, text: () => Promise.reject(new TypeError("terminated: other side closed")) };
+      throw new TypeError("fetch failed");
+    }
     if (process.env.MOCK_PROD === "late") off = Number(process.env.MOCK_LATE_MIN || 13) * 60000;
     return new Response('<html><head><meta name="orch-build" content="' + process.env.EXPECT + '"></head></html>', { status: 200, headers: { "content-type": "text/html" } });
   }
@@ -556,7 +570,7 @@ globalThis.fetch = async (input, init = {}) => {
 `;
 
 // expect·waitMin: undefined면 기본값(FAKE_EXPECT·'1'), null이면 환경변수를 넣지 않는다.
-function runVerify(mode, { prodUrl, homepage, openIssue = false, stepSummary = false, mockProd, lateMin, waitMin = "1", expect = FAKE_EXPECT } = {}) {
+function runVerify(mode, { prodUrl, homepage, openIssue = false, stepSummary = false, mockProd, lateMin, waitMin = "1", expect = FAKE_EXPECT, noGit = false } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "deploy-verify-mock-"));
   const mock = join(dir, "mock-fetch.mjs");
   writeFileSync(mock, MOCK_FETCH_SRC);
@@ -575,6 +589,8 @@ function runVerify(mode, { prodUrl, homepage, openIssue = false, stepSummary = f
     ...(homepage ? { MOCK_HOMEPAGE: homepage } : {}),
     ...(openIssue ? { MOCK_OPEN_ISSUE: "1" } : {}),
     ...(stepSummary ? { GITHUB_STEP_SUMMARY: summary } : {}),
+    // noGit: 불일치 판정의 git fetch·merge-base가 네트워크 없이 바로 실패하게 없는 저장소를 가리킨다.
+    ...(noGit ? { GIT_DIR: join(dir, "no-such-git-dir") } : {}),
   };
   const root = fileURLToPath(new URL("..", import.meta.url));
   const script = fileURLToPath(new URL("./deploy-verify.mjs", import.meta.url));
@@ -734,6 +750,92 @@ test("waitForLive: fetchBuild가 늘 null이면 마감까지 다시 시도하고
   assert.equal(c.t, 60000, "마감을 넘겨 기다리지 않음");
 });
 
+// Codex 지적: 불일치 빌드를 읽은 뒤 마지막 조회가 null·예외이면 이전 빌드가 seen에 남아 '확인 안 됨' 대신 옛 커밋을 보고했다.
+test("waitForLive: 불일치 뒤 마지막 조회가 null·예외·빈 값이면 seen은 null (Codex 지적)", async () => {
+  const tails = [async () => null, async () => { throw new Error("network"); }, async () => "", async () => undefined];
+  for (const [i, tail] of tails.entries()) {
+    const c = fakeClock();
+    let n = 0;
+    const r = await waitForLive({ fetchBuild: async () => (++n === 1 ? "0ld0000" : tail()), matches: async () => false, deadline: 40000, now: c.now, sleep: c.sleep });
+    assert.equal(n, 2, `tail ${i}`);
+    assert.deepEqual(r, { ok: false, seen: null }, `tail ${i}`);
+  }
+});
+
+test("waitForLive: 불일치 뒤 null·예외가 마감에 도착해도 seen은 null (Codex 지적)", async () => {
+  for (const fail of [false, true]) {
+    const c = fakeClock();
+    let n = 0, judged = 0;
+    const r = await waitForLive({
+      fetchBuild: async () => { if (++n === 1) return "0ld0000"; c.t = 60000; if (fail) throw new Error("abort"); return null; },
+      matches: async () => { judged++; return false; }, deadline: 60000, now: c.now, sleep: c.sleep,
+    });
+    assert.deepEqual(r, { ok: false, seen: null }, `fail=${fail}`);
+    assert.equal(judged, 1, "마감에 온 null은 판정하지 않음");
+  }
+});
+
+test("waitForLive: 조회 순서 두 방향 — 마지막 읽은 값이 seen (Codex 지적)", async () => {
+  const run = async (seq, deadline) => {
+    const c = fakeClock();
+    let n = 0;
+    return waitForLive({ fetchBuild: async () => seq[Math.min(n++, seq.length - 1)], matches: async () => false, deadline, now: c.now, sleep: c.sleep });
+  };
+  assert.deepEqual(await run([null, "0ld0000"], 40000), { ok: false, seen: "0ld0000" }, "null → 불일치");
+  assert.deepEqual(await run(["aaa1111", "bbb2222"], 40000), { ok: false, seen: "bbb2222" }, "불일치 A → B");
+  assert.deepEqual(await run(["aaa1111", null, "bbb2222", null], 80000), { ok: false, seen: null }, "되풀이 끝이 null");
+});
+
+// 경우 표 보완: seen을 '마지막으로 읽은 값'으로 바꾼 뒤의 되풀이·판정 실패·경계.
+test("waitForLive: 옛 빌드 뒤 null만 되풀이되면 마감까지 다시 시도하고 seen은 null, 판정은 옛 빌드 1회뿐", async () => {
+  const c = fakeClock();
+  const at = [];
+  const judged = [];
+  const r = await waitForLive({ fetchBuild: async () => { at.push(c.t); return at.length === 1 ? "0ld0000" : null; }, matches: async (s) => { judged.push(s); return false; }, deadline: 100000, now: c.now, sleep: c.sleep });
+  assert.deepEqual(r, { ok: false, seen: null });
+  assert.deepEqual(at, [0, 20000, 40000, 60000, 80000], "마감까지 20초마다 다시 시도");
+  assert.deepEqual(judged, ["0ld0000"], "null은 판정하지 않음");
+  assert.equal(c.t, 100000);
+});
+
+test("waitForLive: matches가 예외여도 읽은 빌드는 seen에 남고 ok:false (판정 실패는 읽기 실패가 아님)", async () => {
+  for (const thrower of [async () => { throw new Error("git"); }, () => { throw new Error("sync"); }]) {
+    const c = fakeClock();
+    let n = 0;
+    const r = await waitForLive({ fetchBuild: async () => (++n === 1 ? "0ld0000" : "new1111"), matches: thrower, deadline: 40000, now: c.now, sleep: c.sleep });
+    assert.equal(n, 2);
+    assert.deepEqual(r, { ok: false, seen: "new1111" }, "판정 예외 뒤에도 마지막으로 읽은 값");
+  }
+});
+
+test("waitForLive: 옛 빌드 뒤 일치 빌드가 정확히 마감 시각에 오면 판정 없이 ok:false, seen은 그 빌드", async () => {
+  const c = fakeClock();
+  let n = 0, judged = 0;
+  const r = await waitForLive({
+    fetchBuild: async () => { if (++n === 1) return "0ld0000"; c.t = 40000; return "abc1234"; },
+    matches: async (s) => { judged++; return s === "abc1234"; }, deadline: 40000, now: c.now, sleep: c.sleep,
+  });
+  assert.deepEqual(r, { ok: false, seen: "abc1234" });
+  assert.equal(judged, 1, "마감에 온 응답은 판정하지 않음(옛 빌드 1회만)");
+  // 마감 1ms 전이면 판정해 성공
+  const c2 = fakeClock();
+  let m = 0;
+  const r2 = await waitForLive({ fetchBuild: async () => { if (++m === 1) return "0ld0000"; c2.t = 39999; return "abc1234"; }, matches: async (s) => s === "abc1234", deadline: 40000, now: c2.now, sleep: c2.sleep });
+  assert.deepEqual(r2, { ok: true, seen: "abc1234" });
+});
+
+test("waitForLive: 남은 시간이 0·음수·NaN·-Infinity면 한 번도 읽지 않고 seen은 null", async () => {
+  for (const [start, deadline] of [[5000, 5000], [5000, 4999], [5000, NaN], [5000, -Infinity], [NaN, 5000]]) {
+    const c = fakeClock(start);
+    let fetches = 0, judged = 0;
+    const r = await waitForLive({ fetchBuild: async () => { fetches++; return "abc1234"; }, matches: async () => { judged++; return true; }, deadline, now: c.now, sleep: c.sleep });
+    assert.deepEqual(r, { ok: false, seen: null }, `start=${start} deadline=${deadline}`);
+    assert.equal(fetches, 0);
+    assert.equal(judged, 0);
+    assert.deepEqual(c.sleeps, []);
+  }
+});
+
 test("waitForLive: 요청 제한 시간은 min(20000, 남은 시간), 대기는 min(pollMs, 남은 시간)", async () => {
   const c = fakeClock();
   const limits = [];
@@ -869,6 +971,32 @@ test("⑬ wait: 응답 본문이 중간에 끊기면(truncated·bodyreset) 성�
     assert.ok(prodGets(r) >= 1, r.why);
     assert.equal(r.count("POST", `${API_REPO}/issues`), 1, r.why);
     assert.match(issueBody(r), /확인 안 됨/, mockProd);
+    assert.doesNotMatch(r.stderr ?? "", /TypeError|Unhandled/, mockProd);
+  }
+});
+
+test("⑭ wait: 옛 빌드를 읽은 뒤 마지막 조회가 멈추거나 실패하면 '확인 안 됨'으로 보고 (Codex 지적)", () => {
+  for (const mockProd of ["oldthenhang", "oldthenfail"]) {
+    // 0.35분 = 21초: 옛 빌드 → 20초 대기(가짜 시계로 건너뜀) → 남은 약 1초 안에 두 번째 조회가 멈추거나 실패.
+    const r = runVerify("wait", { prodUrl: PROD, mockProd, waitMin: "0.35", noGit: true });
+    assert.notEqual(r.code, null, `${mockProd}: 60초 제한에 걸림${r.why}`);
+    assert.equal(r.code, 1, mockProd + r.why);
+    assert.ok(prodGets(r) >= 2, mockProd + r.why);
+    assert.equal(r.count("POST", `${API_REPO}/issues`), 1, mockProd + r.why);
+    assert.match(issueBody(r), /빌드가 확인 안 됨/, mockProd);
+    assert.doesNotMatch(issueBody(r), /fedcba9/, mockProd);
+  }
+});
+
+test("⑮ wait: 옛 빌드를 읽은 뒤 마지막 응답 본문이 끊기면(truncated·bodyreset) 옛 커밋 대신 '확인 안 됨'으로 보고", () => {
+  for (const mockProd of ["oldthentruncated", "oldthenbodyreset"]) {
+    const r = runVerify("wait", { prodUrl: PROD, mockProd, waitMin: "0.35", noGit: true });
+    assert.notEqual(r.code, null, `${mockProd}: 60초 제한에 걸림${r.why}`);
+    assert.equal(r.code, 1, mockProd + r.why);
+    assert.ok(prodGets(r) >= 2, mockProd + r.why);
+    assert.equal(r.count("POST", `${API_REPO}/issues`), 1, mockProd + r.why);
+    assert.match(issueBody(r), /빌드가 확인 안 됨/, mockProd);
+    assert.doesNotMatch(issueBody(r), /fedcba9/, mockProd);
     assert.doesNotMatch(r.stderr ?? "", /TypeError|Unhandled/, mockProd);
   }
 });

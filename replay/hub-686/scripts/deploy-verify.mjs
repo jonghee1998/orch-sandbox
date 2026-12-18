@@ -238,13 +238,12 @@ export async function waitForLive({ fetchBuild, matches, deadline, now = () => D
   for (;;) {
     const remaining = deadline - now();
     if (!(remaining > 0)) return { ok: false, seen };
-    let got = null;
-    try { got = await fetchBuild(Math.min(requestTimeoutMs, remaining)); } catch { got = null; }
-    if (got) seen = got;
+    // seen은 '마지막으로 읽은 값'이다. 읽기 실패(null·빈 값·예외)도 그대로 반영해 이전 빌드가 남지 않게 한다.
+    try { seen = (await fetchBuild(Math.min(requestTimeoutMs, remaining))) || null; } catch { seen = null; }
     if (!(now() < deadline)) return { ok: false, seen };
-    if (got) {
+    if (seen) {
       let ok = false;
-      try { ok = (await matches(got)) === true; } catch { ok = false; }
+      try { ok = (await matches(seen)) === true; } catch { ok = false; }
       if (!(now() < deadline)) return { ok: false, seen };
       if (ok) return { ok: true, seen };
     }
