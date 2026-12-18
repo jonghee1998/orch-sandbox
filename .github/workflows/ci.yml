@@ -8,7 +8,7 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
@@ -17,3 +17,5 @@ jobs:
         with:
           node-version: 22
       - run: npm test
+      # 퀀트 흉내: 데이터 테스트(약 4분)는 지금 바뀐 파일과 상관없이 매번 돈다(전 측정용, 2026-12-18)
+      - run: npm run test:data
