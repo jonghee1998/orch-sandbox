@@ -102,6 +102,8 @@ type MemoOpt = {
   holdMemoWrites?: Promise<void>[];
   /** 허브 메모 라벨 GET 이 올 때마다 그 번째 수(1부터)로 부른다(엔진이 그 사이 쓰는 일 흉내). */
   onHubMemoGet?: (n: number) => void;
+  /** 허브 메모 라벨 PATCH 가 저장소 값에 반영된 직후(응답을 돌려주기 전) 부른다. */
+  afterHubMemoPatch?: () => void;
 };
 
 function fakeGitHub(labels: Record<string, Record<string, string>>, liveOpt: LiveOpt = {}, memoOpt: MemoOpt = {}) {
@@ -132,10 +134,11 @@ function fakeGitHub(labels: Record<string, Record<string, string>>, liveOpt: Liv
       if (method === "PATCH") {
         if (labels[repo]?.[name] == null) return json(404, { message: "Not Found" });
         labels[repo][name] = JSON.parse(String(init!.body)).description;
+        if (name === WEEKLY_MEMO_LABEL && repo === HUB_REPO) memoOpt.afterHubMemoPatch?.();
         return json(200, {});
       }
     }
-    if (rest === "/labels" && method === "POST") { const b = JSON.parse(String(init!.body)); if (repo === HUB_REPO && b.name === WEEKLY_MEMO_LABEL && failWrite()) return json(500, {}); (labels[repo] ??= {})[b.name] = b.description; return json(201, {}); }
+    if (rest === "/labels" && method === "POST") { const b = JSON.parse(String(init!.body)); if (repo === HUB_REPO && b.name === WEEKLY_MEMO_LABEL && failWrite()) return json(500, {}); (labels[repo] ??= {})[b.name] = b.description; if (repo === HUB_REPO && b.name === WEEKLY_MEMO_LABEL) memoOpt.afterHubMemoPatch?.(); return json(201, {}); }
     if (rest === "/actions/workflows/orchestrator.yml/dispatches" && method === "POST") return new Response(null, { status: 204 });
     if (method !== "GET") return json(404, {});
     if (rest === "") return json(200, { homepage: null });
@@ -666,6 +669,46 @@ const caseH = async (fail: boolean) => {
 };
 test("2.104.6 POST (h) POST A 시작 → B 등록 → A 끝 → B 지연: B 끝나기 전 cap 저장 0회 — B 성공", () => caseH(false));
 test("2.104.6 POST (h) POST A 시작 → B 등록 → A 끝 → B 지연: B 끝나기 전 cap 저장 0회 — B 실패", () => caseH(true));
+
+// A 의 PATCH 가 반영된 직후부터 마이크로태스크 k 번 뒤에 B 를 등록한다(k 를 훑어 '마지막 chain 확인 ~ cap 저장' 틈을 지나간다).
+// 위반 = B 등록이 cap 쓰기 호출보다 앞인데 B 가 끝나기 전에 cap 쓰기가 나감(B 등록 → cap 저장 → B 쓰기 시작).
+const caseJ = async (fail: boolean) => {
+  for (let k = 0; k <= 40; k++) {
+    const g1 = gate(), g2 = gate();
+    let regLen = -1;
+    let bp: Promise<unknown> = Promise.resolve();
+    const memoOpt: MemoOpt = { holdMemoWrites: [g1.p, g2.p] };
+    await withRoute({}, ENV_LIVE, async (h) => {
+      const A = await primeLive();
+      const B = { pct: 64, resetsAt: A.resetsAt, checkedAt: new Date(Date.parse(A.checkedAt) + 60_000).toISOString() };
+      memoOpt.afterHubMemoPatch = () => {
+        if (memoPatches(h.calls) !== 1) return;
+        if (fail) memoOpt.failMemoWrites = 1; // A 는 이미 성공 — 이다음 B 의 쓰기만 실패
+        void (async () => {
+          for (let i = 0; i < k; i++) await Promise.resolve();
+          regLen = h.calls.length;
+          bp = syncWeekMemo(B, syncWrite);
+        })();
+      };
+      const pp = h.post({ action: "claude-cap", value: 70 });
+      await until(() => memoPatches(h.calls) === 1);
+      g1.open();
+      await until(() => regLen >= 0);
+      await until(() => memoPatches(h.calls) === 2 || capOrWake(h.calls) > 0); // B 의 PATCH 가 g2 에서 지연되거나 cap 이 먼저 나감
+      await spin();
+      const capIdx = h.calls.findIndex(isCapWrite);
+      assert.ok(capIdx < 0 || capIdx < regLen, `k=${k}: B 등록(호출 ${regLen}개째) 뒤 B 가 끝나기 전에 cap 저장(호출 ${capIdx}번째)`);
+      assert.ok(capIdx >= 0 || capOrWake(h.calls) === 0, `k=${k}: B 끝나기 전 dispatches 0회`);
+      g2.open();
+      const r = await pp;
+      assert.equal(r.status, 200);
+      await bp;
+      assert.ok(h.calls.filter(isCapWrite).length > 0 && h.calls.some(isDispatch));
+    }, { live: { pct: 63, resetsAt: inMs(2 * DAY) } }, memoOpt);
+  }
+};
+test("2.104.6 POST (j) A 끝난 직후 마이크로태스크 간격 0~40에 B 등록 → B 등록 뒤 cap 저장은 B 끝난 뒤만 — B 성공", () => caseJ(false));
+test("2.104.6 POST (j) A 끝난 직후 마이크로태스크 간격 0~40에 B 등록 → B 등록 뒤 cap 저장은 B 끝난 뒤만 — B 실패", () => caseJ(true));
 
 const caseI = async (mode: "newer" | "readFail") => {
   {

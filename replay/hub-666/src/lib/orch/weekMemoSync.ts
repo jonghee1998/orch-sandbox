@@ -128,12 +128,14 @@ export function awaitWeekMemoIdle(): Promise<void> {
   return settle(chain);
 }
 
-/** 사슬이 더는 바뀌지 않을 때까지 기다린다: 기다리는 동안 새로 붙은 쓰기도 끝나야 돌아온다(POST claude-cap 이 cap 저장 직전에 부름). */
-export async function awaitWeekMemoQuiet(): Promise<void> {
+/** 사슬이 더는 바뀌지 않을 때까지(기다리는 동안 새로 붙은 쓰기도 끝날 때까지) 기다린 뒤 fn 을 부른다(POST claude-cap 의 cap 저장).
+ *  마지막 "사슬이 그대로" 확인과 fn 호출을 같은 동기 구간에서 하므로, 확인 뒤 await 재개 사이에 새 쓰기가 등록돼
+ *  cap 저장이 그 쓰기보다 앞서는 틈이 없다. fn 의 결과·throw 는 그대로 돌려준다. */
+export async function runWhenWeekMemoQuiet<T>(fn: () => Promise<T> | T): Promise<T> {
   for (;;) {
     const c = chain;
     await settle(c);
-    if (c === chain) return;
+    if (c === chain) return fn(); // 확인과 호출 사이에 await 없음
   }
 }
 
