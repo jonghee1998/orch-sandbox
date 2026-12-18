@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { sumOf, averageOf, medianOf } from "../src/sum.mjs";
+import { sumOf, averageOf, medianOf, summaryOf } from "../src/sum.mjs";
 test("sumOf는 모든 원소를 더한다", () => { assert.equal(sumOf([1, 2, 3]), 6); assert.equal(sumOf([]), 0); });
 
 test("averageOf는 배열이 아니거나 빈 배열이면 null", () => {
@@ -59,4 +59,30 @@ test("medianOf는 정렬 안 된 입력도 처리하고 입력을 바꾸지 않�
   assert.deepEqual(xs, [9, 1, 5, 3, 7]);
   assert.equal(medianOf([10, 2, 8, 4]), 6);
   assert.equal(medianOf([10, 9, 2]), 9);
+});
+
+test("summaryOf는 빈 배열·배열 아님이면 빈 요약", () => {
+  const empty = { count: 0, sum: 0, median: null };
+  for (const v of [[], null, undefined, "", " ", "123", { length: 2 }, 5]) assert.deepEqual(summaryOf(v), empty);
+});
+
+test("summaryOf는 숫자가 아닌 값을 무시한다", () => {
+  assert.deepEqual(summaryOf([1, "x", null, undefined, NaN, Infinity, -Infinity, "9", 3]), { count: 2, sum: 4, median: 2 });
+  assert.deepEqual(summaryOf(["a", NaN, Infinity]), { count: 0, sum: 0, median: null });
+});
+
+test("summaryOf는 홀수 개 숫자를 요약한다", () => {
+  assert.deepEqual(summaryOf([7]), { count: 1, sum: 7, median: 7 });
+  assert.deepEqual(summaryOf([9, 1, 5]), { count: 3, sum: 15, median: 5 });
+});
+
+test("summaryOf는 짝수 개 숫자를 요약한다", () => {
+  assert.deepEqual(summaryOf([4, 1, 3, 2]), { count: 4, sum: 10, median: 2.5 });
+  assert.deepEqual(summaryOf([-3, -1]), { count: 2, sum: -4, median: -2 });
+});
+
+test("summaryOf는 입력을 바꾸지 않는다", () => {
+  const xs = [9, 1, 5, 3];
+  summaryOf(xs);
+  assert.deepEqual(xs, [9, 1, 5, 3]);
 });
