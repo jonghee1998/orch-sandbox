@@ -23,6 +23,8 @@ export function median(values) {
 export function changeRate(prev, next) {
   if (typeof prev !== "number" || typeof next !== "number") return null;
   if (!Number.isFinite(prev) || !Number.isFinite(next) || prev === 0) return null;
+  // 부호가 다르면 next - prev가 넘칠 수 있으므로 next/|prev| - sign(prev)로 계산한다.
+  if (prev < 0 !== next < 0 && next !== 0) return next / Math.abs(prev) + (prev < 0 ? 1 : -1);
   return (next - prev) / Math.abs(prev);
 }
 

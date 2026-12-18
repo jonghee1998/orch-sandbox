@@ -34,6 +34,50 @@ test("changeRate: 같은 값 되풀이는 0", () => {
   assert.equal(changeRate(7, 7), 0);
   assert.equal(changeRate(changeRate(7, 7), 1), null);
 });
+test("changeRate: 큰 값 부호 반대 오버플로 없음(양방향)", () => {
+  assert.equal(changeRate(-1e308, 1e308), 2);
+  assert.equal(changeRate(1e308, -1e308), -2);
+  assert.equal(changeRate(-10, 10), 2);
+  assert.equal(changeRate(10, -10), -2);
+});
+test("changeRate: 큰 값 같은 부호", () => {
+  assert.equal(changeRate(1e308, 1.5e308), 0.5);
+  assert.equal(changeRate(1.5e308, 1e308), -1 / 3);
+  assert.equal(changeRate(-1e308, -1.5e308), -0.5);
+  assert.equal(changeRate(-1.5e308, -1e308), 1 / 3);
+});
+test("changeRate: 빈 값 인자 없음·null·undefined 모두 null", () => {
+  assert.equal(changeRate(undefined, undefined), null);
+  assert.equal(changeRate(null, null), null);
+  assert.equal(changeRate(undefined, 5), null);
+  assert.equal(changeRate(5, null), null);
+});
+test("changeRate: NaN·Infinity는 모름이라 null, 0이나 성공값 아님", () => {
+  for (const bad of [NaN, Infinity, -Infinity]) {
+    assert.equal(changeRate(bad, bad), null);
+    assert.equal(changeRate(bad, -5), null);
+    assert.equal(changeRate(-5, bad), null);
+  }
+});
+test("changeRate: 같은 값 되풀이는 부호·크기와 상관없이 0", () => {
+  for (const v of [7, -7, 1e308, -1e308, 5e-324]) {
+    assert.equal(changeRate(v, v), 0);
+    assert.equal(changeRate(v, v), 0);
+  }
+});
+test("changeRate: prev 0·-0은 next와 상관없이 null", () => {
+  for (const next of [0, -0, 5, -5, 1e308]) {
+    assert.equal(changeRate(0, next), null);
+    assert.equal(changeRate(-0, next), null);
+  }
+});
+test("changeRate: 음수 prev 상승·하락·0 통과 경계", () => {
+  assert.equal(changeRate(-10, -5), 0.5);
+  assert.equal(changeRate(-10, -15), -0.5);
+  assert.equal(changeRate(-10, 0), 1);
+  assert.equal(changeRate(10, 0), -1);
+  assert.equal(changeRate(-10, -0), 1);
+});
 test("changeRate: 상승", () => {
   assert.equal(changeRate(100, 150), 0.5);
 });
