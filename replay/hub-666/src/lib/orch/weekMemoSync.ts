@@ -10,8 +10,12 @@
 //   - write가 "skipped"(쓰기 직전 다시 읽은 허브 메모가 더 새로워 보존)를 돌려주면 done·마지막 실제 쓰기·시도 횟수는 그대로.
 //   - 생략 판단을 줄 차례로 미룬 skip="same" 쓰기에 '써야 하는' 같은 값 요청(skip 없음)이 합류하면 미룬 생략을 취소해 실제로 쓴다
 //     (요청 순서와 상관없이 그 값을 한 번 기록). 생략·stale로 이미 결정된 쓰기에는 합류하지 않는다.
-//   - write에 isOwn(m)을 넘긴다: 허브에서 다시 읽은 메모 m이 이 프로세스가 지금 확인 시각에 실제로 시작한 쓰기의 값인지.
-//     writeWeekMemo는 같은 확인 시각의 다른 값이 자기 값일 때만 덮고, 외부 값이면 보존한다.
+//   - write에 isOwn(m)을 넘긴다: 허브에서 다시 읽은 메모 m이 이 프로세스가 **마지막으로 성공한 실제 쓰기 한 건**과
+//     checkedAt·pct·resetsAt이 모두 같은지. writeWeekMemo는 같은 확인 시각의 다른 값이 자기 값일 때만 덮고, 외부 값이면 보존한다.
+//     실패·예외·시간 초과·생략·취소한 쓰기의 값, 그리고 성공했지만 그 뒤 다른 성공 쓰기로 교체된 과거 값은 자기 값이 아니다
+//     (그 값과 같은 메모는 엔진·다른 서버가 쓴 것일 수 있으니 보존). lastIssued(진행 중·실패 포함)는 skip="same" 복구·재시도
+//     판단에만 쓰고, 덮어쓰기 허용 여부는 lastGood만 본다.
+//     한계: 엔진이 마지막 성공 값과 글자까지 같은 메모를 다시 쓰면 메모 형식만으로는 작성자를 구별할 수 없다.
 // 보장 범위: 한 서버 프로세스 안의 순서만 지킨다. 다른 인스턴스·엔진의 쓰기와는 원자적이지 않다(github.ts writeWeekMemo 참고).
 import type { WeekReading } from "./weeklyLock";
 
@@ -35,7 +39,7 @@ let cur: number | null = null; // 지금 다루는 가장 새 실시간 값의 c
 let curKey: string | null = null; // cur에서 나중에 등록된(채택된) 값
 let entries = new Map<string, Entry>(); // cur 안에서 값별 시도 횟수·진행 중 쓰기
 let lastIssued: Issued | null = null;
-let own = new Set<string>(); // cur에서 이 프로세스가 실제로 시작한 쓰기의 `${checkedAt}|${값}`
+let lastGood: string | null = null; // 이 프로세스가 마지막으로 성공한 실제 쓰기의 `${checkedAt}|${값}`(성공이 확정될 때만 교체)
 let pending = 0; // 줄에 들어갔지만 아직 끝나지 않은 쓰기 수
 let chain: Promise<unknown> = Promise.resolve();
 let epoch = 0; // resetWeekMemoSyncForTest 이전 쓰기가 새 상태를 건드리지 않게
@@ -43,7 +47,7 @@ let epoch = 0; // resetWeekMemoSyncForTest 이전 쓰기가 새 상태를 건드
 const keyOf = (r: WeekReading) => `${r.pct}|${Date.parse(r.resetsAt)}`;
 const sameValue = (a: WeekReading, b: WeekReading) => keyOf(a) === keyOf(b);
 const ownKey = (r: WeekReading) => `${Date.parse(r.checkedAt)}|${keyOf(r)}`;
-const isOwn = (m: WeekReading) => own.has(ownKey(m));
+const isOwn = (m: WeekReading) => lastGood !== null && lastGood === ownKey(m);
 /** skip="same" 생략 조건: 실제로 쓴 적 없음, 또는 마지막 실제 쓰기가 같은 값으로 성공. */
 const sameSatisfied = (r: WeekReading) => !lastIssued || (lastIssued.ok === true && sameValue(lastIssued.r, r));
 
@@ -66,7 +70,6 @@ export async function syncWeekMemo(r: WeekReading, write: WeekMemoWrite, opts: {
   if (cur === null || t > cur) {
     cur = t;
     entries = new Map(); // 이전 값의 쓰기는 chain에 남아 순서대로 끝난다(차례에서 stale)
-    own = new Set();
   }
   const key = keyOf(r);
   curKey = key; // 같은 checkedAt에서 다른 값이면 나중에 등록된 값을 채택
@@ -110,7 +113,6 @@ export async function syncWeekMemo(r: WeekReading, write: WeekMemoWrite, opts: {
       if (!isCurrent()) { cancelled = true; return false; }
       rec = { r, t, key, ok: null };
       lastIssued = rec;
-      own.add(ownKey(r));
       return true;
     };
     let res: WeekMemoWriteResult;
@@ -122,9 +124,9 @@ export async function syncWeekMemo(r: WeekReading, write: WeekMemoWrite, opts: {
     if (!rec && (typeof res === "boolean" || res === "written") && myEpoch === epoch) {
       rec = { r, t, key, ok: null };
       lastIssued = rec;
-      own.add(ownKey(r));
     }
     if (rec) (rec as Issued).ok = ok;
+    if (rec && ok && myEpoch === epoch) lastGood = ownKey(r); // 성공이 확정된 쓰기만 자기 메모 기록을 교체
     return ok ? "written" : "failed";
   }).finally(() => {
     if (myEpoch !== epoch) return;
@@ -156,7 +158,7 @@ export function resetWeekMemoSyncForTest(): void {
   curKey = null;
   entries = new Map();
   lastIssued = null;
-  own = new Set();
+  lastGood = null;
   pending = 0;
   chain = Promise.resolve();
 }
