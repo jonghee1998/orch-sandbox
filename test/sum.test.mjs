@@ -41,6 +41,18 @@ test("medianOf는 홀수 개면 가운데 값, 짝수 개면 가운데 두 값�
   assert.equal(medianOf([5, 5, 5, 5]), 5);
 });
 
+test("medianOf는 가운데 두 값이 커도 넘치지 않는다", () => {
+  const M = Number.MAX_VALUE;
+  assert.equal(medianOf([1e308, 1e308]), 1e308);
+  assert.equal(medianOf([-1e308, -1e308]), -1e308);
+  assert.equal(medianOf([M, M]), M);
+  assert.equal(medianOf([-M, -M]), -M);
+  assert.equal(medianOf([M, -M]), 0);
+  assert.equal(medianOf([1e308, 1e308, 1e308, 1e308]), 1e308);
+  assert.equal(medianOf([1.6e308, 1, 1.5e308, 1e308]), 1.25e308);
+  assert.equal(medianOf([M, 1, M]), M);
+});
+
 test("medianOf는 정렬 안 된 입력도 처리하고 입력을 바꾸지 않는다", () => {
   const xs = [9, 1, 5, 3, 7];
   assert.equal(medianOf(xs), 5);
