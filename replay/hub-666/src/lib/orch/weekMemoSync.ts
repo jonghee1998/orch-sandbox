@@ -43,7 +43,14 @@ let running: WeekReading | null = null; // 지금 실행 중인 실제 쓰기(�
 let lastDone: { r: WeekReading; ok: boolean } | null = null; // 마지막으로 끝난 실제 쓰기와 결과
 let chain: Promise<unknown> = Promise.resolve();
 
-const idle = (): Promise<void> => chain.then(() => undefined, () => undefined);
+/** 기다리는 사이 사슬에 쓰기가 더 붙었으면(chain이 바뀜) 그것도 끝날 때까지 반복한다. */
+async function idle(): Promise<void> {
+  for (;;) {
+    const c = chain;
+    await c.then(() => undefined, () => undefined);
+    if (c === chain) return;
+  }
+}
 
 /** 이 프로세스가 마지막으로 시작한 쓰기(lastIssued)와 그 결과(lastOk: 진행 중이면 null). */
 const lastIssued = (): WeekReading | null => running ?? lastDone?.r ?? null;
