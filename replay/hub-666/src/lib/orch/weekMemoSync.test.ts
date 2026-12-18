@@ -712,6 +712,136 @@ test("A 재조회 지연 → B same 등록 → A 조회 끝: 낡은 쓰기 0회,
   assert.equal(h.memo, M, "최종 메모 문자열 그대로");
 });
 
+test("실제 쓰기 전 실패(재조회 500·description 없음·시간 초과) 중 더 새 B(same) 등록: 쓰기 기록 그대로, B도 쓰지 않음", async () => {
+  const OLD = weekMemo(rd(40, -20));
+  const Z = rd(60, -5); // 앞서 이 프로세스가 쓴 값(같은 60%)
+  const A = rd(61, 0), B = rd(60, 1);
+  for (const prior of [false, true]) for (const how of ["500", "description 없음", "시간 초과"] as const) {
+    const label = `${prior ? "앞서 Z 씀" : "쓴 적 없음"} · 재조회 ${how}`;
+    resetWeekMemoSyncForTest();
+    const h = fakeHub(prior ? OLD : weekMemo(Z));
+    if (prior) assert.equal(await syncWeekMemo(Z, realWriter(h)), "written", label);
+    const before = weekMemoSyncSnapshotForTest();
+    const memoBefore = h.memo;
+    const writesBefore = writesOf(h).length;
+    const callsBefore = h.calls.length;
+    const gate = deferred<void>();
+    if (how === "시간 초과") h.hangGet = 1;
+    else {
+      h.getGate = gate.promise;
+      if (how === "500") h.failGet = 1;
+      else h.getBody = JSON.stringify({ name: WEEKLY_MEMO_LABEL });
+    }
+    const pa = syncWeekMemo(A, realWriter(h, 40));
+    await until(() => h.calls.length === callsBefore + 1, `${label}: A 재조회 시작`);
+    const pb = syncWeekMemo(B, realWriter(h, 40), { skip: "same" });
+    await flush(2);
+    gate.resolve();
+    assert.deepEqual(await Promise.all([pa, pb]), ["stale", "skipped"], label);
+    assert.equal(writesOf(h).length, writesBefore, `${label}: PATCH·POST 0회`);
+    assert.equal(h.memo, memoBefore, `${label}: 메모 그대로`);
+    const snap = weekMemoSyncSnapshotForTest();
+    assert.deepEqual([snap.lastIssued, snap.lastOk], [before.lastIssued, before.lastOk], `${label}: 실제 쓰기 기록 그대로`);
+    assert.equal(snap.done[key(B)] ?? false, false, `${label}: 생략은 done 아님`);
+  }
+});
+
+test("실제 쓰기 전 실패(쓰기 토큰 없음·재조회 500·확인 불능·시간 초과)는 쓰기 기록과 다른 값의 done을 바꾸지 않음", async () => {
+  const X = rd(61, 0), Y = rd(62, 0); // 같은 확인 시각, 다른 값
+  for (const how of ["쓰기 토큰 없음", "500", "확인 불능", "시간 초과"] as const) {
+    resetWeekMemoSyncForTest();
+    const h = fakeHub(weekMemo(rd(40, -20)));
+    assert.equal(await syncWeekMemo(X, realWriter(h)), "written", how);
+    const failY = () => {
+      if (how === "500") h.failGet = 1;
+      else if (how === "확인 불능") h.getBody = "{not json";
+      else if (how === "시간 초과") h.hangGet = 1;
+      return realWriter(h, 30, how === "쓰기 토큰 없음" ? {} : ENV);
+    };
+    assert.equal(await syncWeekMemo(Y, failY()), "failed", how);
+    h.getBody = null;
+    assert.deepEqual(h.writes, [weekMemo(X)], `${how}: Y는 쓰기 0회`);
+    let snap = weekMemoSyncSnapshotForTest();
+    assert.deepEqual([snap.lastIssued, snap.lastOk], [X, true], `${how}: 실제 쓰기 기록은 X 그대로`);
+    assert.equal(snap.done[key(X)], true, `${how}: X의 done 그대로`);
+    assert.equal(snap.attempts[key(Y)], 1, `${how}: 시도 횟수는 셈`);
+    // 뒤이은 같은 값 B(same, 더 새 checkedAt)는 메모가 X 그대로이니 생략
+    // (먼저 상한: 실제 쓰기 전 실패도 3회 상한에 셈)
+    assert.equal(await syncWeekMemo(Y, failY()), "failed", how);
+    assert.equal(await syncWeekMemo(Y, failY()), "failed", how);
+    h.getBody = null; h.failGet = 0; h.hangGet = 0;
+    const calls = h.calls.length;
+    assert.equal(await syncWeekMemo(Y, realWriter(h)), "failed", `${how}: 4번째`);
+    assert.equal(h.calls.length, calls, `${how}: 4번째는 재조회도 안 함`);
+    snap = weekMemoSyncSnapshotForTest();
+    assert.equal(snap.attempts[key(Y)], 3);
+    assert.equal(snap.done[key(X)], true, `${how}: 상한 뒤에도 X의 done 그대로`);
+    assert.equal(await syncWeekMemo(X, realWriter(h)), "reused", `${how}: 메모가 X 그대로라 다시 쓰지 않음`);
+    assert.equal(await syncWeekMemo({ ...X, checkedAt: at(1) }, realWriter(h), { skip: "same" }), "skipped", `${how}: 마지막 실제 쓰기가 같은 값으로 성공 → same 생략`);
+    assert.deepEqual(h.writes, [weekMemo(X)], `${how}: 쓰기는 X 한 번뿐`);
+  }
+  // 겹침: X 씀 → Y 재조회 지연 → X 다시 등록(같은 확인 시각, 나중 값 채택) → Y 재조회 500 → Y stale(횟수 안 셈), X reused
+  for (const how of ["500", "확인 불능"] as const) {
+    resetWeekMemoSyncForTest();
+    const h = fakeHub(weekMemo(rd(40, -20)));
+    assert.equal(await syncWeekMemo(X, realWriter(h)), "written");
+    const gate = deferred<void>();
+    h.getGate = gate.promise;
+    if (how === "500") h.failGet = 1; else h.getBody = JSON.stringify({ name: WEEKLY_MEMO_LABEL, description: 7 });
+    const calls = h.calls.length;
+    const py = syncWeekMemo(Y, realWriter(h));
+    await until(() => h.calls.length === calls + 1, "Y 재조회 시작");
+    const px = syncWeekMemo(X, realWriter(h));
+    gate.resolve();
+    assert.deepEqual(await Promise.all([py, px]), ["stale", "reused"], `겹침 ${how}`);
+    assert.deepEqual(h.writes, [weekMemo(X)], `겹침 ${how}: X를 다시 쓰지 않음`);
+    const snap = weekMemoSyncSnapshotForTest();
+    assert.deepEqual([snap.lastIssued, snap.lastOk, snap.attempts[key(Y)] ?? 0], [X, true, 0], `겹침 ${how}`);
+  }
+});
+
+test("실제 쓰기 진행 중 같은 값·더 새 checkedAt B(same)는 생략하지 않고 순서대로 씀, 같은 checkedAt은 합류", async () => {
+  const OLD = weekMemo(rd(40, -20));
+  const A = rd(60, 0), B = rd(60, 1); // 값 같음, B가 더 새 확인 시각
+  for (const ok of [true, false]) {
+    // 실제 writeWeekMemo: A의 PATCH가 진행 중(커밋됨, lastOk=null)일 때 B(same)·같은 A(same) 등록
+    resetWeekMemoSyncForTest();
+    const h = fakeHub(OLD);
+    const gate = deferred<void>();
+    h.patchGate = gate.promise;
+    if (!ok) h.failPatch = 1;
+    const pa = syncWeekMemo(A, realWriter(h));
+    await until(() => h.calls.some((c) => c.method === "PATCH"), "A PATCH 시작");
+    assert.equal(weekMemoSyncSnapshotForTest().lastOk, null, "A 실제 쓰기 진행 중");
+    const pa2 = syncWeekMemo({ ...A }, realWriter(h), { skip: "same" }); // 같은 checkedAt → 합류
+    const pb = syncWeekMemo(B, realWriter(h), { skip: "same" }); // 더 새 checkedAt → A 뒤에 씀
+    gate.resolve();
+    const outA = ok ? "written" : "failed";
+    assert.deepEqual(await Promise.all([pa, pa2, pb]), [outA, outA, "written"], `A ${ok ? "성공" : "실패"}`);
+    assert.deepEqual(h.writes, ok ? [weekMemo(A), weekMemo(B)] : [weekMemo(B)], `A ${ok}: 쓰기 순서 A→B, A 합류는 쓰기 추가 없음`);
+    assert.equal(h.memo, weekMemo(B), "B의 확인 시각이 반영됨");
+    assert.equal(h.calls.filter((c) => c.method === "PATCH").length, 2, "PATCH는 A 한 번 + B 한 번");
+  }
+  // 가짜 write(시작 = 실제 쓰기)도 같음
+  resetWeekMemoSyncForTest();
+  const s = fakeStore(rd(40, -20));
+  const g = deferred<boolean>();
+  s.plan.push(g.promise);
+  const pa = syncWeekMemo(A, s.write);
+  await until(() => s.calls.length === 1, "A write 시작");
+  const pb = syncWeekMemo(B, s.write, { skip: "same" });
+  g.resolve(true);
+  assert.deepEqual(await Promise.all([pa, pb]), ["written", "written"]);
+  assert.deepEqual(s.calls, [A, B]);
+  assert.deepEqual(s.stored, B);
+  // 대조: A가 이미 성공한 '뒤'에 온 B(same)는 생략(지시 (나): lastOk=true·같은 값)
+  resetWeekMemoSyncForTest();
+  const h = fakeHub(OLD);
+  assert.equal(await syncWeekMemo(A, realWriter(h)), "written");
+  assert.equal(await syncWeekMemo(B, realWriter(h), { skip: "same" }), "skipped");
+  assert.deepEqual(h.writes, [weekMemo(A)]);
+});
+
 test("writeWeekMemo: 재조회에 같은 확인 시각 다른 값이 있으면 덮어씀(더 새 값만 보존)", async () => {
   const r = rd(61, 0);
   const h = fakeHub(weekMemo(rd(70, 0)));

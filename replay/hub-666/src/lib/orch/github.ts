@@ -552,6 +552,7 @@ function hubMemoAgainst(text: string, r: WeekReading, nowMs: number): "none" | "
  *      더 새 메모 = skipped(보존)
  *   3) opts.beforeWrite()가 false면(그새 더 새 값이 등록됨) skipped
  *   4) PATCH, 404면 POST로 만든다. 실패·시간 초과면 failed
+ * 1)·2)의 failed는 beforeWrite(=ctx.commit) 전에 끝나므로 weekMemoSync는 이를 실제 쓰기 기록(lastIssued·lastOk)에 넣지 않는다.
  * 다시 읽기와 PATCH 사이에 엔진이 쓴 값까지 막지는 못한다(원자적이지 않음, weekMemoSync.ts 머리 주석).
  */
 export async function writeWeekMemo(r: WeekReading, env: Env, f: Fetch = fetch, opts: { beforeWrite?: () => boolean; timeoutMs?: number; nowMs?: number } = {}): Promise<WeekMemoWriteResult> {

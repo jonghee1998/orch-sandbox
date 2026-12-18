@@ -6,8 +6,11 @@
 //   - 시도 횟수·성공(done)·진행 중 쓰기(inflight)는 (확인 시각, 값)마다 따로 둔다. 같은 값은 첫 시도 포함
 //     최대 WEEK_MEMO_MAX_ATTEMPTS번이고, 더 새 확인 시각이 오면 모두 새로 시작한다. 시간 타이머 재시도는 없다.
 //   - 생략(skipped)은 성공이 아니다: done은 실제 쓰기 성공으로만 true.
-//   - 마지막 실제 쓰기(lastIssued·lastOk)는 쓰기가 '실제로 시작될 때'(ctx.commit, 아니면 write 결과가 written/failed일 때)만
-//     바뀐다. 대기 중이거나 시작 전에 취소된 쓰기, 쓰기 직전 다시 읽어 보존(skipped)한 쓰기는 이 기록을 건드리지 않는다.
+//   - 마지막 실제 쓰기(lastIssued·lastOk)는 쓰기가 '실제로 시작될 때'(ctx.commit, 아니면 true/false·throw로 끝날 때)만
+//     바뀐다. 대기 중이거나 시작 전에 취소된 쓰기, 쓰기 직전 다시 읽어 보존(skipped)한 쓰기, commit 전에 "failed"로 끝난
+//     쓰기(쓰기 토큰 없음·재조회 실패·확인 불능·시간 초과)는 이 기록과 다른 값의 done을 건드리지 않는다.
+//   - skip:"same"은 등록 때 실제 쓰기가 진행 중(lastOk=null)이었다면 그 쓰기가 나중에 성공해도 생략하지 않는다(같은
+//     확인 시각은 합류, 더 새 확인 시각은 그 뒤에 순서대로 씀).
 // 보장 범위: 같은 서버 프로세스 안의 쓰기 순서만. 엔진(GitHub Actions)이나 다른 서버 인스턴스의 쓰기와는
 //   원자적이지 않다 — 쓰기 직전 허브를 다시 읽어(writeWeekMemo) 더 새 값이면 보존하지만, 다시 읽기와 PATCH 사이에
 //   엔진이 쓴 값은 덮일 수 있다(다음 엔진 기록·다음 GET이 바로잡음). 제한 시간으로 중단한 PATCH가 GitHub에서
@@ -32,7 +35,10 @@ export type WeekMemoWriteResult = "written" | "skipped" | "failed";
 /** 쓰기 함수가 실제 PATCH 직전에 부른다. false면 그새 더 새 값이 등록되어 쓰면 안 된다(→ "skipped"를 돌려줄 것). */
 export interface WeekMemoWriteContext { commit: () => boolean }
 
-/** true/false만 주는 쓰기 함수는 시작하면 곧 실제 쓰기로 본다(끝날 때 기록). */
+/**
+ * true/false만 주는 쓰기 함수(또는 throw)는 시작하면 곧 실제 쓰기로 본다(끝날 때 기록).
+ * 문자열 결과를 주는 쓰기 함수는 실제 쓰기 직전에 ctx.commit()을 부른다: commit 없이 "failed"면 실제 쓰기 전 실패로 본다.
+ */
 export type WeekMemoWriter = (r: WeekReading, ctx: WeekMemoWriteContext) => Promise<boolean | WeekMemoWriteResult>;
 
 type Entry = { attempts: number; done: boolean; inflight: Job | null };
@@ -44,6 +50,8 @@ type Job = {
   entry: Entry;
   /** false = skip:"same" 요청만 붙은 예약: 실행 차례에 생략 조건을 다시 보고, 맞으면 쓰지 않는다. */
   mustWrite: boolean;
+  /** 등록 때 실행 중이던 쓰기. 그 쓰기가 실제로 썼으면(committed) 등록 때 생략 불가(lastOk=null)였으므로 꼭 쓴다. */
+  watch: Job | null;
   committed: boolean;
   cancelled: boolean;
   promise: Promise<WeekMemoSyncOutcome>;
@@ -56,6 +64,7 @@ let entries = new Map<string, Entry>(); // cur 안의 값별 상태
 let lastIssued: WeekReading | null = null; // 이 프로세스가 마지막으로 실제로 쓰기 시작한 값
 let lastOk: boolean | null = null; // 그 쓰기 결과(진행 중 null)
 let chain: Promise<unknown> = Promise.resolve();
+let running: Job | null = null; // write()를 부른 뒤 아직 끝나지 않은 쓰기(사슬이라 한 번에 하나)
 const open = new Set<Job>(); // 예약됐고 아직 실제 쓰기를 시작하지 않은(취소 가능한) 쓰기
 
 /**
@@ -124,8 +133,9 @@ async function runJob(j: Job, write: WeekMemoWriter): Promise<WeekMemoSyncOutcom
   try {
     if (j.cancelled || !isLatest(j)) { j.cancelled = true; return "stale"; }
     const e = j.entry;
-    // 실행 차례에 다시 판단: 앞선 쓰기가 모두 끝나 lastIssued·done이 확정된 뒤다.
-    if (!j.mustWrite && canSkipSame(j.r)) return "skipped";
+    // 실행 차례에 다시 판단: 앞선 쓰기가 모두 끝나 lastIssued·done이 확정된 뒤다. 단 등록 때 실행 중이던 쓰기가
+    // 실제로 썼다면 등록 시점엔 결과를 모르는(lastOk=null) 상태였으니 생략하지 않는다(그 뒤 성공했어도 이 값의 확인 시각을 쓴다).
+    if (!j.mustWrite && !j.watch?.committed && canSkipSame(j.r)) return "skipped";
     if (e.done) return "reused";
     if (e.attempts >= WEEK_MEMO_MAX_ATTEMPTS) return "failed";
     e.attempts++;
@@ -140,24 +150,35 @@ async function runJob(j: Job, write: WeekMemoWriter): Promise<WeekMemoSyncOutcom
       },
     };
     let res: WeekMemoWriteResult;
+    // 문자열 결과를 주는 쓰기 함수는 실제 쓰기 직전에 ctx.commit()을 부른다는 약속이다: commit 없이 "failed"면
+    // 실제 쓰기 전에 끝난 실패(쓰기 토큰 없음·재조회 실패·확인 불능·시간 초과). true/false·throw는 시작하면 곧 실제 쓰기로 본다.
+    let beforeWrite = false;
+    running = j;
     try {
       const v = await write(j.r, ctx);
       res = v === true || v === "written" ? "written" : v === "skipped" ? "skipped" : "failed";
+      beforeWrite = !j.committed && (v === "skipped" || v === "failed");
     } catch {
       res = "failed";
+    } finally {
+      if (running === j) running = null;
     }
     if (j.gen !== gen) return res === "written" ? "written" : res === "skipped" ? "skipped" : "failed";
-    if (res === "skipped" && !j.committed) {
-      e.attempts--; // 실제로 쓰지 않았으니 횟수·쓰기 기록 그대로
-      return refused ? "stale" : "skipped";
+    if (beforeWrite) {
+      // 실제로 쓰지 않았으니 쓰기 기록(lastIssued·lastOk)·다른 값의 done은 그대로.
+      // 보존(skipped)·PATCH 직전 거절(stale)과, 실패했지만 그새 더 새 값이 등록된(취소) 경우는 횟수에 세지 않는다.
+      if (res === "skipped") { e.attempts--; return refused ? "stale" : "skipped"; }
+      if (j.cancelled || !isLatest(j)) { j.cancelled = true; e.attempts--; return "stale"; }
+      return "failed"; // 확인 불능 실패는 횟수에 센다(무제한 재조회 금지)
     }
     if (res === "skipped") res = "failed"; // 쓰기를 시작한 뒤의 skipped는 결과를 모름 → 실패로
-    if (!j.committed) commitJob(j); // true/false만 주는 쓰기 함수: 실제 쓰기로 기록
+    if (!j.committed) commitJob(j); // true/false만 주는 쓰기 함수(또는 throw): 실제 쓰기로 기록
     const ok = res === "written";
     if (lastIssued === j.r) lastOk = ok;
     if (ok && j.t === cur && entries.get(j.key) === e) e.done = true;
     return ok ? "written" : "failed";
   } finally {
+    j.watch = null; // 판단이 끝났으니 앞 쓰기를 놓아 준다(쓰기끼리 서로 붙잡아 쌓이지 않게)
     finishJob(j);
   }
 }
@@ -184,7 +205,10 @@ export async function syncWeekMemo(r: WeekReading, write: WeekMemoWriter, opts: 
     if (opts.skip !== "same") live.mustWrite = true; // 생략 조건부 예약에 '써야 함' 요청이 붙으면 꼭 쓴다
     return live.promise;
   }
-  const job: Job = { r, t, key, gen, entry: e, mustWrite: opts.skip !== "same", committed: false, cancelled: false, promise: null as unknown as Promise<WeekMemoSyncOutcome> };
+  // 등록 때 실행 중인 쓰기를 기억한다(살아 있는 같은 값·같은 확인 시각 쓰기면 위에서 합류했으므로, 다른 값·이전 확인 시각
+  // 또는 취소된 쓰기다). 그 쓰기가 실제로 썼는지는 이 예약의 실행 차례(그 쓰기가 끝난 뒤)에 본다.
+  const watch = running && running.gen === gen ? running : null;
+  const job: Job = { r, t, key, gen, entry: e, mustWrite: opts.skip !== "same", watch, committed: false, cancelled: false, promise: null as unknown as Promise<WeekMemoSyncOutcome> };
   e.inflight = job;
   open.add(job);
   job.promise = chain.then(() => runJob(job, write));
@@ -209,6 +233,7 @@ export function resetWeekMemoSyncForTest(): void {
   lastIssued = null;
   lastOk = null;
   chain = Promise.resolve();
+  running = null;
   open.clear();
 }
 
