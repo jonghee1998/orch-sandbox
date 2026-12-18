@@ -11,7 +11,9 @@
 //   - 쓰기 차례가 오면 실행 직전에, 그리고 쓰기 함수가 비동기 재조회를 마친 뒤 실제 PATCH 직전(gate.begin)에 다시
 //     '아직 최신 등록 값인가'를 확인한다. 아니면 쓰지 않고 'stale'(시도 횟수에 세지 않음).
 //   - 생략(skip)은 성공(done)을 만들지 않는다. skip="newer"(호출자가 읽은 허브 메모가 더 새로움)는 절대 쓰지 않는다.
-//     skip="same"은 이 프로세스에 대기·진행 중인 쓰기가 없고, 쓴 적이 없거나 마지막 실제 쓰기가 같은 값으로 성공했을 때만 허용한다.
+//     skip="same"은 같은 값의 예약이 없고, 이 프로세스가 실제로 쓴 적이 없거나 마지막 실제 쓰기가 같은 값으로 성공했을 때만 허용한다.
+//     (아직 실제로 쓰지 않은 다른 값·이전 확인 시각의 예약은 이 등록 때문에 반드시 취소되므로 생략을 막지 않는다.)
+//   - 쓰기 함수가 'skipped'를 돌려주면 인자 개수와 무관하게 'skipped'이고 실제 쓰기 기록·시도 횟수·done을 바꾸지 않는다.
 //   - 실제 쓰기 기록(lastIssued·lastOk)은 쓰기가 '실제로 시작할 때'(gate.begin) 붙인다. 재조회 실패·토큰 없음·시간 초과처럼
 //     실제 쓰기 전에 끝난 시도는 기록을 바꾸지 않는다.
 //
@@ -43,7 +45,8 @@ export interface WeekMemoWriteGate { begin: () => boolean }
 
 /**
  * 쓰기 함수. 인자를 둘 받는 함수(gate를 받는 함수)는 비동기 재조회 뒤 실제 쓰기 직전에 gate.begin()을 불러야 한다.
- * 인자를 하나만 받는 함수(gate를 모르는 함수)는 호출 자체를 실제 쓰기 시작으로 본다.
+ * 인자를 하나만 받는 함수(gate를 모르는 함수)는 호출 동안 진행 중 기록을 임시로 붙이고, 실패면 실패로 기록한다.
+ * 어느 쪽이든 'skipped'를 돌려주면(실제 쓰기 없음) 기록·시도 횟수·done을 되돌리고, begin이 거절되면 'stale'.
  */
 export type WeekMemoWrite = (r: WeekReading, gate: WeekMemoWriteGate) => Promise<boolean | WeekMemoWriteResult>;
 
@@ -92,7 +95,11 @@ export async function syncWeekMemo(r: WeekReading, write: WeekMemoWrite | ((r: W
 
   // (나) 쓸 필요 판단 — 부른 때의 상태로 정한다
   if (opts.skip === "newer") { await settle(chain); return "skipped"; }
-  if (opts.skip === "same" && pending === 0 && (lastIssued === null || (lastOk === true && keyOf(lastIssued) === key))) {
+  // same: 대기 중이거나 재조회 중인(아직 실제로 쓰지 않은) 다른 값·이전 확인 시각의 예약은 방금 등록한 이 값 때문에
+  // 실행 직전·PATCH 직전 검사에서 반드시 취소되므로 메모를 바꾸지 못한다 → 생략 판단에 넣지 않는다.
+  // 메모를 바꿀 수 있는 것은 이미 실제로 시작한 쓰기뿐이고, 그것은 lastIssued·lastOk(null = 진행 중)에 드러난다.
+  // 같은 값의 예약이 진행 중이면 생략하지 않고 그 쓰기에 합류한다.
+  if (opts.skip === "same" && !entries.get(key)?.inflight && (lastIssued === null || (lastOk === true && keyOf(lastIssued) === key))) {
     await settle(chain);
     return "skipped";
   }
@@ -117,32 +124,60 @@ export async function syncWeekMemo(r: WeekReading, write: WeekMemoWrite | ((r: W
       }
       let begun = false;
       let refused = false;
+      // 실제 쓰기 기록을 붙이기 직전 상태. 생략('skipped')·begin 거절이면 이 값으로 되돌린다(쓰기는 한 줄이라 그 사이 다른 쓰기가 기록을 바꾸지 않음).
+      let snap: { lastIssued: WeekReading | null; lastOk: boolean | null; cleared: Entry[] } | null = null;
+      const record = () => {
+        snap = { lastIssued, lastOk, cleared: [] };
+        lastIssued = r;
+        lastOk = null;
+        // 메모가 이 값으로 바뀌니 다른 값의 성공은 더는 유효하지 않음
+        for (const [k, e] of entries) if (k !== key && e.done) { e.done = false; snap.cleared.push(e); }
+      };
+      const undo = () => {
+        const s = snap;
+        snap = null;
+        if (!s || myGen !== gen) return;
+        if (lastIssued === r) { lastIssued = s.lastIssued; lastOk = s.lastOk; }
+        for (const e of s.cleared) e.done = true;
+      };
       const begin = (): boolean => {
+        if (refused) return false;
         if (begun) return true;
         if (!isCurrent()) {
           // 취소가 정해진 그 순간에 진행 중 목록에서 뺀다(쓰기 함수가 끝나기까지의 박자 사이에 같은 값이 와도 이 예약에 합류하지 않게).
-          // 시도 횟수에도 세지 않는다.
+          // 시도 횟수에 세지 않고, 임시로 붙인 기록이 있으면 되돌린다.
           refused = true;
           entry.attempts = Math.max(0, entry.attempts - 1);
           if (entry.inflight === ticket) entry.inflight = null;
+          undo();
           return false;
         }
         begun = true;
-        lastIssued = r;
-        lastOk = null;
-        for (const [k, e] of entries) if (k !== key) e.done = false; // 메모가 이 값으로 바뀌니 다른 값의 성공은 더는 유효하지 않음
+        if (!snap) record();
         return true;
       };
-      const gated = write.length >= 2;
-      if (!gated) begin(); // gate를 모르는 쓰기 함수: 호출이 곧 실제 쓰기 시작(방금 isCurrent를 확인했으므로 항상 true)
+      // gate 인자를 선언하지 않은 쓰기 함수(인자 개수로 판단 — ...args·기본값 함수는 여기로 옴)는 호출 자체가 실제 쓰기일 수 있으므로
+      // 진행 중 기록을 임시로 붙여 둔다(그동안 same 생략 판단이 '진행 중'을 보게). 결과가 생략이거나 begin이 거절되면 되돌린다.
+      const provisional = write.length < 2;
+      if (provisional) record();
       let res: boolean | WeekMemoWriteResult;
       try { res = await (write as WeekMemoWrite)(r, { begin }); } catch { res = false; }
-      if (refused && !begun) return "stale";
+      if (refused) return "stale";
+      if (res === "skipped") {
+        // 더 새 허브 값 보존(실제 쓰기 없음): 인자 개수·begin 호출 여부와 무관하게 done·기록·시도 횟수를 그대로 둔다.
+        entry.attempts = Math.max(0, entry.attempts - 1);
+        undo();
+        return "skipped";
+      }
       const wrote = res === true || res === "written";
-      if (!begun && wrote) begin(); // 계약 위반(begin 없이 씀)이어도 실제로 썼으면 기록
-      if (begun && myGen === gen) lastOk = wrote;
-      if (wrote) { entry.done = true; return "written"; }
-      if (res === "skipped" && !begun) { entry.attempts = Math.max(0, entry.attempts - 1); return "skipped"; } // 더 새 허브 값 보존: done·기록·횟수 그대로
+      if (wrote) {
+        if (!snap) record(); // 계약 위반(begin 없이 씀)이어도 실제로 썼으면 기록
+        if (myGen === gen) lastOk = true;
+        entry.done = true;
+        return "written";
+      }
+      // 실패: 실제 쓰기를 시작했을 수 있으면(begin 통과 또는 gate를 모르는 함수) 실패로 기록, 아니면(재조회 실패·토큰 없음) 기록 그대로
+      if (snap && myGen === gen) lastOk = false;
       return "failed";
     } finally {
       if (myGen === gen) pending--;

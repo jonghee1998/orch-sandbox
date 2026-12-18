@@ -3,7 +3,7 @@
 // 앞부분은 가짜 write(저장소 변수)로 줄 세우기 규칙을, 뒷부분은 실제 writeWeekMemo(재조회·PATCH·POST)를 가짜 GitHub fetch에 이어 돌린다.
 import assert from "node:assert/strict";
 import test, { beforeEach } from "node:test";
-import { WEEK_MEMO_MAX_ATTEMPTS, awaitWeekMemoIdle, resetWeekMemoSyncForTest, syncWeekMemo, weekMemoSyncStateForTest, type WeekMemoSyncOutcome, type WeekMemoWriteGate } from "./weekMemoSync";
+import { WEEK_MEMO_MAX_ATTEMPTS, awaitWeekMemoIdle, resetWeekMemoSyncForTest, syncWeekMemo, weekMemoSyncStateForTest, type WeekMemoSyncOutcome, type WeekMemoWriteGate, type WeekMemoWriteResult } from "./weekMemoSync";
 import { writeWeekMemo } from "./github";
 import { HUB_REPO, WEEKLY_MEMO_LABEL, weekMemo, type WeekReading } from "./weeklyLock";
 
@@ -555,7 +555,7 @@ test("대기 중 엔진 갱신: 앞 쓰기가 지연된 사이 엔진이 더 새
   assert.deepEqual(h.written, [weekMemo(X)]);
 });
 
-test("A 재조회 지연 → B same 등록 → A 조회 끝: 낡은 PATCH 0회, 메모 보존", async () => {
+test("A 재조회 지연 → B same 등록 → A 조회 끝: 낡은 PATCH 0회, B도 쓰기 0회 'skipped', 메모 문자열 보존", async () => {
   const A = rd(61, 0), B = rd(60, 1);
   const E = rd(60, -5);
   const { h, f } = fakeHub(weekMemo(E)); // 허브 메모 값이 B와 같음(엔진이 더 이른 확인 시각으로 기록)
@@ -566,10 +566,98 @@ test("A 재조회 지연 → B same 등록 → A 조회 끝: 낡은 PATCH 0회, 
   const pB = syncWeekMemo(B, realWrite(f), { skip: "same" });
   gate.resolve();
   assert.equal(await pA, "stale", "PATCH 직전 다시 검사해 쓰지 않음");
-  await pB; // A가 대기 중일 때 들어온 same이라 규칙대로 B를 씀(같은 값)
-  assert.ok(!h.written.includes(weekMemo(A)), "낡은 A PATCH 0회");
-  assert.ok(h.desc === weekMemo(E) || h.desc === weekMemo(B), "메모 값(60%) 보존");
+  assert.equal(await pB, "skipped", "A는 실제로 쓰지 못하고 취소되니 B도 쓸 필요 없음");
+  assert.equal(nonGet(h), 0, "PATCH·POST 0회");
+  assert.deepEqual(h.written, []);
+  assert.equal(h.desc, weekMemo(E), "기존 메모 문자열 그대로");
   assert.equal(weekMemoSyncStateForTest().entries[keyOf(A)], undefined);
+  assert.equal(weekMemoSyncStateForTest().lastIssued, null);
+});
+
+test("skip=same: 앞 쓰기가 실제 쓰기 전(재조회 중·줄 대기)이면 더 새 B same은 'skipped'·쓰기 0회, 앞 쓰기는 'stale'(값 같음·다름 × 확인 시각 새로움·같음 × 박자 0·1·2)", async () => {
+  const A = rd(61, 0);
+  const Bs: [string, WeekReading][] = [["새 시각·다른 값", rd(60, 1)], ["새 시각·같은 값", rd(61, 1)], ["같은 시각·다른 값", rd(60, 0)]];
+  for (const mode of ["reread", "queued"] as const) {
+    for (const [bName, B] of Bs) {
+      for (const beats of [0, 1, 2]) {
+        const tag = `${mode} ${bName} 박자${beats}`;
+        resetWeekMemoSyncForTest();
+        const E = { ...B, checkedAt: new Date(BASE - 5 * MIN).toISOString() }; // 허브 메모 = B와 같은 값(더 이른 확인 시각)
+        const { h, f } = fakeHub(weekMemo(E));
+        const gate = deferred<void>();
+        h.getPlan.push(gate.promise);
+        const ps: Promise<WeekMemoSyncOutcome>[] = [];
+        const want: WeekMemoSyncOutcome[] = [];
+        if (mode === "queued") { ps.push(syncWeekMemo(rd(50, -1), realWrite(f))); want.push("stale"); } // W 재조회 중, A는 W 뒤에서 대기
+        ps.push(syncWeekMemo(A, realWrite(f))); want.push("stale");
+        await until(() => h.calls.length === 1);
+        for (let b = 0; b < beats; b++) await Promise.resolve();
+        ps.push(syncWeekMemo(B, realWrite(f), { skip: "same" })); want.push("skipped");
+        for (let b = 0; b < beats; b++) await Promise.resolve();
+        gate.resolve();
+        assert.deepEqual(await Promise.all(ps), want, tag);
+        if (B.checkedAt !== A.checkedAt) assert.equal(await syncWeekMemo({ ...A }, realWrite(f)), "stale", `${tag}: 낡은 A 다시`);
+        await awaitWeekMemoIdle();
+        assert.equal(nonGet(h), 0, `${tag}: PATCH·POST 0회`);
+        assert.equal(h.desc, weekMemo(E), `${tag}: 메모 문자열 그대로`);
+        assert.equal(weekMemoSyncStateForTest().lastIssued, null, `${tag}: 실제 쓰기 기록 없음`);
+      }
+    }
+  }
+});
+
+test("쓰기 함수 인자 개수와 무관: 'skipped'를 돌려주면 'skipped'이고 쓰기 기록·시도 횟수·done 그대로(되풀이해도)", async () => {
+  const A = rd(61, 1), B = rd(60, 1); // 같은 확인 시각, 다른 값
+  const fns: [string, (r: WeekReading, g: WeekMemoWriteGate) => Promise<WeekMemoWriteResult>][] = [
+    ["인자 1개", async (_r: WeekReading) => "skipped"],
+    ["인자 2개", async (_r: WeekReading, _g: WeekMemoWriteGate) => "skipped"],
+    ["...args", async (..._a: [WeekReading, WeekMemoWriteGate]) => "skipped"],
+    ["기본값 인자(length 1)", async (_r: WeekReading, _g: WeekMemoWriteGate | null = null) => "skipped"],
+    ["begin을 부른 뒤 skipped", async (_r: WeekReading, g: WeekMemoWriteGate) => { g.begin(); return "skipped"; }],
+  ];
+  for (const [name, fn] of fns) {
+    resetWeekMemoSyncForTest();
+    const { s, write } = store();
+    assert.equal(await syncWeekMemo(A, write), "written", name);
+    for (let i = 0; i < WEEK_MEMO_MAX_ATTEMPTS + 1; i++) {
+      assert.equal(await syncWeekMemo(B, fn), "skipped", `${name} #${i + 1}`);
+      const st = weekMemoSyncStateForTest();
+      assert.deepEqual(st.entries[keyOf(B)], { attempts: 0, done: false, inflight: false }, `${name} #${i + 1}: 시도 횟수·done 그대로`);
+      assert.deepEqual(st.lastIssued, A, `${name} #${i + 1}: 실제 쓰기 기록 그대로`);
+      assert.equal(st.lastOk, true, `${name} #${i + 1}`);
+      assert.equal(st.entries[keyOf(A)].done, true, `${name} #${i + 1}: 다른 값의 done도 그대로`);
+    }
+    assert.equal(await syncWeekMemo(A, write), "reused", `${name}: A의 성공이 남아 있음`);
+    assert.equal(s.calls.length, 1, name);
+  }
+});
+
+test("gate를 인자 개수로 못 알아보는 쓰기 함수(...args·기본값)도 begin 거절이면 'stale'이고 쓰기 기록·done 되돌림", async () => {
+  const A = rd(61, 1), B = rd(60, 1); // 같은 확인 시각, 다른 값
+  type Fn = (d: Promise<void>) => (r: WeekReading, g: WeekMemoWriteGate) => Promise<WeekMemoWriteResult>;
+  const fns: [string, Fn][] = [
+    ["...args", (d) => async (...a: [WeekReading, WeekMemoWriteGate]) => { await d; return a[1].begin() ? "written" : "skipped"; }],
+    ["기본값 인자", (d) => async (_r: WeekReading, g: WeekMemoWriteGate = { begin: () => true }) => { await d; return g.begin() ? "written" : "skipped"; }],
+  ];
+  for (const [name, mk] of fns) {
+    resetWeekMemoSyncForTest();
+    const { s, write } = store();
+    assert.equal(await syncWeekMemo(A, write), "written", name);
+    const d = deferred<void>();
+    const pB = syncWeekMemo(B, mk(d.promise));
+    await tick();
+    const pC = syncWeekMemo(rd(62, 1), write, { skip: "newer" }); // 같은 시각의 다른 값 C가 나중에 채택됨(쓰기 없음)
+    d.resolve();
+    assert.equal(await pB, "stale", `${name}: 그새 C가 채택돼 B는 쓰지 않음`);
+    assert.equal(await pC, "skipped", name);
+    const st = weekMemoSyncStateForTest();
+    assert.deepEqual(st.lastIssued, A, name);
+    assert.equal(st.lastOk, true, name);
+    assert.equal(st.entries[keyOf(A)].done, true, `${name}: A의 done 되돌림`);
+    assert.equal(st.entries[keyOf(B)].attempts, 0, name);
+    assert.equal(await syncWeekMemo(A, write), "reused", name);
+    assert.equal(s.calls.length, 1, name);
+  }
 });
 
 test("skip=same: 앞선 같은 값 B 쓰기가 재조회 중(아직 실제 쓰기 전)이면 same도 합류해 'written', 쓰기 1회", async () => {
