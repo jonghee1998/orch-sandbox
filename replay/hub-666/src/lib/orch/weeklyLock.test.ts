@@ -674,3 +674,44 @@ test("2.104.6 POST (j) 쓰기 직전 재조회 실패 → memo failed, 메모 �
     assert.ok(dispatches(calls).length >= 1);
   }, { live: { pct: 63, resetsAt: inMs(2 * DAY) } });
 });
+
+test("2.104.6 POST (k) 대기 종료 직후(대기 확인~cap 저장 시작 사이)에 등록된 새 쓰기도 기다림", async () => {
+  // 세 경로(실시간 없음 / 더 새 메모로 생략 / POST 자체 쓰기 성공) × POST 시작 뒤 마이크로태스크 k번째 틈마다 새 쓰기 B 등록.
+  // 등록 순간 cap 저장이 아직 시작 전이면(cap 쓰기 0) B가 끝나기 전엔 cap·dispatch가 0이어야 한다. 시작 뒤 등록이면 그대로 진행.
+  const paths = [
+    { name: "실시간 없음", env: ENV, labels: () => ({ [REPO]: { [WEEKLY_MEMO_LABEL]: weekMemo({ pct: 63, resetsAt: inMs(3 * DAY), checkedAt: inMs(-60_000) }) } }), live: {} as LiveOpt, prefill: false },
+    { name: "더 새 메모로 생략", env: ENV_LIVE, labels: () => ({ [REPO]: { [WEEKLY_MEMO_LABEL]: weekMemo({ pct: 63, resetsAt: inMs(3 * DAY), checkedAt: inMs(60_000) }) } }), live: { live: { pct: 10, resetsAt: inMs(2 * DAY) } } as LiveOpt, prefill: true },
+    { name: "자체 쓰기 성공", env: ENV_LIVE, labels: () => ({}), live: { live: { pct: 63, resetsAt: inMs(2 * DAY) } } as LiveOpt, prefill: true },
+  ];
+  let heldChecks = 0;
+  for (const pth of paths) {
+    for (let k = 0; k <= 70; k++) {
+      const fail = k % 2 === 1;
+      const hold = deferred();
+      await withRoute(pth.labels(), pth.env, async ({ post, calls, opts }) => {
+        if (pth.prefill) await claudeLive(process.env);
+        const p = post({ action: "claude-cap", value: 70 });
+        for (let i = 0; i < k; i++) await Promise.resolve();
+        const capAtReg = capWrites(calls).length;
+        const before = memoWrites(calls).length;
+        opts.holdMemoWrites = hold.promise;
+        const B: WeekReading = { pct: 66, resetsAt: inMs(2 * DAY), checkedAt: inMs(120_000) };
+        const bDone = syncWeekMemo(B, writeMemo);
+        if (capAtReg === 0) {
+          await until(() => memoWrites(calls).length > before); // B의 쓰기가 지연 중
+          await settleLoop();
+          assert.equal(capWrites(calls).length, 0, `${pth.name} k=${k}: B가 끝나기 전 cap 쓰기 0`);
+          assert.equal(dispatches(calls).length, 0, `${pth.name} k=${k}: B가 끝나기 전 dispatches 0`);
+          heldChecks++;
+        }
+        if (fail) opts.failMemoWrites = 1;
+        hold.resolve();
+        const r = await p;
+        assert.equal(r.status, 200);
+        await bDone;
+        assert.ok(capWrites(calls).length >= 1 && dispatches(calls).length >= 1);
+      }, pth.live);
+    }
+  }
+  assert.ok(heldChecks > 0, "대기 확인 구간이 한 번도 걸리지 않음");
+});

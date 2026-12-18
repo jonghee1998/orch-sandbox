@@ -36,7 +36,7 @@ import { GitHubError, approvePlan, checkIdea, createIdea, describeGitHubError, r
 import { pickWeekReading, validCap, weeklyLockView, type WeekReading, type WeeklyLockView } from "@/lib/orch/weeklyLock";
 import type { ClaudeLiveView } from "@/lib/orch/model";
 import { clearRepoCache, readRepoCached, readWeeklyLockCached } from "@/lib/orch/repoCache";
-import { awaitWeekMemoIdle, syncWeekMemo } from "@/lib/orch/weekMemoSync";
+import { awaitWeekMemoIdle, syncWeekMemo, weekMemoBusy } from "@/lib/orch/weekMemoSync";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -158,7 +158,8 @@ async function handleAction(b: Record<string, unknown>): Promise<Response> {
       memo = o === "written" ? "written" : o === "reused" ? "already" : o === "failed" ? "failed" : "skipped";
     }
     // 진행 중인 더 새 쓰기(기다리는 동안 새로 들어온 것 포함)가 모두 끝난 뒤에 cap 저장·엔진 깨우기.
-    await awaitWeekMemoIdle();
+    // 마지막 확인(weekMemoBusy)과 writeWeeklyCap 호출(첫 fetch까지 동기) 사이에 await가 없어야 새 쓰기가 그 틈에 끼지 못한다.
+    while (weekMemoBusy()) await awaitWeekMemoIdle();
     try {
       const r = await writeWeeklyCap(stored, repos, process.env);
       return NextResponse.json({ ok: true, cap: pct, stored, woke: r.woke, memo }, { headers: NOSTORE });
