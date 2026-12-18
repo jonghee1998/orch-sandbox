@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { banner, footer, badge } from "../src/ui/banner.mjs";
+import { banner, footer, badge, progressBar } from "../src/ui/banner.mjs";
 
 test("banner: 제목을 대괄호로 감쌈", () => {
   assert.equal(banner("시장"), "[시장]");
@@ -51,4 +51,44 @@ test("badge: 99는 그대로, 100은 99+", () => {
 
 test("badge: label 앞뒤 공백을 지움", () => {
   assert.equal(badge("  알림  ", 5), "알림 (5)");
+});
+
+test("progressBar: 숫자 아님·NaN·Infinity는 빈 글자", () => {
+  assert.equal(progressBar("50"), "");
+  assert.equal(progressBar(null), "");
+  assert.equal(progressBar(undefined), "");
+  assert.equal(progressBar(NaN), "");
+  assert.equal(progressBar(Infinity), "");
+  assert.equal(progressBar(-Infinity), "");
+});
+
+test("progressBar: 음수·100 초과는 잘라서 계산", () => {
+  assert.equal(progressBar(-5), "░░░░░░░░░░ 0%");
+  assert.equal(progressBar(150), "██████████ 100%");
+});
+
+test("progressBar: 0과 100", () => {
+  assert.equal(progressBar(0), "░░░░░░░░░░ 0%");
+  assert.equal(progressBar(100), "██████████ 100%");
+  assert.equal(progressBar(100, 4), "████ 100%");
+});
+
+test("progressBar: 반올림 경계", () => {
+  assert.equal(progressBar(14.9), "█░░░░░░░░░ 15%");
+  assert.equal(progressBar(15), "██░░░░░░░░ 15%");
+  assert.equal(progressBar(42), "████░░░░░░ 42%");
+  assert.equal(progressBar(42.4), "████░░░░░░ 42%");
+  assert.equal(progressBar(42.5), "████░░░░░░ 43%");
+  assert.equal(progressBar(50, 5), "███░░ 50%");
+});
+
+test("progressBar: width 이상값은 10", () => {
+  const ten = "█████░░░░░ 50%";
+  assert.equal(progressBar(50), ten);
+  assert.equal(progressBar(50, 0), ten);
+  assert.equal(progressBar(50, -3), ten);
+  assert.equal(progressBar(50, 2.5), ten);
+  assert.equal(progressBar(50, "4"), ten);
+  assert.equal(progressBar(50, NaN), ten);
+  assert.equal(progressBar(50, 1), "█ 50%");
 });

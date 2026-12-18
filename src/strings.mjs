@@ -22,6 +22,16 @@ export function countWords(text) {
   return trimmed.split(/\s+/).length;
 }
 
+export function initials(text) {
+  if (typeof text !== 'string') return '';
+  const trimmed = text.trim();
+  if (trimmed === '') return '';
+  return trimmed
+    .split(/\s+/)
+    .map((word) => [...word][0].replace(/[a-z]/, (c) => c.toUpperCase()))
+    .join('');
+}
+
 export function slugify(text) {
   if (typeof text !== 'string') return '';
   return text
