@@ -1,0 +1,108 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { slugify, capitalize, padCenter } from '../src/strings.mjs';
+
+test('capitalize basic and preserves rest', () => {
+  assert.equal(capitalize('hello'), 'Hello');
+  assert.equal(capitalize('hELlo'), 'HELlo');
+});
+
+test('capitalize empty string', () => {
+  assert.equal(capitalize(''), '');
+});
+
+test('capitalize returns empty string for non-strings', () => {
+  assert.equal(capitalize(null), '');
+  assert.equal(capitalize(undefined), '');
+  assert.equal(capitalize(42), '');
+  assert.equal(capitalize({}), '');
+});
+
+test('capitalize keeps already capitalized', () => {
+  assert.equal(capitalize('Hello'), 'Hello');
+  assert.equal(capitalize(capitalize('abc')), 'Abc');
+});
+
+test('capitalize emoji start', () => {
+  assert.equal(capitalize('😀abc'), '😀abc');
+});
+
+test('capitalize single char', () => {
+  assert.equal(capitalize('a'), 'A');
+});
+
+test('capitalize without argument returns empty string', () => {
+  assert.equal(capitalize(), '');
+});
+
+test('capitalize does not split surrogate pairs', () => {
+  assert.equal(capitalize('\u{10428}x'), '\u{10400}x');
+});
+
+test('capitalize then slugify differs from slugify then capitalize', () => {
+  assert.equal(slugify(capitalize('hello World')), 'hello-world');
+  assert.equal(capitalize(slugify('hello World')), 'Hello-world');
+});
+
+test('slugify basic', () => {
+  assert.equal(slugify('Hello, World 2026!'), 'hello-world-2026');
+});
+
+test('slugify trims and collapses hyphens', () => {
+  assert.equal(slugify('  --a--b--  '), 'a-b');
+});
+
+test('slugify returns empty string for non-strings', () => {
+  assert.equal(slugify(null), '');
+  assert.equal(slugify(42), '');
+  assert.equal(slugify(undefined), '');
+});
+
+test('padCenter pads both sides evenly', () => {
+  assert.equal(padCenter('ab', 6), '  ab  ');
+  assert.equal(padCenter('ab', 6, '*'), '**ab**');
+});
+
+test('padCenter empty text fills width', () => {
+  assert.equal(padCenter('', 3, '-'), '---');
+  assert.equal(padCenter('', 0), '');
+});
+
+test('padCenter returns empty string for non-strings', () => {
+  assert.equal(padCenter(null, 5), '');
+  assert.equal(padCenter(undefined, 5), '');
+  assert.equal(padCenter(42, 5), '');
+});
+
+test('padCenter returns text when width is not larger', () => {
+  assert.equal(padCenter('abc', 3), 'abc');
+  assert.equal(padCenter('abc', 2), 'abc');
+  assert.equal(padCenter('abc', 0), 'abc');
+  assert.equal(padCenter('abc', 4), 'abc ');
+});
+
+test('padCenter returns text for invalid width', () => {
+  assert.equal(padCenter('a', -1), 'a');
+  assert.equal(padCenter('a', 3.5), 'a');
+  assert.equal(padCenter('a', NaN), 'a');
+  assert.equal(padCenter('a', '5'), 'a');
+  assert.equal(padCenter('a'), 'a');
+});
+
+test('padCenter odd remainder goes right', () => {
+  assert.equal(padCenter('ab', 5, '*'), '*ab**');
+  assert.equal(padCenter('a', 2, '*'), 'a*');
+});
+
+test('padCenter counts code points for emoji', () => {
+  assert.equal(padCenter('😀', 5, '*'), '**😀**');
+  assert.equal(padCenter('a', 4, '😀'), '😀a😀😀');
+  assert.equal(padCenter('😀😀', 2), '😀😀');
+});
+
+test('padCenter falls back to space for invalid ch', () => {
+  assert.equal(padCenter('a', 3, '**'), ' a ');
+  assert.equal(padCenter('a', 3, ''), ' a ');
+  assert.equal(padCenter('a', 3, null), ' a ');
+  assert.equal(padCenter('a', 3, 5), ' a ');
+});
