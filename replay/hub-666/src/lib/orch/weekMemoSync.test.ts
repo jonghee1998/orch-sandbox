@@ -2,7 +2,7 @@
 // 앞쪽은 가짜 write 로 줄 세우기 규칙을, 뒤쪽('실제 쓰기:')은 실제 writeWeekMemo(다시 읽기·PATCH·POST)를 가짜 허브 fetch 에 이어 돈다.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { WEEK_MEMO_MAX_ATTEMPTS, awaitWeekMemoIdle, resetWeekMemoSyncForTest, syncWeekMemo, type WeekMemoSyncOutcome, type WeekMemoWrite } from "./weekMemoSync";
+import { WEEK_MEMO_MAX_ATTEMPTS, awaitWeekMemoIdle, resetWeekMemoSyncForTest, runWhenWeekMemoQuiet, syncWeekMemo, type WeekMemoSyncOutcome, type WeekMemoWrite } from "./weekMemoSync";
 import { writeWeekMemo } from "./github";
 import { HUB_REPO, WEEKLY_MEMO_LABEL, weekMemo, type WeekReading } from "./weeklyLock";
 
@@ -832,5 +832,71 @@ test("실제 쓰기: 상한 직전 실행 전 stale 취소 직후 같은 값 재
         assert.equal(h.memo, weekMemo(x), `${name}: 최종 메모`);
       }
     }
+  }
+});
+
+// ---------------------------------------------------------------- runWhenWeekMemoQuiet (마지막 확인과 fn 호출이 같은 동기 구간)
+
+test("runWhenWeekMemoQuiet: 쓰기가 없으면 fn을 바로 실행하고 값을 돌려줌", async () => {
+  assert.equal(await runWhenWeekMemoQuiet(async () => 42), 42);
+});
+
+test("runWhenWeekMemoQuiet: 앞선 쓰기가 실패해도 fn을 실행", async () => {
+  const d = deferred<boolean>();
+  const { write } = store([d.promise]);
+  const p = syncWeekMemo(rd(50, 0), write);
+  let ran = false;
+  const q = runWhenWeekMemoQuiet(async () => { ran = true; });
+  await flush();
+  assert.equal(ran, false, "쓰기 진행 중에는 fn 대기");
+  d.resolve(false);
+  await q;
+  assert.equal(await p, "failed");
+  assert.equal(ran, true);
+});
+
+test("runWhenWeekMemoQuiet: fn이 throw하면 reject", async () => {
+  await assert.rejects(runWhenWeekMemoQuiet(async () => { throw new Error("cap"); }), /cap/);
+});
+
+test("runWhenWeekMemoQuiet: 기다리는 동안 B 실패 뒤 C가 또 등록돼도 둘 다 끝난 뒤 fn", async () => {
+  const a = deferred<boolean>(), b = deferred<boolean>(), c = deferred<boolean>();
+  const { write } = store([a.promise, b.promise, c.promise]);
+  const pa = syncWeekMemo(rd(50, 0), write);
+  await flush(); // A 의 쓰기 시작
+  let ran = false;
+  const q = runWhenWeekMemoQuiet(async () => { ran = true; });
+  const pb = syncWeekMemo(rd(51, 1), write);
+  a.resolve(true);
+  await flush();
+  const pc = syncWeekMemo(rd(52, 2), write);
+  b.resolve(false);
+  await flush();
+  assert.equal(ran, false);
+  c.resolve(true);
+  await q;
+  assert.deepEqual(await Promise.all([pa, pb, pc]), ["written", "failed", "written"]);
+  assert.equal(ran, true);
+});
+
+test("runWhenWeekMemoQuiet: A 끝난 직후 마이크로태스크 간격 0~24에 B를 등록해도 fn 실행 시점에 끝나지 않은 쓰기 없음", async () => {
+  for (let k = 0; k <= 24; k++) {
+    resetWeekMemoSyncForTest();
+    const a = deferred<boolean>(), b = deferred<boolean>();
+    const { write } = store([a.promise, b.promise]);
+    let bRegistered = false, bDone = false, pendingAtFn: boolean | null = null;
+    const pa = syncWeekMemo(rd(50, 0), write);
+    const q = runWhenWeekMemoQuiet(async () => { pendingAtFn = bRegistered && !bDone; });
+    pa.then(async () => {
+      for (let i = 0; i < k; i++) await Promise.resolve();
+      bRegistered = true;
+      syncWeekMemo(rd(51, 1), write).then(() => { bDone = true; });
+    });
+    a.resolve(true);
+    await flush();
+    b.resolve(true);
+    await q;
+    await flush();
+    assert.equal(pendingAtFn, false, `k=${k}: fn 이 B 쓰기 진행 중에 실행됨`);
   }
 });

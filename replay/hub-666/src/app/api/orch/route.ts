@@ -34,7 +34,7 @@ import { GitHubError, approvePlan, checkIdea, createIdea, describeGitHubError, r
 import { pickWeekReading, validCap, weeklyLockView, type WeekReading, type WeeklyLockView } from "@/lib/orch/weeklyLock";
 import type { ClaudeLiveView } from "@/lib/orch/model";
 import { clearRepoCache, readRepoCached, readWeeklyLockCached } from "@/lib/orch/repoCache";
-import { syncWeekMemo } from "@/lib/orch/weekMemoSync";
+import { runWhenWeekMemoQuiet, syncWeekMemo } from "@/lib/orch/weekMemoSync";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -147,9 +147,19 @@ async function handleAction(b: Record<string, unknown>): Promise<Response> {
     const pick = pickWeekReading(liveReading ? [...week.readings, liveReading] : week.readings);
     if (!pick) return NextResponse.json({ error: "week_unknown" }, { status: 503, headers: NOSTORE });
     const stored = `${pct}@${new Date(Date.parse(pick.resetsAt)).toISOString()}`;
+    // 2.104.6 엔진을 깨우기 전에 실시간 값을 허브 메모에 먼저 맞춘다. 실패해도 cap 저장·깨우기는 한다(엔진은 기록 없음이면 잠그지 않음).
+    let memo: "written" | "already" | "skipped" | "failed" = "skipped";
+    const d = liveMemoDecision(liveReading, week.readings);
+    if (d) {
+      let o: Awaited<ReturnType<typeof syncWeekMemo>>;
+      try { o = await syncWeekMemo(d.reading, (x, ctx) => writeWeekMemo(x, process.env, undefined, { isCurrent: ctx.isCurrent }), { skip: d.skip }); } catch { o = "failed"; }
+      memo = o === "written" ? "written" : o === "reused" ? "already" : o === "failed" ? "failed" : "skipped";
+    }
+    // 이 프로세스의 진행 중인 쓰기(기다리는 동안 새로 붙은 것까지)가 성공·실패로 끝난 뒤에야 cap 저장·엔진 깨우기.
+    // 마지막 확인과 cap 저장 호출을 한 동기 구간에 두어 그 사이에 등록된 새 쓰기를 놓치지 않는다.
     try {
-      const r = await writeWeeklyCap(stored, repos, process.env);
-      return NextResponse.json({ ok: true, cap: pct, stored, woke: r.woke }, { headers: NOSTORE });
+      const r = await runWhenWeekMemoQuiet(() => writeWeeklyCap(stored, repos, process.env));
+      return NextResponse.json({ ok: true, cap: pct, stored, woke: r.woke, memo }, { headers: NOSTORE });
     } catch (e) {
       return NextResponse.json({ error: "github_error", detail: describeGitHubError(e) }, { status: 502, headers: NOSTORE });
     }
