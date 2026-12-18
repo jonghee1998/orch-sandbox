@@ -25,8 +25,12 @@ export function progressBar(pct, width = 10) {
   return `${"█".repeat(filled)}${"░".repeat(w - filled)} ${Math.round(p)}%`;
 }
 
-/** 글자를 "— 글자 —" 형태로 감싼다. 빈 값이면 빈 글자. */
-export function footer(text) {
+/** 앞뒤 공백을 지우고 max가 양의 정수이면 앞 max 글자만 감싼다. */
+export function footer(text, max) {
   const t = String(text ?? "").trim();
-  return t ? `— ${t} —` : "";
+  if (!t) return "";
+  const body = Number.isInteger(max) && max > 0 && t.length > max
+    ? Array.from(t).slice(0, max).join("")
+    : t;
+  return `— ${body} —`;
 }
