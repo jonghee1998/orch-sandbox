@@ -26,3 +26,11 @@ export function medianOf(xs) {
   // 부호가 다르면 합이 넘칠 수 없고, 같으면 차이가 넘칠 수 없다.
   return a < 0 !== b < 0 ? (a + b) / 2 : a + (b - a) / 2;
 }
+
+/** 유한한 숫자만 골라 { count, sum, median }을 돌려준다. 숫자가 없으면 { count: 0, sum: 0, median: null } */
+export function summaryOf(xs) {
+  if (!Array.isArray(xs)) return { count: 0, sum: 0, median: null };
+  const nums = xs.filter((x) => typeof x === "number" && Number.isFinite(x));
+  if (nums.length === 0) return { count: 0, sum: 0, median: null };
+  return { count: nums.length, sum: sumOf(nums), median: medianOf(nums) };
+}
