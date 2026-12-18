@@ -34,7 +34,7 @@ import { GitHubError, approvePlan, checkIdea, createIdea, describeGitHubError, r
 import { pickWeekReading, validCap, weeklyLockView, type WeekReading, type WeeklyLockView } from "@/lib/orch/weeklyLock";
 import type { ClaudeLiveView } from "@/lib/orch/model";
 import { clearRepoCache, readRepoCached, readWeeklyLockCached } from "@/lib/orch/repoCache";
-import { syncWeekMemo } from "@/lib/orch/weekMemoSync";
+import { awaitWeekMemoIdle, syncWeekMemo, type WeekMemoWrite } from "@/lib/orch/weekMemoSync";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -85,12 +85,14 @@ function liveMemoDecision(liveReading: WeekReading | null, readings: readonly We
   return { reading: liveReading, skip: "newer" };
 }
 
+const memoWriter: WeekMemoWrite = (x, ctx) => writeWeekMemo(x, process.env, undefined, { beforeWrite: ctx.beforeWrite, isOwn: ctx.isOwn });
+
 /** 실시간 Claude 값(있으면)을 메모들에 더해 잠금 상태를 만든다. 실시간 값이 메모보다 새롭고 다르면 허브 메모도 고쳐 엔진이 같은 값으로 판정하게. */
 async function weeklyLockWithLive(week: { capRaw: string; readings: WeekReading[] }, live: ClaudeLiveView | null): Promise<WeeklyLockView> {
   const liveReading = liveWeekReading(live);
   const d = liveMemoDecision(liveReading, week.readings);
   // skip이 있어도 부른다(최신 확인 시각 등록·낡은 쓰기 뒤처리). 결과와 상관없이 화면 값·GET 응답은 같다. 실패는 다음 GET이 다시 쓴다(weekMemoSync).
-  if (d) await syncWeekMemo(d.reading, (x, ctx) => writeWeekMemo(x, process.env, undefined, { beforeWrite: ctx.beforeWrite, isOwn: ctx.isOwn }), { skip: d.skip });
+  if (d) await syncWeekMemo(d.reading, memoWriter, { skip: d.skip });
   return weeklyLockView(week.capRaw, liveReading ? [...week.readings, liveReading] : week.readings);
 }
 
@@ -147,9 +149,18 @@ async function handleAction(b: Record<string, unknown>): Promise<Response> {
     const pick = pickWeekReading(liveReading ? [...week.readings, liveReading] : week.readings);
     if (!pick) return NextResponse.json({ error: "week_unknown" }, { status: 503, headers: NOSTORE });
     const stored = `${pct}@${new Date(Date.parse(pick.resetsAt)).toISOString()}`;
+    // 2.104.6 엔진을 깨우기 전에 실시간 사용량 메모부터 맞춘다. 메모 쓰기가 실패해도 저장·깨우기는 한다.
+    const d = liveMemoDecision(liveReading, week.readings);
+    let memo: "written" | "already" | "skipped" | "failed" = "skipped";
+    if (d) {
+      const o = await syncWeekMemo(d.reading, memoWriter, { skip: d.skip });
+      memo = o === "written" ? "written" : o === "reused" ? "already" : o === "failed" ? "failed" : "skipped";
+    }
+    // 이 프로세스에서 진행 중인(그 사이 추가된 것 포함) 메모 쓰기가 성공·실패로 모두 끝난 뒤에야 cap 저장으로 넘어간다.
+    await awaitWeekMemoIdle();
     try {
       const r = await writeWeeklyCap(stored, repos, process.env);
-      return NextResponse.json({ ok: true, cap: pct, stored, woke: r.woke }, { headers: NOSTORE });
+      return NextResponse.json({ ok: true, cap: pct, stored, woke: r.woke, memo }, { headers: NOSTORE });
     } catch (e) {
       return NextResponse.json({ error: "github_error", detail: describeGitHubError(e) }, { status: 502, headers: NOSTORE });
     }
