@@ -5,6 +5,16 @@ export function capitalize(text) {
   return first.toUpperCase() + text.slice(first.length);
 }
 
+export function padCenter(text, width, ch = ' ') {
+  if (typeof text !== 'string') return '';
+  const len = [...text].length;
+  if (!Number.isInteger(width) || width < 0 || len >= width) return text;
+  const fill = typeof ch === 'string' && [...ch].length === 1 ? ch : ' ';
+  const extra = width - len;
+  const left = Math.floor(extra / 2);
+  return fill.repeat(left) + text + fill.repeat(extra - left);
+}
+
 export function slugify(text) {
   if (typeof text !== 'string') return '';
   return text
