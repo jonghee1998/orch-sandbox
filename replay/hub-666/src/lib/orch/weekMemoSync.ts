@@ -42,6 +42,7 @@ let doneKey: string | null = null; // curT 안에서 실제 쓰기로 성공한 
 let running: WeekReading | null = null; // 지금 실행 중인 실제 쓰기(대기 중인 쓰기와 별개)
 let lastDone: { r: WeekReading; ok: boolean } | null = null; // 마지막으로 끝난 실제 쓰기와 결과
 let chain: Promise<unknown> = Promise.resolve();
+const pending = new Set<Entry>(); // 등록됐고 아직 끝나지 않은 쓰기(동기로 읽을 수 있음)
 
 /** 기다리는 사이 사슬에 쓰기가 더 붙었으면(chain이 바뀜) 그것도 끝날 때까지 반복한다. */
 async function idle(): Promise<void> {
@@ -50,6 +51,14 @@ async function idle(): Promise<void> {
     await c.then(() => undefined, () => undefined);
     if (c === chain) return;
   }
+}
+
+/**
+ * 등록됐지만 아직 안 끝난 메모 쓰기가 있는가(동기). awaitWeekMemoIdle()이 돌아온 뒤 호출자가 재개되기 전에 새 쓰기가 등록될 수
+ * 있으므로, 호출자는 `while (weekMemoBusy()) await awaitWeekMemoIdle();` 뒤 같은 동기 구간에서 곧바로 다음 일을 시작한다.
+ */
+export function weekMemoBusy(): boolean {
+  return pending.size > 0;
 }
 
 /** 이 프로세스가 마지막으로 시작한 쓰기(lastIssued)와 그 결과(lastOk: 진행 중이면 null). */
@@ -132,6 +141,8 @@ export async function syncWeekMemo(r: WeekReading, write: WeekMemoWrite, opts: {
   entry.p = chain.then(run, run);
   chain = entry.p.catch(() => undefined);
   inflight.set(key, entry);
+  pending.add(entry);
+  void entry.p.then(() => { pending.delete(entry); }, () => { pending.delete(entry); });
   return entry.p;
 }
 
@@ -162,4 +173,5 @@ export function resetWeekMemoSyncForTest(): void {
   running = null;
   lastDone = null;
   chain = Promise.resolve();
+  pending.clear();
 }

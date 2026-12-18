@@ -34,7 +34,7 @@ import { GitHubError, approvePlan, checkIdea, createIdea, describeGitHubError, r
 import { pickWeekReading, validCap, weeklyLockView, type WeekReading, type WeeklyLockView } from "@/lib/orch/weeklyLock";
 import type { ClaudeLiveView } from "@/lib/orch/model";
 import { clearRepoCache, readRepoCached, readWeeklyLockCached } from "@/lib/orch/repoCache";
-import { awaitWeekMemoIdle, syncWeekMemo } from "@/lib/orch/weekMemoSync";
+import { awaitWeekMemoIdle, syncWeekMemo, weekMemoBusy } from "@/lib/orch/weekMemoSync";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -158,7 +158,8 @@ async function handleAction(b: Record<string, unknown>): Promise<Response> {
       const o = await syncWeekMemo(d.reading, (x, ctx) => writeWeekMemo(x, process.env, undefined, { stillCurrent: ctx.stillCurrent }), { skip: d.skip });
       memo = o === "written" ? "written" : o === "reused" ? "already" : o === "failed" ? "failed" : "skipped";
     }
-    await awaitWeekMemoIdle();
+    // 마지막 확인과 cap 저장 시작은 같은 동기 구간이어야 한다(그 사이 등록된 쓰기를 놓치지 않도록).
+    while (weekMemoBusy()) await awaitWeekMemoIdle();
     try {
       const r = await writeWeeklyCap(stored, repos, process.env);
       return NextResponse.json({ ok: true, cap: pct, stored, woke: r.woke, memo }, { headers: NOSTORE });

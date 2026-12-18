@@ -746,6 +746,43 @@ test("2.104.7 대기 중 사슬에 더 새 쓰기가 붙어도(B 등록) B가 �
   });
 });
 
+test("2.104.7 대기 종료와 cap 저장 사이(마이크로태스크 틈)에 B가 등록돼도 B가 끝난 뒤 cap 저장", async () => {
+  for (const fail of [false, true]) for (let delay = 0; delay <= 8; delay++) {
+    const resetsAt = inMs(3 * DAY);
+    await withRoute({ [REPO]: { [WEEKLY_MEMO_LABEL]: memoOf(3 * DAY) }, [HUB_REPO]: { [WEEKLY_MEMO_LABEL]: "" } }, ENV, async (h) => {
+      const h1 = hold();
+      h.opts.holdMemoWrites = h1;
+      const xP = syncWeekMemo({ pct: 40, resetsAt, checkedAt: inMs(0) }, syncWrite);
+      await waitFor(() => memoLabelWrites(h.calls).length === 1, "X의 메모 쓰기가 시작됨");
+      const before = capReads(h.calls);
+      const postP = h.post({ action: "claude-cap", value: 70 }); // 실시간 없음 → idle 대기
+      await assertBlocked(h, before);
+      const h2 = hold(fail);
+      let bP: Promise<unknown> | null = null;
+      let capBeforeB = -1;
+      // X 사슬이 끝난 직후 delay틱 뒤(대기 코드가 재개되기 전후 어느 틈이든)에 더 새 쓰기 B를 등록
+      void xP.then(async () => {
+        for (let i = 0; i < delay; i++) await Promise.resolve();
+        capBeforeB = capLabelWrites(h.calls).length;
+        h.opts.holdMemoWrites = h2;
+        bP = syncWeekMemo({ pct: 41, resetsAt, checkedAt: inMs(1000) }, syncWrite);
+      });
+      h1.release();
+      await waitFor(() => bP !== null, "B가 등록됨");
+      if (capBeforeB === 0) {
+        await waitFor(() => memoLabelWrites(h.calls).length === 2, "B의 메모 쓰기가 시작됨");
+        await sleep(20);
+        assert.equal(capLabelWrites(h.calls).length, 0, `delay ${delay}: B 지연 중 cap 쓰기 0회`);
+        assert.equal(dispatches(h.calls).length, 0, `delay ${delay}: B 지연 중 dispatches 0회`);
+      }
+      h2.release();
+      assert.equal((await postP).status, 200);
+      assert.equal(await bP, fail ? "failed" : "written");
+      assert.equal(capLabelWrites(h.calls).length, 1);
+    });
+  }
+});
+
 test("2.104.7 재조회 발견·실패: 더 새 메모면 memo skipped, 재조회 실패면 memo failed — 둘 다 메모 쓰기 0회·cap 저장", async () => {
   const C = memoOf(2 * DAY, 2 * 60_000, 80);
   for (const [reads, want] of [[3, "skipped"], [4, "failed"]] as const) {
