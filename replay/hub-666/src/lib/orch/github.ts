@@ -534,9 +534,9 @@ async function timedCall(f: Fetch, token: string, method: string, path: string, 
 }
 
 /**
- * 허브 메모 다시 읽기 결과: none = 라벨 없음(404)·빈 설명(공백만 포함)·정상 형식이지만 엔진도 버리는 메모(초기화 시각 지남 등),
+ * 허브 메모 다시 읽기 결과: none = 라벨 없음(404)·빈 설명("" 만)·정상 형식이지만 엔진도 버리는 메모(초기화 시각 지남 등),
  * memo = 유효한 메모, null = 확인 불능(404 말고 실패 상태, JSON 파싱 예외, description 없음·문자열 아님,
- * 비어 있지 않은데 형식이 틀린(잘린) 메모).
+ * 비어 있지 않은데 형식이 틀린(잘린·공백만 있는) 메모).
  */
 function classifyHubMemo(res: { status: number; text: string }): { kind: "none" } | { kind: "memo"; desc: string; memo: WeekReading } | null {
   if (res.status === 404) return { kind: "none" };
@@ -545,7 +545,8 @@ function classifyHubMemo(res: { status: number; text: string }): { kind: "none" 
   try { j = JSON.parse(res.text); } catch { return null; }
   const desc = j && typeof j === "object" ? (j as { description?: unknown }).description : undefined;
   if (typeof desc !== "string") return null;
-  if (desc.trim() === "") return { kind: "none" };
+  // 실제 빈 글자만 메모 없음. 공백만 있는 글자는 비어 있지 않은 파싱 실패 → 아래에서 확인 불능(null).
+  if (desc === "") return { kind: "none" };
   const memo = parseWeekMemo(desc);
   if (!memo) return null;
   return pickWeekReading([memo]) ? { kind: "memo", desc, memo } : { kind: "none" };
@@ -555,8 +556,9 @@ function classifyHubMemo(res: { status: number; text: string }): { kind: "none" 
  * 상황판 실시간 확인 값을 허브 메모에 남긴다(엔진이 같은 값으로 판정하게). 2.104.6: 쓰기 직전에 허브 메모를 다시 읽는다.
  *   - 쓰기 토큰 없음 → 호출 없이 "failed"
  *   - 다시 읽기 확인 불능(500·시간 초과·형식 이상) → 쓰지 않고 "failed"
- *   - 허브 메모가 더 새 시각 → 보존 "skipped". 같은 시각이면: 글자까지 같으면 "skipped"(이미 같음), 이 프로세스가 마지막에 보낸
- *     값(ctx.ownSent: 마지막 성공·마지막 보낸 쓰기)이면 덮어씀(같은 시각엔 나중 값 채택), 남이 쓴 다른 값이면 보존 "skipped"
+ *   - 허브 메모가 더 새 시각 → 보존 "skipped". 같은 시각이면: 글자까지 같으면 "skipped"(이미 같음), 값이 r과 같거나(글자만 다름)
+ *     이 프로세스가 보낸 값(ctx.ownSent: 마지막 성공·마지막 보낸 쓰기·이 시각에 보낸 모든 값 — 응답 유실 포함)이면 덮어씀
+ *     (같은 시각엔 나중 값 채택), 남이 쓴 다른 값이면 보존 "skipped"
  *   - PATCH 직전 ctx.proceed()가 false면(그새 더 새 값 등록) "cancelled"
  *   - PATCH(404면 POST 생성) 성공 "written", 실패·시간 초과 "failed"
  * 엔진과 원자적이지 않다: 다시 읽은 뒤 PATCH가 닿기 전 사이에 엔진이 쓴 값은 덮을 수 있다(weekMemoSync.ts 보장 범위).
@@ -573,8 +575,11 @@ export async function writeWeekMemo(r: WeekReading, env: Env, f: Fetch = fetch, 
   if (!hub) return "failed";
   if (hub.kind === "memo") {
     const ht = Date.parse(hub.memo.checkedAt), rt = Date.parse(r.checkedAt);
-    if (hub.desc.trim() === want || ht > rt) return "skipped";
-    if (ht === rt && !(ctx.ownSent ?? []).some((x) => weekMemo(x) === hub.desc.trim())) return "skipped";
+    // '같음'은 저장된 글자가 쓸 내용과 글자 하나까지 같을 때만(앞뒤 공백이 붙은 같은 값은 글자를 맞춰 다시 쓴다).
+    if (hub.desc === want || ht > rt) return "skipped";
+    // 같은 시각: 값이 r과 같거나 이 프로세스가 보낸 값(성공·응답 유실 가능 모두)이면 덮어쓰고, 남이 쓴 다른 값은 보존.
+    const hubVal = weekMemo(hub.memo);
+    if (ht === rt && hubVal !== want && !(ctx.ownSent ?? []).some((x) => weekMemo(x) === hubVal)) return "skipped";
   }
   if (ctx.proceed && !ctx.proceed()) return "cancelled";
   ctx.onSend?.();

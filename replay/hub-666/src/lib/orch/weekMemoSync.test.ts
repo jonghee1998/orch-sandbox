@@ -73,6 +73,8 @@ function fakeHub(desc: string | null = null) {
     getOverride: [] as { status: number; text: string }[],
     failPatch: 0,
     failPost: 0,
+    lostPatch: 0,
+    lostHang: 0,
     aborted: 0,
     sends: () => h.calls.filter((c) => c.method !== "GET").length,
     gets: () => h.calls.filter((c) => c.method === "GET").length,
@@ -98,6 +100,14 @@ function fakeHub(desc: string | null = null) {
         if (h.desc == null) return json(404, { message: "Not Found" });
         h.desc = JSON.parse(body!).description;
         h.writes.push(h.desc!);
+        // 반영됐지만 응답 유실: 502 로 돌려주거나(lostPatch) 응답 없이 기다리다 signal 중단(lostHang)
+        if (h.lostPatch > 0) { h.lostPatch--; return json(502, {}); }
+        if (h.lostHang > 0) {
+          h.lostHang--;
+          return new Promise<Response>((_, reject) => {
+            init?.signal?.addEventListener("abort", () => { h.aborted++; reject(new Error("aborted")); });
+          });
+        }
         return json(200, {});
       }
       if (h.failPost > 0) { h.failPost--; return json(500, {}); }
@@ -667,12 +677,12 @@ it("writeWeekMemo: PATCH 응답 없음 → 제한 시간 뒤 중단·failed, 다
   assert.equal(h.desc, weekMemo(A));
 });
 
-it("writeWeekMemo 재조회 분류: 404·빈 설명·공백 설명·지난 메모는 쓰기 1회, 잘못된 메모·description 없음·타입 틀림·JSON 예외·500은 쓰기 0회 failed", async () => {
+it("writeWeekMemo 재조회 분류: 404·빈 설명·지난 메모는 쓰기 1회, 공백만 있는 설명·잘못된 메모·description 없음·타입 틀림·JSON 예외·500은 쓰기 0회 failed", async () => {
   const A = rd(61, -1);
   const expired = weekMemo({ pct: 70, resetsAt: at(-60), checkedAt: at(-120) });
   // 초기화 시각이 이미 지난 메모는 확인 시각이 더 새로워도 엔진이 버리는 값 → 보존하지 않고 덮어쓴다
   const expiredNewer = weekMemo({ pct: 70, resetsAt: at(-60), checkedAt: at(0) });
-  const writeOnce: [string, string | null][] = [["404", null], ["빈 설명", ""], ["공백 설명", "   "], ["지난 메모", expired], ["지난 메모(확인 시각 더 새것)", expiredNewer]];
+  const writeOnce: [string, string | null][] = [["404", null], ["빈 설명", ""], ["지난 메모", expired], ["지난 메모(확인 시각 더 새것)", expiredNewer]];
   for (const [name, desc] of writeOnce) {
     resetWeekMemoSyncForTest();
     const h = fakeHub(desc);
@@ -683,6 +693,12 @@ it("writeWeekMemo 재조회 분류: 404·빈 설명·공백 설명·지난 메�
   const unknown: [string, { status: number; text: string }][] = [
     ["잘린 메모", { status: 200, text: JSON.stringify({ name: "orch:claude-week", description: weekMemo(rd(80, 1)).slice(0, 12) }) }],
     ["잘못된 메모", { status: 200, text: JSON.stringify({ description: "hello" }) }],
+    // 공백만 있는 설명은 빈 글자가 아니다(비어 있지 않은 파싱 실패 → 확인 불능)
+    ["공백 세 개", { status: 200, text: JSON.stringify({ description: "   " }) }],
+    ["탭", { status: 200, text: JSON.stringify({ description: "\t" }) }],
+    ["줄바꿈", { status: 200, text: JSON.stringify({ description: "\n" }) }],
+    ["공백 섞임", { status: 200, text: JSON.stringify({ description: " \t\n " }) }],
+    ["앞뒤 공백 붙은 잘린 메모", { status: 200, text: JSON.stringify({ description: `  ${weekMemo(rd(80, 1)).slice(0, 12)}  ` }) }],
     ["description 없음", { status: 200, text: JSON.stringify({ name: "orch:claude-week" }) }],
     ["description null", { status: 200, text: JSON.stringify({ description: null }) }],
     ["description 숫자", { status: 200, text: JSON.stringify({ description: 61 }) }],
@@ -757,6 +773,83 @@ it("같은 checkedAt: A 성공 → B PATCH 500 → B 재요청은 허브의 A를
     assert.equal(h.desc, weekMemo(B));
     assert.equal(h.calls.filter((c) => c.method === "PATCH").length, 3);
   }
+});
+
+it("같은 checkedAt: 반영됐지만 응답 유실된 쓰기도 내 기록 → 뒤 값 실패 뒤 재요청은 남은 횟수 안에서 다시 씀(두 순서·500·시간 초과)", async () => {
+  const P = rd(60, -1), Q = rd(61, -1); // 같은 checkedAt, 60→61 과 61→60 두 방향
+  const old = weekMemo(rd(50, -30));
+  const patches = (h: ReturnType<typeof fakeHub>) => h.calls.filter((c) => c.method === "PATCH").length;
+  for (const lost of ["502", "timeout"] as const) {
+    for (const [A, B] of [[P, Q], [Q, P]]) {
+      const tag = `${lost} ${A.pct}→${B.pct}`;
+      resetWeekMemoSyncForTest();
+      let h = fakeHub(old);
+      if (lost === "502") h.lostPatch = 1; else h.lostHang = 1;
+      assert.equal(await syncWeekMemo(A, realWrite(h)), "failed", `${tag}: A 는 허브에 반영됐지만 응답 유실`);
+      assert.equal(h.desc, weekMemo(A));
+      h.failPatch = 1;
+      assert.equal(await syncWeekMemo(B, realWrite(h)), "failed", `${tag}: B 의 PATCH 500`);
+      assert.equal(h.desc, weekMemo(A));
+      assert.equal(await syncWeekMemo(B, realWrite(h)), "written", `${tag}: 허브의 A 는 이 프로세스가 보낸 값 → B 를 다시 씀`);
+      assert.equal(h.desc, weekMemo(B));
+      assert.equal(patches(h), 3, `${tag}: PATCH 3회(A 유실 1 + B 실패 1 + B 성공 1)`);
+      assert.equal(await syncWeekMemo(B, realWrite(h)), "reused");
+      // B 가 계속 실패하면 B 는 첫 시도 포함 정확히 3번까지 실제로 PATCH 하고 멈춘다(생략으로 횟수를 잃지도, 넘지도 않음)
+      resetWeekMemoSyncForTest();
+      h = fakeHub(old);
+      if (lost === "502") h.lostPatch = 1; else h.lostHang = 1;
+      assert.equal(await syncWeekMemo(A, realWrite(h)), "failed");
+      h.failPatch = WEEK_MEMO_MAX_ATTEMPTS;
+      for (let i = 0; i < WEEK_MEMO_MAX_ATTEMPTS; i++) assert.equal(await syncWeekMemo(B, realWrite(h)), "failed", `${tag}: B 시도 ${i + 1}`);
+      const n = h.calls.length;
+      assert.equal(await syncWeekMemo(B, realWrite(h)), "failed", `${tag}: 4번째는 바깥 호출 0회`);
+      assert.equal(h.calls.length, n);
+      assert.equal(patches(h), 1 + WEEK_MEMO_MAX_ATTEMPTS, `${tag}: B 의 PATCH 는 정확히 ${WEEK_MEMO_MAX_ATTEMPTS}회`);
+    }
+  }
+});
+
+it("같은 checkedAt: A 성공 → B 응답 유실 → C 실패 뒤 A 재요청은 허브의 B를 내 기록으로 보고 다시 씀", async () => {
+  const A = rd(60, -1), B = rd(61, -1), C = rd(62, -1); // 같은 checkedAt
+  const h = fakeHub(weekMemo(rd(50, -30)));
+  assert.equal(await syncWeekMemo(A, realWrite(h)), "written");
+  h.lostPatch = 1;
+  assert.equal(await syncWeekMemo(B, realWrite(h)), "failed", "B 반영됐지만 응답 유실");
+  h.failPatch = 1;
+  assert.equal(await syncWeekMemo(C, realWrite(h)), "failed", "C PATCH 500");
+  assert.equal(h.desc, weekMemo(B));
+  assert.equal(await syncWeekMemo(A, realWrite(h)), "written", "마지막 성공(A)·마지막 보낸 쓰기(C) 말고 그 사이 보낸 B 도 내 기록");
+  assert.equal(h.desc, weekMemo(A));
+});
+
+it("같은 checkedAt: 이 프로세스가 보낸 적 없는 다른 값은 내가 보낸 다른 값이 있어도 보존", async () => {
+  const A = rd(60, -1), B = rd(61, -1), D = rd(63, -1); // 같은 checkedAt
+  const h = fakeHub(weekMemo(rd(50, -30)));
+  h.lostPatch = 1;
+  assert.equal(await syncWeekMemo(A, realWrite(h)), "failed");
+  h.failPatch = 1;
+  assert.equal(await syncWeekMemo(B, realWrite(h)), "failed");
+  h.desc = weekMemo(D); // 같은 확인 시각에 남(엔진)이 쓴 다른 값
+  const sends = h.sends();
+  assert.equal(await syncWeekMemo(B, realWrite(h)), "skipped");
+  assert.equal(h.sends(), sends, "PATCH·POST 0회");
+  assert.equal(h.desc, weekMemo(D));
+});
+
+it("writeWeekMemo: 앞뒤 공백이 붙은 정상 메모는 글자가 달라 같음으로 치지 않고, 더 새 값이면 보존", async () => {
+  const A = rd(61, -1);
+  // 값·시각은 같지만 글자가 다름 → '같음'(안 씀)이 아니라 글자를 맞춰 다시 씀
+  let h = fakeHub(`  ${weekMemo(A)} `);
+  assert.equal(await syncWeekMemo(A, realWrite(h)), "written");
+  assert.equal(h.writes.length, 1);
+  assert.equal(h.desc, weekMemo(A));
+  // 더 새 값(공백 붙음)은 엔진도 읽는 유효한 메모 → 보존
+  resetWeekMemoSyncForTest();
+  const C = `\t${weekMemo(rd(80, 1))}\n`;
+  h = fakeHub(C);
+  assert.equal(await syncWeekMemo(A, realWrite(h)), "skipped");
+  assert.equal(h.sends(), 0);
+  assert.equal(h.desc, C);
 });
 
 it("A 2회 실패 뒤 세 번째 재조회 중 같은 시각 B 등록 → A 취소 직후 A 재요청은 마지막 시도를 함(await 0~2번)", async () => {

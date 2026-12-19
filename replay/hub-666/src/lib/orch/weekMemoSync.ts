@@ -34,8 +34,9 @@ export interface WeekMemoWriteCtx {
   /** 첫 await 전에 부르면 '보내는 순간을 onSend로 알리겠다'는 뜻. 안 부르는 쓰기는 부른 순간 보낸 것으로 본다. */
   deferSend?: () => void;
   /**
-   * 이 프로세스가 실제로 보내 허브에 남아 있을 수 있는 값들: 마지막으로 성공한 쓰기와 마지막으로 보낸 쓰기(실패했어도 닿았을 수 있음).
-   * 같은 확인 시각의 허브 메모가 내 것인지 가리는 데 쓴다 — 실패한 쓰기가 앞의 성공 기록을 가리지 않게 둘 다 준다.
+   * 이 프로세스가 실제로 보내 허브에 남아 있을 수 있는 값들: 마지막으로 성공한 쓰기, 마지막으로 보낸 쓰기, 그리고 지금 확인 시각에
+   * 보낸 모든 값(실패·응답 유실이어도 닿았을 수 있음). 같은 확인 시각의 허브 메모가 내 것인지 가리는 데 쓴다 — 뒤의 실패한 쓰기가
+   * 앞에 보낸(성공했거나 응답이 유실된) 기록을 가리지 않게.
    */
   ownSent?: readonly WeekReading[];
 }
@@ -65,6 +66,9 @@ let curVal: WeekReading | null = null; // cur 시각에서 가장 나중에 등�
 let attempts = new Map<string, number>(); // cur 시각의 값별 시도 횟수
 let lastIssued: Issued | null = null;
 let lastWritten: WeekReading | null = null; // 마지막으로 성공한 실제 쓰기(뒤의 실패한 쓰기가 lastIssued를 바꿔도 남는다)
+// cur 시각에 이 프로세스가 실제로 보낸 값 전부(성공·실패·응답 유실 상관없이 — 실패로 돌아와도 허브에 닿았을 수 있다).
+// 마지막 성공·마지막 보낸 쓰기만 기억하면, 응답이 유실된 A 뒤에 B가 실패했을 때 허브의 A를 남의 기록으로 오인한다.
+let sentAtCur = new Map<string, WeekReading>();
 let running: Job | null = null; // 일꾼이 지금 실행 중인 쓰기
 let next: Job | null = null; // 다음에 쓸 값 한 칸
 let idleWaiters: (() => void)[] = [];
@@ -115,16 +119,19 @@ async function execute(j: Job): Promise<WeekMemoSyncOutcome> {
   }
   let mine: Issued | null = null;
   const prevIssued = lastIssued; // 보낸 줄 알았지만 결과가 skipped·cancelled(실제로 안 보냄)면 되돌릴 값
+  let addedSent: Map<string, WeekReading> | null = null; // markSent가 sentAtCur에 새로 넣었으면 그 Map(되돌릴 때 씀)
   const markSent = () => {
     if (mine || j.epoch !== epoch) return;
     mine = { r: j.r, t: j.t, key: j.key, ok: null };
     lastIssued = mine; // 요청별 기록: 이 쓰기의 결과는 이 객체에만 적힌다(다른 쓰기의 결과로 남지 않게)
+    if (cur === j.t && !sentAtCur.has(j.key)) { sentAtCur.set(j.key, j.r); addedSent = sentAtCur; }
   };
   let deferred = false;
   // proceed()가 false를 주는 순간 취소를 정하고 시도 횟수도 그때 한 번 돌려준다: 쓰기 함수가 끝나 running에서 빠지기 전
   // 한 박자에 같은 값이 다시 와도 이 작업에 합류하지 않고, 취소된 시도에 막히지 않고 새로 예약하게.
   const proceed = () => { const ok = isCurrent(j); if (!ok) { j.cancelled = true; giveBackAttempt(j); } return ok; };
-  const ownSent = [lastWritten, lastIssued?.r ?? null].filter((x): x is WeekReading => !!x);
+  // 쓰기는 한 번에 하나라 이 시점의 기록이 이 쓰기가 다시 읽을 때도 그대로 맞다.
+  const ownSent = [lastWritten, lastIssued?.r ?? null, ...sentAtCur.values()].filter((x): x is WeekReading => !!x);
   const ctx: WeekMemoWriteCtx = { proceed, onSend: markSent, deferSend: () => { deferred = true; }, ownSent };
   let res: boolean | WeekMemoWriteResult;
   try {
@@ -145,6 +152,7 @@ async function execute(j: Job): Promise<WeekMemoSyncOutcome> {
   if (res === "skipped" || res === "cancelled") {
     // 실제로 보내지 않았다: deferSend를 안 부른 쓰기가 부른 순간 남긴 기록은 지운다(쓰기는 한 번에 하나라 앞 기록이 그대로 맞다).
     if (mine && lastIssued === mine) lastIssued = prevIssued;
+    if (addedSent) (addedSent as Map<string, WeekReading>).delete(j.key);
     giveBackAttempt(j);
     if (res === "cancelled") { j.cancelled = true; return "stale"; }
     return "skipped";
@@ -185,6 +193,7 @@ export async function syncWeekMemo(r: WeekReading, write: WeekMemoWrite, opts: {
   if (cur === null || t > cur) {
     cur = t;
     attempts = new Map();
+    sentAtCur = new Map(); // 앞 시각에 보낸 값은 더 옛 시각이라 같은 시각 판단에 쓰이지 않는다
   }
   curVal = r; // 같은 시각 다른 값이면 나중에 등록된 값을 채택
   if (next && !isCurrent(next)) cancelSlot(); // 한 칸의 낡은 예약은 쓰지 않는다(실행 중 쓰기는 PATCH 직전 proceed로 멈춤)
@@ -225,6 +234,7 @@ export function resetWeekMemoSyncForTest(): void {
   attempts = new Map();
   lastIssued = null;
   lastWritten = null;
+  sentAtCur = new Map();
   running = null;
   const j = next;
   next = null;
