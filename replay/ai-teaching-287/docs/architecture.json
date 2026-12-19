@@ -1,0 +1,597 @@
+{
+  "version": 1,
+  "purpose": "코딩 모르는 초보자가 AI를 자유자재로 쓰게 돕는 교육 사이트",
+  "sections": [
+    {
+      "no": "01",
+      "kicker": "목표 구조",
+      "title": "배우는 사람은 폰·PC로, AI 팀은 Actions에서",
+      "blocks": [
+        {
+          "type": "text",
+          "lines": [
+            "학습자는 PC(데스크톱 웹)나 폰(모바일)으로 쓰는 AI를 고르고 레슨을 본다.",
+            "실습은 학습자 자신의 AI 사이트에서 하고, 사이트는 복붙 프롬프트와 체크리스트를 준다.",
+            "레슨은 저장소 파일, 계정·진도·내 AI 구성은 Neon Postgres. 유료 AI API 없음.",
+            "AI 팀은 GitHub Actions에서 계획 감사·구현·검수하고 main에 반영, Vercel이 배포한다."
+          ]
+        },
+        {
+          "type": "diagram",
+          "width": 300,
+          "height": 230,
+          "label": "학습 흐름과 개발 흐름",
+          "boxes": [
+            {
+              "x": 10,
+              "y": 10,
+              "w": 120,
+              "h": 44,
+              "lines": [
+                "학습자",
+                "폰·PC 브라우저"
+              ],
+              "tone": "plain"
+            },
+            {
+              "x": 170,
+              "y": 10,
+              "w": 120,
+              "h": 44,
+              "lines": [
+                "ai-teaching 사이트",
+                "Vercel"
+              ],
+              "tone": "accent"
+            },
+            {
+              "x": 170,
+              "y": 90,
+              "w": 120,
+              "h": 44,
+              "lines": [
+                "레슨 파일",
+                "저장소 content/"
+              ],
+              "tone": "plain"
+            },
+            {
+              "x": 10,
+              "y": 90,
+              "w": 120,
+              "h": 44,
+              "lines": [
+                "내 AI",
+                "ChatGPT 등 실습"
+              ],
+              "tone": "plain"
+            },
+            {
+              "x": 10,
+              "y": 176,
+              "w": 120,
+              "h": 44,
+              "lines": [
+                "PM(Claude)",
+                "계획·인수인계"
+              ],
+              "tone": "deep"
+            },
+            {
+              "x": 170,
+              "y": 176,
+              "w": 120,
+              "h": 44,
+              "lines": [
+                "AI 팀 Actions",
+                "구현·검수·CI"
+              ],
+              "tone": "deep"
+            }
+          ],
+          "arrows": [
+            {
+              "points": [
+                [
+                  130,
+                  32
+                ],
+                [
+                  170,
+                  32
+                ]
+              ]
+            },
+            {
+              "points": [
+                [
+                  70,
+                  54
+                ],
+                [
+                  70,
+                  90
+                ]
+              ]
+            },
+            {
+              "points": [
+                [
+                  230,
+                  90
+                ],
+                [
+                  230,
+                  54
+                ]
+              ]
+            },
+            {
+              "points": [
+                [
+                  130,
+                  198
+                ],
+                [
+                  170,
+                  198
+                ]
+              ]
+            },
+            {
+              "points": [
+                [
+                  230,
+                  176
+                ],
+                [
+                  230,
+                  134
+                ]
+              ]
+            }
+          ],
+          "caption": "위: 학습 흐름 · 아래: 개발 흐름(main 반영 → 배포)"
+        },
+        {
+          "type": "table",
+          "head": [
+            "구성",
+            "위치"
+          ],
+          "rows": [
+            [
+              "화면",
+              "Next.js 15 · 데스크톱·모바일 반응형"
+            ],
+            [
+              "레슨·퀴즈·용어",
+              "저장소 파일 · content/curriculum.json(모듈 목록: id·title·summary(주제 목록, 화면에 안 보임)·promise(이 장을 마치면 할 수 있는 것 해요체 한 문장 — 홈·내 진도 장 소개, 아래에 '레슨 N개 · 약 M분', components/ModuleIntroView.ts)) · content/lessons/<모듈>/<id>.json(레슨, 검사 lib/curriculum.ts · 새 형식 format 2는 공통 실습 + AI별 차이 블록, 분량·금지 표현 검사 lib/lesson-style.ts, 1장 1-1~1-4가 새 형식 — 옛 형식은 2~10장 개편 때 없앰 · 형식 3 format 3(2026-12-05 확정 구성: learn·why·sections·mistakes(0~3)·practice(선택, walkthrough 선택)·quiz(0~3 — 0개면 칸 없음)를 한 번만, 소제목 본문은 블록 p·list·steps·table(2~5열)·callout·pair(두 칸 비교)·flow(흐름)·proscons(장단점 + 한 줄 표)·walkthrough(따라 하기)·checklist(준비물)·secret(시크릿 키)·askswitch(부탁 바꿔 보기 — 2026-12-07, 세그먼트 버튼으로 부탁을 고르면 보낸 부탁·미리 쓴 AI 답 예시가 바뀜, 브라우저 안에서만, app/learn/[lesson]/AskSwitch.ts)·tokens(토큰 쪼개 보기 — 2026-12-07, 입력한 글을 토큰 조각·개수로 보여 주고 windowSize가 있으면 설명용 컨텍스트 창 막대, 토크나이저 js-tiktoken o200k_base(MIT)는 이 블록이 나올 때만 브라우저에서 동적 import, 못 불러오면 대략 계산 lib/tokens.ts, app/learn/[lesson]/TokenSplit.ts)·terminal(연습용 터미널 — 2026-12-07, 브라우저 안 가짜 터미널(pwd·ls·cd·mkdir·touch·cat·echo >·rm·python·node, 실제 실행 없음) + 할 일 목록, 실습 칸 practice.terminal(5-4·5-6)로 따라 하기 앞에, 명령 해석 lib/terminal.ts, app/learn/[lesson]/Terminal.ts)·diagram — 2026-12-06 장마다 다른 구성, 선택 필드 lead_compare(부탁 비교)·aside(덧붙임) — 2026-12-06 레슨 본문 v3, 도식 종류는 아이콘 도식 compare·flow·layers·cycle + 안내 도식 screen(2026-12-06: 실제 캡처·로고 없이 가짜 화면 틀 + 번호 설명 목록, components/Diagram.tsx · 배치 lib/diagram-layout.ts screenLayout; 아이콘 도식(compare·flow·layers·cycle) 칸은 detail이 있으면 눌러서 펼쳐 봄(2026-12-07) — nodes[].detail 선택, 120자 이하 DIAGRAM_DETAIL_MAX, detail 있는 칸끼리 label 유일, screen에는 못 씀), 수준 차이는 sections[].levels·왕초보 용어 풀이, 화면 LessonV3View))"
+            ],
+            [
+              "계정·진도",
+              "Neon Postgres · 아이디/비밀번호 · 연결 lib/db.ts(pg, 서버 전용·첫 질의 때 연결) · 스키마 db/migrations/*.sql"
+            ],
+            [
+              "DB 표",
+              "users · sessions(토큰 해시) · profiles(+progress_epoch·started_at) · progress · quiz_results(+client_id, UNIQUE(user_id, client_id)) · progress_visits · import_receipts · feedback(+handled_at, 처리 완료 API만 채움) · login_attempts · users.admin_issued_at(발급 스크립트만 채움) — 비밀번호·복구 코드·토큰은 해시만. 001_accounts.sql(계정) → 002_admin_issued.sql(관리자 발급 표시) → 002_learner.sql(학습 기록) → 003_feedback_handled.sql(feedback.handled_at·created_at 인덱스) 이름순 적용"
+            ],
+            [
+              "AI 팀",
+              "GitHub Actions · 엔진 2.9.0"
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "no": "02",
+      "kicker": "커리큘럼",
+      "title": "10개 모듈",
+      "blocks": [
+        {
+          "type": "table",
+          "head": [
+            "#",
+            "모듈",
+            "핵심"
+          ],
+          "rows": [
+            [
+              "1",
+              "컴퓨터·인터넷 기초",
+              "AI가 돌아가는 곳, 클라우드"
+            ],
+            [
+              "2",
+              "AI는 어떻게 동작하나",
+              "LLM, 토큰, 컨텍스트, 환각"
+            ],
+            [
+              "3",
+              "대화 잘하기",
+              "프롬프트, 맥락, 메모리"
+            ],
+            [
+              "4",
+              "일상에 쓰기",
+              "문서·엑셀·이미지·검색"
+            ],
+            [
+              "5",
+              "개발 세계 지도",
+              "코드, Git, API, DB, 배포"
+            ],
+            [
+              "6",
+              "AI에게 손 달아주기",
+              "MCP, 에이전트, 하네스"
+            ],
+            [
+              "7",
+              "코딩 에이전트 원리",
+              "Codex·Claude Code 작동 순서"
+            ],
+            [
+              "8",
+              "직접 만들기",
+              "첫 웹페이지: 로컬·GitHub 실행(공개는 선택)"
+            ],
+            [
+              "9",
+              "자동화·멀티 에이전트",
+              "예약 실행, AI 분업"
+            ],
+            [
+              "10",
+              "졸업 프로젝트",
+              "내 문제를 AI로 해결"
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "no": "03",
+      "kicker": "레슨 구성",
+      "title": "한 레슨 = 알게 되는 것 → 왜 중요한가요 → 소제목 → 실수 → 실습 → 체크",
+      "blocks": [
+        {
+          "type": "text",
+          "lines": [
+            "형식 3(2026-12-05 사용자 확정, 2026-12-06 레슨 본문 v3 화면): 제목 아래 메타 한 줄(장 · 읽는 데 N분 · 실습 있음|없음) → 이름표 없는 도입 문단(why, 첫 문장 굵게) → 부탁 비교(lead_compare, 선택) → 목차(소제목 링크, learn 목록 대신) → 덧붙임(aside, 선택) → 소제목 본문(문단 첫 문장 굵게, 도식은 그 소제목 안) → 자주 하는 실수 → 실습(내 AI 하나, 있을 때만) → 체크(상황 판단 2~3문제). 3줄 요약·알아두기·예시 자료는 없앰. 옛 형식·새 형식(format 2) 레슨은 3줄 요약 → 도식 → 설명 → 내 AI로 실습 → 확인 문제 그대로.",
+            "처음에 수준 진단 5문항으로 시작 모듈을 추천한다.",
+            "AI 기능이 자주 바뀌므로 월 1회 AI 팀이 내용을 점검해 PR을 올린다."
+          ]
+        }
+      ]
+    },
+    {
+      "no": "04",
+      "kicker": "계정 보안",
+      "title": "비밀번호는 해시만, 세션은 토큰 해시, 시도는 10분 10회",
+      "blocks": [
+        {
+          "type": "table",
+          "head": [
+            "항목",
+            "정책"
+          ],
+          "rows": [
+            [
+              "비밀번호·복구 코드",
+              "lib/auth/password.ts · 비동기 scrypt N=16384·r=8·p=5(OWASP 권장 중 메모리 최소, 1회 약 16MiB), maxmem 64MiB · 형식 scrypt$N$r$p$salt$hash · salt 16바이트 · timingSafeEqual · 128자 초과는 scrypt 전에 거부 · 저장값 N·r·p가 정책과 다르면 scrypt 없이 실패 · 없는 사용자는 같은 정책 더미 해시로 검증"
+            ],
+            [
+              "동시 비용",
+              "scrypt는 libuv 스레드풀(기본 4개)에서 동시에 최대 약 64MiB, 나머지는 대기 → 시도 제한을 scrypt보다 먼저 판정"
+            ],
+            [
+              "세션",
+              "lib/auth/session.ts · 32바이트 무작위 토큰, DB sessions엔 SHA-256 해시만 · 쿠키 sid=원문(HttpOnly·SameSite=Lax·Path=/·30일·운영 Secure) · 쿠키 없거나 형식 틀리면 DB 안 감 · 세션 만들 때 만료 세션 삭제"
+            ],
+            [
+              "복구 코드",
+              "lib/auth/recovery.ts · 16자(0·O·1·I 제외) 4자씩 하이픈 · 대소문자·하이픈·공백 정규화 후 scrypt 해시"
+            ],
+            [
+              "입력 검사",
+              "lib/auth/validate.ts · 아이디 영문 소문자·숫자 4~20자·금칙어(admin 등) · 비밀번호 8~128자 · 이름 1~20자"
+            ],
+            [
+              "시도 제한",
+              "lib/auth/rate-limit.ts · 키 id:<아이디>·ip:<주소>, 10분 10회 넘으면 429 · checkAndRecord가 한 트랜잭션에서 키를 정렬해 pg_advisory_xact_lock → 24시간 지난 행 삭제 → 개수 판정 → 기록(병렬 요청도 10개까지만) · 탈퇴 시 clearIdAttempts"
+            ]
+          ]
+        },
+        {
+          "type": "text",
+          "lines": [
+            "주소 신뢰 경계: 주소는 x-forwarded-for 첫 값. 지원 배포는 Vercel뿐이고 Vercel이 이 헤더를 실제 접속 주소로 채운다는 전제에서만 믿는다(다른 프록시 뒤 직접 운영은 지원 안 함).",
+            "헤더가 위조돼도 주소 키만 무력해지고 아이디 키 제한은 그대로 남는다. 헤더가 없거나 비면 주소 키는 쓰지 않고 아이디 키만 쓴다('unknown' 같은 공용 대체값 없음).",
+            "x-forwarded-for 출처: Vercel 공식 문서 Request headers의 x-forwarded-for 항목(https://vercel.com/docs/headers/request-headers#x-forwarded-for). 문서 범위: 요청한 클라이언트의 공인 주소이고, Vercel 앞에 다른 프록시를 둔 경우 Vercel이 이 헤더를 덮어써 바깥 주소를 넘기지 않음(주소 위조 방지). 예외: Enterprise 요금제의 Trusted Proxy를 켜면 사용자 지정 값을 허용. 지원 구성 = Vercel 직접 배포(앞단에 다른 프록시 없음, Trusted Proxy 안 씀). 직접 배포에서 클라이언트가 보낸 값을 Vercel이 버리고 실제 접속 주소로 채우는지는 Preview 확인(docs/PM_HANDOFF.md 검증 환경 체크리스트 '주소 첫 값 확인') 전까지 미확인.",
+            "정리 작업(cron) 없음: 시도 기록은 다음 기록 때, 만료 세션은 다음 세션 생성 때 지운다."
+          ]
+        }
+      ]
+    },
+    {
+      "no": "05",
+      "kicker": "계정 API",
+      "title": "app/api/auth/** — 같은 출처만, 응답은 no-store, 비밀값은 해시만",
+      "blocks": [
+        {
+          "type": "table",
+          "head": [
+            "경로",
+            "하는 일"
+          ],
+          "rows": [
+            [
+              "POST /api/auth/signup",
+              "이름·아이디·비밀번호·약관 동의(agreeTerms: true) → 201 { user, recoveryCode } + 세션 쿠키. 복구 코드 평문은 이 응답에 한 번만. 아이디 중복은 409. ADMIN_LOGIN_IDS에 든 아이디(정규화 후)는 금칙어와 같은 문구로 400(시도 제한·INSERT 전)"
+            ],
+            [
+              "POST /api/auth/login",
+              "아이디·비밀번호 → 200 { user } + 세션 쿠키. 없는 아이디·틀린 비밀번호는 같은 401 문구, 없는 아이디도 더미 scrypt 1회"
+            ],
+            [
+              "POST /api/auth/logout",
+              "지금 세션 삭제 + 쿠키 삭제(쿠키 없으면 DB 안 감)"
+            ],
+            [
+              "POST /api/auth/recover",
+              "아이디·복구 코드·새 비밀번호 → 200 { user, recoveryCode(새 코드, 한 번만) } + 새 세션 쿠키"
+            ],
+            [
+              "GET /api/auth/me",
+              "쿠키 없거나 형식 틀리면 DB 안 가고 200 { user: null }. 무효·만료 세션이면 200 { user: null } + 쿠키 삭제. 유효한 세션이면 { user, admin } — admin은 서버가 isAdminSession(lib/admin.ts, 설정 목록 + admin_issued_at)으로 판정해 발급된 관리자만 true, 그 밖은 false(목록에 없는 아이디는 추가 조회 없이 false)"
+            ],
+            [
+              "PATCH /api/auth/me",
+              "displayName 바꾸기 / currentPassword + newPassword로 비밀번호 바꾸기(로그인 필요)"
+            ],
+            [
+              "DELETE /api/auth/me",
+              "password 확인 뒤 탈퇴 + 쿠키 삭제"
+            ]
+          ]
+        },
+        {
+          "type": "text",
+          "lines": [
+            "핸들러 형태: 표준 (req: Request) => Promise<Response>. 쿠키는 req.headers의 cookie에서 읽고 Set-Cookie로 쓴다. next/headers·cookies()·NextResponse·'@/' 별칭·JSX 없음, 상대 import는 '.ts'(node 테스트가 직접 import). 공용 도우미 lib/auth/http.ts·lib/auth/account.ts.",
+            "출처 검사: POST·PATCH·DELETE는 Origin이 new URL(req.url).origin과 같아야 한다. Origin이 없으면 Sec-Fetch-Site: same-origin일 때만 허용, 그 밖은 403 — DB·scrypt 전에 거부. 본문은 application/json만(아니면 415), 8KiB 초과 413(guardMutation(req, {maxBytes}) 기본값 MAX_BODY_BYTES 8KiB — Content-Length가 상한보다 크면 읽지 않고 413, 아니면 스트림을 누적 바이트로 세며 읽다가 넘는 순간 reader.cancel() 후 413), JSON 객체가 아니면 400. 검사 순서 403 → 415 → 413/400 → JSON 400.",
+            "캐시: 모든 /api/auth 응답(오류·500 포함)에 Cache-Control: no-store. 예상 못 한 오류는 500, 로그에는 오류 이름만.",
+            "처리 순서: 출처 → 형식 → 입력 검사(비밀번호 128자 상한) → 시도 제한(signup·login·recover·PATCH 비밀번호 변경·DELETE, PATCH·DELETE의 아이디 키는 로그인한 사용자 아이디) → scrypt → DB 갱신. 이름만 바꾸는 PATCH는 scrypt가 없어 시도 제한 없음.",
+            "세션 폐기 정책: 복구 = 'recovery_hash = 읽은 값' 조건부 UPDATE(0행이면 ROLLBACK, 같은 실패 문구 → 같은 코드는 한 번만 소비) + 같은 트랜잭션에서 그 사용자 세션 모두 삭제, 새 세션 행도 같은 트랜잭션에서 만들고 커밋 뒤 Set-Cookie. 로그인 = 비밀번호 확인 뒤 한 트랜잭션에서 users 행 FOR UPDATE 잠금·password_hash가 확인한 값 그대로일 때만 세션 생성(아니면 같은 401) — 진행 중인 복구·변경과 겹친 이전 비밀번호 로그인이 세션 폐기를 건너뛰지 못함. 비밀번호 변경 = 'password_hash = 읽은 값' 조건부 UPDATE + 같은 트랜잭션에서 지금 세션을 뺀 다른 세션 모두 삭제(다른 기기는 로그아웃, 지금 기기는 유지). 탈퇴 = 비밀번호 확인 뒤 한 트랜잭션에서 users 행 삭제(세션·진도·퀴즈·프로필 cascade, 의견은 user_id null) + login_attempts의 'id:<아이디>' 행 삭제.",
+            "새 해시(비밀번호·복구 코드)는 트랜잭션 밖에서 미리 만들어 연결을 오래 잡지 않는다. 응답에는 해시·토큰이 없다(토큰은 Set-Cookie에만).",
+            "수용한 위험: 아이디 키 제한 때문에 남이 내 아이디로 틀린 시도를 반복하면 그 아이디가 최대 10분 잠긴다(docs/PM_HANDOFF.md).",
+            "관리자 판정(lib/admin.ts): ADMIN_LOGIN_IDS(쉼표 구분, normalizeLoginId 후 LOGIN_ID_RE만, 없거나 비면 아무도 아님)에 든 아이디이면서 users.admin_issued_at이 NOT NULL인 세션만 관리자(isAdminSession). /admin 페이지는 requireAdminPage(아니면 notFound), 관리자 API는 requireAdminRequest(아니면 404 no-store)를 매 요청 먼저 부른다. 가드는 readAdminSession(SELECT만, expires_at > now())으로 DB에 쓰지 않고 만료 세션 행도 남긴다(readSession은 쓰지 않음). 경로 목록은 ADMIN_ROUTES 한 곳(method·path 패턴·경로 변수 설명·요청 형식(POST는 같은 출처 Origin + application/json + 본문 {})·관리자 기대 결과). 지금 항목: GET /admin·GET /admin/feedback·GET /admin/users/[id](페이지, [id]는 가짜 대상 사용자 id)·POST /api/admin/users/[id]/reset-password(API, [id]는 가짜 일반 사용자 id)·POST /api/admin/feedback/[id]/handled(API, [id]는 가짜 의견 id). 처리 완료(lib/admin-feedback.ts markFeedbackHandled): guardMutation → requireAdminRequest → UPDATE feedback SET handled_at = COALESCE(handled_at, now()) WHERE id = $1(다시 눌러도 첫 시각, 그 행 handled_at만) → 200 { id, handledAt }, 없는 의견 404. tests/db/admin-feedback.test.mjs가 정렬·필터·순위·처리 완료·세션 종류별 404·무변화를 확인. 비밀번호 초기화(lib/admin-reset.ts): guardMutation → requireAdminRequest → 대상 없음 404·관리자 아이디(설정 목록 또는 admin_issued_at) 403 → 임시 비밀번호(복구 코드 글자 16자, crypto 무작위)를 트랜잭션 밖에서 hashSecret → 한 트랜잭션(users FOR UPDATE → password_hash 갱신 + destroyAllSessions, 실패 시 ROLLBACK) → 커밋 뒤 200 { temporaryPassword } no-store 한 번(평문 저장·로그 없음, 만료 없음, 복구 코드 그대로). tests/db/admin-reset.test.mjs가 세션 종류별 404·무변화, 동시 로그인, 롤백을 확인. tests/admin-pages.test.mjs가 app/admin 아래 모든 page.tsx = ADMIN_ROUTES 페이지 항목인지, 페이지마다 requireAdminPage가 로더보다 먼저인지 확인하고, tests/db/admin-pages.test.mjs가 로더·GET /api/auth/me admin 값을 세션 종류별(익명·일반·만료·설정만 된 일반·발급된 관리자)로 확인.",
+            "관리자 발급: 운영자 컴퓨터에서 scripts/admin-account.mjs(npm run admin-account -- <아이디> [--reset]). 목록에 있는 아이디만, 없으면 만들고 admin_issued_at=now()(무작위 비밀번호·복구 코드 해시만 저장, 평문은 터미널에 한 번). 같은 아이디의 일반 계정(admin_issued_at NULL)이 있으면 아무것도 안 바꾸고 거부(승격 없음). 발급된 계정은 --reset일 때만 비밀번호·복구 코드 새로 + 세션 모두 삭제(한 트랜잭션)."
+          ]
+        }
+      ]
+    },
+    {
+      "no": "06",
+      "kicker": "계정 화면",
+      "title": "가입·로그인·복구·내 정보 화면과 상단 바 로그인 표시",
+      "blocks": [
+        {
+          "type": "table",
+          "head": [
+            "화면",
+            "흐름"
+          ],
+          "rows": [
+            [
+              "/signup",
+              "이름·아이디·비밀번호·확인·약관/개인정보 동의(새 창 링크) → fetch로 JSON POST /api/auth/signup → 복구 코드를 RecoveryCodePanel로 크게 한 번 보여 줌('사진으로 찍어 두세요'·복사) → '확인했어요'를 눌러야만 next로 이동"
+            ],
+            [
+              "/login",
+              "아이디·비밀번호 → POST /api/auth/login → 성공하면 브라우저 기록 이관을 시작(소유자 고정, 3초까지만 기다림)하고 next로 이동. 401은 이유를 가리지 않고 같은 문구, 429는 '잠시 뒤 다시 해 주세요'. 첫 진입 게이트(lib/entry-gate.ts·components/EntryGate.tsx): 홈·레슨 등에 탭 기억(sessionStorage ait:entry-pass)이 없고 GET /api/auth/me가 200 {user:null}이면 여기로 보냄(오류·1500ms 시간 초과는 fail-open). 폼 아래(DB 없음이면 준비 중 안내 위) '로그인 없이 둘러볼게요'가 guest 기억을 쓰고 next로 이동. 첫 진입 화면이라 맨 위 사이트 아이콘·첫 방문용 제목('AI를 제대로 쓰는 법'), 게스트 버튼은 '또는' 구분선 아래·안내는 sub 13px 한 줄(GuestEntry quiet)"
+            ],
+            [
+              "/recover",
+              "아이디·복구 코드·새 비밀번호 → POST /api/auth/recover → API가 새 세션과 새 복구 코드를 줌 → 가입과 같은 RecoveryCodePanel로 새 코드 표시 + '이전 코드는 이제 못 써요' → '확인했어요' 뒤 이동"
+            ],
+            [
+              "/me",
+              "로그인 필요 — lib/server-session.ts로 세션 확인, 쿠키가 없으면 DB에 닿지 않고 바로 /login?next=/me(로그인 뒤 /me로 돌아옴). 계정 칸(components/AccountSection.tsx, props 이름·아이디만 받는 클라이언트 컴포넌트): 이름 바꾸기·비밀번호 바꾸기(PATCH /api/auth/me, '다른 기기에서는 로그아웃돼요' 안내 — 지금 기기는 유지). 로그아웃(POST /api/auth/logout 200 → 브라우저 학습 기록 정리 → /). 회원 탈퇴(비밀번호 다시 입력 + 되돌릴 수 없다는 안내 + 보낸 의견은 작성자 연결만 끊기고 남는다는 안내 → DELETE /api/auth/me → /). 내 AI 구성 칸(components/MeAiConfig.tsx, GET /api/me/profile)·진도 칸(components/MeProgress.tsx, GET /api/me/progress + '진도 처음부터 다시' POST /api/me/progress/reset)은 /api/me/*를 읽는 클라이언트 컴포넌트"
+            ],
+            [
+              "상단 바",
+              "components/AccountLink.tsx(클라이언트)가 GET /api/auth/me를 불러 로그인 전·불러오는 중·실패는 '로그인'(→ /login?next=지금 주소), 로그인 뒤 'OO 님'(→ /me). 같은 응답의 admin이 true일 때만 이름 앞에 '관리'(→ /admin) 링크(lib/account-flow.ts adminLinkView) — SiteHeader는 세션·관리자 판정을 읽지 않아 정적 생성 유지"
+            ],
+            [
+              "/admin · /admin/feedback · /admin/users/[id]",
+              "관리 화면(dynamic, robots noindex). 탭 '가입자'(/admin — 가입자 목록: 이름·아이디·가입일·수준·마지막 본 레슨·완료 수, 가입일 최신순)·'피드백'(/admin/feedback — 위에 최근 30일 미처리 '이해 안 돼요' 레슨 순위(많은 순, 같으면 lesson_id 순, 레슨 없는 의견 제외), 아래 의견 목록: 최신순(created_at·id 내림차순), 주소 쿼리 ?kind=·?lesson=·?status=open|handled|all(기본 미처리)·?page=(20개씩)로 거르는 GET 폼, 본문은 글자로만(pre-wrap 줄바꿈), 미처리 의견마다 '처리 완료' 버튼(components/AdminFeedbackHandled.tsx 클라이언트 → POST /api/admin/feedback/[id]/handled); 조회는 lib/admin-feedback.ts(서버 전용, SELECT만)·필터 규칙은 lib/admin-feedback-calc.ts(순수)), 가입자 진도 상세(/admin/users/[id] — 레슨별 seen/done 시각, 퀴즈 최근 시도 정답률·시도 횟수, 전체 정답률(레슨별 최근 시도 합), 멈춘 레슨; 진도는 읽기만, 맨 아래 '비밀번호 초기화' 칸(components/AdminResetPassword.tsx 클라이언트 → POST /api/admin/users/[id]/reset-password, 확인 칸 → 임시 비밀번호 한 번 표시)). 조회는 lib/admin-progress.ts(서버 전용, SELECT만, 해시 열 안 고름)·집계 규칙은 lib/admin-progress-calc.ts(순수). 페이지마다 requireAdminPage()(아니면 404)를 먼저 부르고, 페이지 전용 로더(lib/admin-pages.ts loadAdminHome·loadAdminFeedback·loadAdminUser, cookie 헤더)가 findAdminSession(readAdminSession + isAdminSession) 통과 뒤에만 데이터를 읽음 — 아니면 null → notFound()(데이터 조회·DB 쓰기 없음). 레이아웃(app/admin/layout.tsx)은 데이터를 읽지 않음. 그림은 components/AdminView.ts(내 정보 화면의 .acct-page·.acct-block + 탭 알약 .admin-tabs, npm test 렌더, 표는 720px 이하 카드). 세 경로는 ADMIN_ROUTES에 GET 페이지 항목으로 등록"
+            ]
+          ]
+        },
+        {
+          "type": "text",
+          "lines": [
+            "복구 코드 표시 상태: lib/account-flow.ts 순수 함수 form → code → done. redirectTarget은 done(='확인했어요' 뒤)에서만 주소를 주고, 가입·복구 화면은 그 값으로만 이동한다.",
+            "safeNext(lib/safe-next.ts): 문자열이 아니거나 빈 값·제어문자(\\u0000-\\u001F, \\u007F)·역슬래시·'/'로 시작하지 않음·'//'로 시작 → '/'. 고정 기준 https://safe-next.invalid로 파싱해 origin이 다르면 '/', pathname+search+hash가 '//'로 시작하면(예: '/..//evil') '/'. 로그인·가입·복구는 ?next= 원문이 아니라 이 반환값으로만 이동한다.",
+            "정적 유지: 공용 SiteHeader/PageFrame, 레슨·홈·시작·용어(/glossary)·내 진도(/progress) 페이지는 서버에서 세션을 읽지 않는다(lib/db·lib/auth/session·lib/server-session·next/headers·cookies() 금지 — tests/static-pages.test.mjs가 import를 따라가며 확인). /learn/[lesson]은 ● SSG.",
+            "서버 세션 읽기는 계정 화면에서만: lib/server-session.ts(cookies() → readSession). /me는 세션이 없으면 /login?next=/me로 보낸다. /login·/signup은 이미 로그인했으면 next로 보낸다. 쿠키가 없으면 DB에 닿지 않고, DB 오류는 로그인 안 한 것으로 본다. /recover는 세션을 읽지 않는다.",
+            "화면 검사(scripts/screens): 가입·로그인 입력 폼 상태를 데스크톱·모바일로 캡처(총 12장). 모든 페이지에서 /api/auth/me가 DB 없이 200 user:null인지, 콘솔 오류가 없는지 확인한다. 복구 코드 표시 상태는 API·DB가 필요해 캡처하지 않는다. /me는 캡처하지 않고(DB가 없어 로그인 상태를 못 만듦) run.mjs의 별도 검사(checks.mjs LOGIN_REDIRECTS)로 두 크기에서 비로그인 /me → /login?next=/me 이동과 로그인 폼을 확인한다(장수 12장 그대로).",
+            "내 정보 화면 문구·폼 상태(편집 칸 하나만 열기·입력 확인·API 오류 문구·로그인 풀림 판정)는 lib/me-account.ts 순수 함수(tests/me-account.test.mjs). 이름을 바꾸면 'account:changed' 브라우저 이벤트로 상단 바 이름도 바로 바뀐다. PATCH·DELETE가 401 '로그인이 필요해요'면 /login?next=/me로 보낸다."
+          ]
+        }
+      ]
+    },
+    {
+      "no": "07",
+      "kicker": "학습 기록 저장",
+      "title": "내 설정·진도·퀴즈 — 로그인 전 브라우저, 로그인 뒤 계정(/api/me/**)",
+      "blocks": [
+        {
+          "type": "table",
+          "head": [
+            "경로",
+            "하는 일"
+          ],
+          "rows": [
+            [
+              "GET /api/me/profile",
+              "{ profile, progressEpoch, startedAt, loginId, sessionTicket }. profile은 행이 없거나 level NULL이면 null, progressEpoch는 행이 있으면 그 값(없으면 0)"
+            ],
+            [
+              "PUT /api/me/profile",
+              "{ ticket, profile:{level, ais, updatedAt} } — 새 updatedAt이 서버 값보다 늦을 때만 바꿈(동률은 서버 유지), started_at은 안 건드림"
+            ],
+            [
+              "GET·POST /api/me/progress",
+              "POST { ticket, lessonId, seen:true, visitId(UUID), epoch } 또는 { ticket, lessonId, done:true, epoch } — 시각은 서버 시각. seen_at=GREATEST, done_at=먼저 끝낸 값, seen이면 previousSeenAt(그 방문의 첫 판정값)과 started_at(처음 한 번)"
+            ],
+            [
+              "POST /api/me/progress/reset",
+              "{ confirm:true, ticket } — 진도 처음부터 다시(회원 탈퇴와 별개). 한 트랜잭션: ① 빈 프로필 행 보장 ② profiles FOR UPDATE ③ 세션 소유자의 progress·quiz_results·progress_visits 삭제 ④ progress_epoch+1, started_at := NULL ⑤ 커밋 → { progressEpoch, startedAt:null }. 다른 세션 ticket 409 account_mismatch, confirm 없으면 400. 프로필·이관 영수증은 그대로"
+            ],
+            [
+              "GET·POST /api/me/quiz",
+              "POST { ticket, epoch, clientId(UUID), lessonId, level, correct, total, at } — 같은 clientId는 DO NOTHING 후 200(멱등)"
+            ],
+            [
+              "POST /api/me/import",
+              "{ ticket, batchId(UUID), epoch, profile?, startedAt?, progress[], quiz[] } — 64KiB(IMPORT_MAX_BYTES)·진도 200개·퀴즈 200개까지(넘으면 413). 같은 batchId는 import_receipts의 첫 결과를 그대로 돌려주고 다시 적용하지 않음"
+            ]
+          ]
+        },
+        {
+          "type": "text",
+          "lines": [
+            "공통: lib/auth/http.ts의 handler·guardMutation·json·errorResponse — 같은 출처 403, JSON만 415, 본문 상한 413, 모든 응답 no-store. 사용자는 세션 쿠키로만 정한다(본문·쿼리의 user id는 받지 않음). 로그인 전 401.",
+            "세션 티켓: lib/auth/ticket.ts sessionTicket(token_hash) = SHA-256('ticket:' + token_hash), 세션마다 다르고 DB에 저장하지 않음. /api/me의 모든 쓰기는 본문 ticket 필수, 지금 쿠키 세션으로 다시 만든 값과 다르면(없어도) 트랜잭션 전에 409 {error:'account_mismatch'}로 아무것도 쓰지 않는다. 공유 쿠키가 다른 계정으로 바뀐 오래된 탭의 쓰기를 막는다.",
+            "잠금 계약(lib/learner-db.ts withProgressLock): progress·quiz·import 쓰기는 한 트랜잭션에서 ① 빈 프로필 행 보장(INSERT … level NULL, updated_at 'epoch' ON CONFLICT DO NOTHING — 빈 행이 브라우저 프로필을 이기지 않게) ② SELECT progress_epoch … FOR UPDATE ③ 본문 epoch와 다르면 409 {error:'epoch_mismatch', progressEpoch} ④ 쓰기 ⑤ 커밋. 초기화(epoch 증가)와 겹쳐도 옛 기록이 살아나지 않는다.",
+            "방문 기록: progress_visits(user_id, lesson_id, visit_id) PK에 그 방문 전 seen_at을 남기고(ON CONFLICT DO NOTHING) 레슨당 최근 20개만 둔다(같은 트랜잭션에서 삭제). 같은 visitId 재시도는 사이에 다른 방문이 끼어도 첫 값을 받는다.",
+            "검사: level은 수준 목록(LEVELS), ais는 validateProfile(content/providers.json), lessonId는 content/lessons의 실제 레슨, 0 ≤ correct ≤ total ≤ 그 레슨·수준 퀴즈 수, 시각은 ISO, 미래 시각은 첫 처리 때만 서버 now로 자름(lib/learner-validate.ts · lib/lesson-catalog.ts). next.config.ts outputFileTracingIncludes로 /api/me/** 배포 묶음에 content/**/*.json을 넣는다.",
+            "브라우저 저장(lib/learner-store.ts): localStorage 'ait:profile'·'ait:progress'·'ait:started-at'·'ait:visits'·'ait:quiz'·'ait:import-pending'·'ait:practice-ai'(실습 칸 AI 고르기 탭, 이 브라우저에만·계정에 옮기지 않음), 모든 접근 try/catch(막혀도 화면 동작). 방문 계약은 서버와 같음. mergeOnLogin: 프로필은 updatedAt 늦은 쪽(동률 서버), 진도 합집합(seenAt 늦은 값·doneAt 먼저 끝낸 값), startedAt 이른 값, 퀴즈 clientId 합집합. 방문 기록은 옮기지 않음.",
+            "서버 저장(createServerStore): profile GET으로 받은 loginId·sessionTicket을 메모리에 두고 모든 쓰기에 붙인다. 쓰기가 401이나 409 account_mismatch면 그 쓰기와 대기 중 쓰기를 버리고(브라우저 저장으로 옮기지 않음) 다시 읽는다. 각 쓰기는 줄 설 때의 세션(ticket·epoch)으로 보내고, 그사이 load()가 다른 세션(loginId·ticket)을 받았거나 epoch가 바뀌었으면(진도·퀴즈 쓰기) 보내지 않고 버린다 — 옛 쓰기를 새 계정·새 epoch로 바꿔 보내지 않는다.",
+            "이관: 로그인·가입·복구 응답을 받은 자리에서 beginImport(user.loginId)가 첫 await 전에 소유자를 고정한다 — ① 대기 스냅샷 owner.loginId가 다르면 discardForeignPending()으로 남은 미이관 기록(스냅샷에 든 프로필 포함)과 pending을 지우고 이관하지 않음 ② 같은 소유자면 새 기록만 새 묶음으로 더하고, 없으면 owner={loginId, ticket:null}로 스냅샷 'ait:import-pending' {owner, epoch, batches}를 만든다. runImport는 profile GET의 loginId가 owner.loginId와 같을 때만 그 sessionTicket으로 owner.ticket을 갈아 끼우고(epoch는 비어 있을 때만 채움, batchId·내용 그대로) 묶음을 차례로 보내고, 다르면 남은 미이관 기록과 pending을 지운다. 200을 받아도 지우기 직전 pending owner(loginId·ticket)가 보낸 owner와 같을 때만 그 묶음 값과 같은 브라우저 항목을 지움(다르면 'owner-changed'로 아무것도 안 지움, 다른 탭 변경도 남김). 실패·응답 유실이면 같은 batchId·같은 내용으로 재시도, 409 epoch면 대기 묶음과 그 진도·퀴즈를 버림, 409 account_mismatch면 아무것도 지우지 않고 멈춤. clearLearnerBrowserData()는 진도·퀴즈·startedAt·방문·import-pending을 지운다.",
+            "이관 시점(lib/learner-actions.ts finishAuth): 로그인(app/login/LoginForm.tsx 200 직후, 이관을 IMPORT_WAIT_MS 3초까지만 기다린 뒤 safeNext 이동), 가입(SignupForm 201)·복구(RecoverForm 200) 직후 뒤에서 시작하고 복구 코드 화면은 그대로, '확인했어요' 뒤 남은 시간만큼만 기다려 safeNext 이동. 이관 실패·지연은 로그인 실패가 아님. 재시도는 app/layout.tsx의 components/ImportResume.tsx가 페이지를 열 때마다 resumePendingImport()(대기 스냅샷이 없으면 요청 없음).",
+            "첫 설문(app/start/StartSurvey.tsx): '이대로 시작해요'를 누르면 saveSurveyProfile — profile GET이 200이면 세션 티켓을 붙여 PUT /api/me/profile, 401·연결 실패면 브라우저 'ait:profile'에 쓰고 /learn/1-1?level&ai(공유 링크 쿼리 그대로)로 이동. 409 account_mismatch면 버리고 브라우저로 옮기지 않음. 수준에서 '잘 모르겠어요'를 고르면 수준 진단 5문제(content/diagnosis.json, 빌드 때 lib/diagnosis.ts validateDiagnosis로 검사)를 풀고, 정답 수 0~1 왕초보·2 초보·3~4 보통·5 숙련자 추천을 본 뒤 사용자가 확정한 수준만 같은 설문 저장 경로로 보냄(확정 전엔 시작 못 함).",
+            "적용 순서(lib/learner-settings.ts resolveLearnerSettings, 필드별): 주소의 유효한 ?level·?ai(공유 링크) > 저장값 > 기본값(beginner0·AI 미선택), 무효한 쿼리는 무시. '내 AI' 시트 호스트(components/AiSheetHost.tsx)·위쪽 바 알약(components/MyAiControl.tsx)과 레슨 본문(app/learn/[lesson]/LessonFromQuery.tsx)은 같은 훅 components/useLearnerSettings.ts 하나로 읽는다. 저장값은 lib/learner-settings-store.ts(브라우저에 하나): 처음엔 'ait:profile', GET /api/auth/me가 로그인이면 GET /api/me/profile의 계정 profile(비었으면 브라우저 값) — 로그인 전에는 /api/me 401을 부르지 않음.",
+            "'내 AI' 시트(components/AiSheet.tsx): 데스크톱(1024px 이상) 위쪽 바의 '내 AI' 알약·'바꾸기'(components/AiPill.ts, 글자는 components/MyAiControl.tsx가 useLearnerSettings로 정함, Suspense — 1023px 이하에서는 CSS로 숨김)와 레슨 실습 칸 위 한 줄 '지금 ○○ 기준이에요 · 바꾸기'(미선택은 '아직 쓰는 AI를 안 골랐어요 · 고르기', components/PracticeBasis.ts)와 /me '내 AI 구성' 칸의 '바꾸기'(components/MeAiConfigView.ts, 이 둘은 components/AiSheetButton.ts)가 같은 저장소(lib/ai-sheet.ts sharedAiSheet)를 열고, 시트는 상단 바의 AiSheetHost(Suspense)가 하나만 그린다. 시트는 AI 더하기·빼기·요금제·내 수준을 한 번에 저장 — saveSurveyProfile과 같은 규칙(로그인 상태면 세션 티켓 PUT /api/me/profile, 아니면 'ait:profile', 409 account_mismatch면 버리고 다시 읽음). 저장 뒤 router.replace로 주소에서 level·ai를 지워 저장값이 바로 보이고 KeepQueryLink가 옛 쿼리를 넘기지 않는다. 포커스 가두기·Esc 닫기·닫은 뒤 연 버튼으로 포커스.",
+            "진도·퀴즈(4단계): lib/progress-store.ts(브라우저에 하나)가 홈 '이어서 하기'·모듈 'n/전체'(components/HomeProgress.tsx — 내 진도 화면 /progress도 같은 부품을 쓰고, 로그인 안 했으면 snapshot.auth로 '로그인하면 다른 기기에서도 이어서 볼 수 있어요' 한 줄을 보임: components/ProgressLoginNote.tsx, /progress는 robots 제외), 레슨 목차 완료 표시(components/TocLesson.tsx), 레슨 seen·done(app/learn/[lesson]/LessonTracker.tsx — Suspense fallback이 아닌 실제 레슨에서만, 마운트 visitId), 퀴즈 저장(QuizSection — 세 문제 다 답했을 때 한 번, 시도마다 고정 clientId)을 맡는다. 로그인 여부는 GET /api/auth/me → /api/me/profile(일시 실패는 'unknown'으로 두고 다음 화면 이동 때 다시 확인), 진도는 로그인 전 'ait:progress'·로그인 뒤 GET /api/me/progress(읽기 실패는 status 'error'로 재시도). 쓰기는 세션 티켓·epoch를 붙이고 401·409면 대기 쓰기를 버린 뒤 다시 읽는다. 세션 세대(generation)가 바뀌면 앞 사용자 요청의 응답은 반영하지 않는다. 같은 사용자 안 경합은 '나중 쓰기가 이김'(진도 합치기). 순수 계산은 lib/learning-progress.ts. /me 진도 칸은 components/MeProgress.tsx(GET /api/me/progress) + MeProgressView.ts(npm test 렌더).",
+            "내용 변경 표시(6단계, 판정은 lib/lesson-updates.ts 순수 함수): 레슨 updates[]의 date는 한국 날짜(Asia/Seoul) 0시로 보고 한국 날짜끼리 비교(같은 날 변경은 안 보임). 레슨 화면은 app/learn/[lesson]/useLessonVisit.ts가 마운트당 visitId 하나로 seen을 보내고(progressStore.markSeenVisit) 받은 판정값(previousSeenAt — 서버 progress_visits·브라우저 'ait:visits'가 방문 id별 첫 값을 돌려줌, doneBefore)을 ref에 고정 → lessonNotice: 이전 방문 없음이면 표시 없음, 그 뒤 변경 중 가장 높은 등급(minor<added<major), 끝낸 레슨의 major면 '다시 보기 권장' + summary(최신순), 그 밖은 '업데이트됨'. 홈 '새 소식'(components/HomeNews.tsx)은 POST 없이 진도 스냅샷의 startedAt(서버 profiles.started_at·브라우저 'ait:started-at')을 기준으로 added 날짜가 그 한국 날짜보다 늦고 아직 안 본 레슨만 보인다(startedAt 없으면 없음). 그림은 components/UpdatesView.ts(npm test 렌더). 레슨 형식: major는 summary 1~3줄 필수(lib/curriculum.ts validateLesson).",
+            "로그아웃·탈퇴 정리(app/me/MeActions.tsx clearAfterSignOut): POST /api/auth/logout·DELETE /api/auth/me가 200일 때만 이동 직전에 clearLearnerBrowserData()(실패 응답·연결 오류면 남김).",
+            "진도 처음부터 다시(7단계, /me 진도 칸 components/MeProgress.tsx → lib/learner-actions.ts confirmAndResetProgress): 진도 칸은 진도 GET 앞뒤로 profile GET을 불러 주인(loginId·sessionTicket)이 같을 때만 보여 주고 그 주인을 기억함(meProgressState owner) → 확인 상자(취소면 요청 없음) → progressStore.resetProgress(owner) → ServerStore.resetProgress가 세대를 올려 줄 선 쓰기를 버리고, 확인하는 순간 세션을 새로 읽지 않고 화면에 보인 주인의 티켓으로 POST /api/me/progress/reset(다른 탭에서 계정이 바뀌었으면 409 account_mismatch로 아무것도 안 지움) → 200이면 메모리 epoch를 새 값으로, clearLearnerBrowserData()로 브라우저 진도·퀴즈·startedAt·방문·import-pending을 지우고 새 epoch로 다시 읽음. 401·409 account_mismatch면 대기 쓰기를 버리고 다시 읽으며 브라우저 기록은 남김. 겹친 옛 쓰기는 서버 잠금에서 기다렸다가 409(epoch_mismatch).",
+            "/me '내 AI 구성' 칸: components/MeAiConfig.tsx(클라이언트)가 GET /api/me/profile(meProfileState)을 읽어 내 수준과 AI·요금제(content/providers.json 이름, TODO(확인 필요)는 '확인 중')를 보여 줌 — 그림은 components/MeAiConfigView.ts(npm test 렌더). 바꾸기는 상단 '내 AI' 시트 — 시트가 공유 설정 저장소(sharedSettingsStore)에 저장하면 이 칸이 알림을 받아 다시 읽음(shouldRefreshAi). 로그인한 /me는 CI 화면 검사에서 찍히지 않아 운영자 검증 환경 절차(docs/PM_HANDOFF.md)로 눈 확인.",
+            "의견 보내기 API(POST /api/feedback, 로그인 없이 가능): guardMutation(같은 출처 403·JSON 415·16KiB 413) → lib/feedback.ts checkFeedback(kind는 confused·wrong·bug·idea·other, body는 제어 문자 제거·앞뒤 공백 제거 후 1~1000자(코드 포인트), page는 '/'로 시작하는 같은 사이트 경로만(쿼리·해시 제거, 200자, 아니면 400), lessonId·level은 아는 값만(아니면 null), ai는 providers.json id를 중복 제거·정렬해 쉼표로 이은 한 문자열) → 세션이 있으면 user_id(없거나 만료면 null) → 피드백 전용 시도 제한('fb:ip:<주소>'·로그인 시 'fb:user:<id>', 주소 없는 익명은 공용 'fb:noaddr', 10분 10회, 계정용 id:·ip: 키와 분리) → feedback 행 저장 → 201 { ok:true }만(no-store). next.config.ts outputFileTracingIncludes로 /api/feedback 배포 묶음에도 content/**/*.json을 넣는다.",
+            "의견 보내기 진입점(components/FeedbackButton.ts 머리 주석과 같음, 크기별로 한 화면에 하나): SiteHeader가 있는 화면의 데스크톱 상단 바 '의견 보내기' 글자 버튼(entry header), 모바일 하단 탭 있는 화면(홈·레슨)은 하단 탭 옆 메뉴(entry tabs), 하단 탭 없는 SiteHeader 화면은 상단 바 아이콘 버튼(.fb-mobile, entry header-mobile), 레슨 '이해 안 돼요'(entry lesson), 빈·오류·저장 준비 중·소개 화면 본문 글자 버튼(entry inline, .linkbtn). 오류 화면의 사이트 이름만 있는 머리(StatusShell)에는 진입점 없음. 시트 호스트는 SiteHeader가 그리는 FeedbackHost 하나, 오류 화면(app/error.tsx·app/global-error.tsx)은 StatusShell의 StatusFeedbackHost 하나."
+          ]
+        }
+      ]
+    },
+    {
+      "no": "08",
+      "kicker": "코드",
+      "title": "코드 지도: 폴더마다 하는 일",
+      "blocks": [
+        {
+          "type": "table",
+          "head": [
+            "경로",
+            "하는 일"
+          ],
+          "rows": [
+            [
+              "app/start",
+              "첫 화면: 설문·진단으로 시작 위치"
+            ],
+            [
+              "app/learn",
+              "레슨 보기·진도 기록·질문하기"
+            ],
+            [
+              "app/progress",
+              "내 진도 보기"
+            ],
+            [
+              "app/glossary",
+              "용어 풀이"
+            ],
+            [
+              "app/about",
+              "소개 화면"
+            ],
+            [
+              "app/signup",
+              "가입 화면"
+            ],
+            [
+              "app/login",
+              "로그인 화면"
+            ],
+            [
+              "app/recover",
+              "계정 복구 화면"
+            ],
+            [
+              "app/me",
+              "내 정보·설정"
+            ],
+            [
+              "app/admin",
+              "관리자: 사용자·의견 관리"
+            ],
+            [
+              "app/privacy",
+              "개인정보 처리방침"
+            ],
+            [
+              "app/terms",
+              "이용약관"
+            ]
+          ]
+        },
+        {
+          "type": "table",
+          "head": [
+            "경로",
+            "하는 일"
+          ],
+          "rows": [
+            [
+              "app/api",
+              "서버 API 모음"
+            ],
+            [
+              "app/api/auth",
+              "가입·로그인·복구·로그아웃"
+            ],
+            [
+              "app/api/me",
+              "내 설정·진도·퀴즈 저장(로그인)"
+            ],
+            [
+              "app/api/feedback",
+              "의견 보내기"
+            ],
+            [
+              "app/api/admin",
+              "관리자: 의견 처리·비밀번호 재설정"
+            ],
+            [
+              "lib/auth",
+              "비밀번호 해시·세션·시도 횟수 제한"
+            ],
+            [
+              "content/lessons",
+              "레슨 본문(모듈별 JSON)"
+            ],
+            [
+              "db/migrations",
+              "DB 표 만들기·바꾸기(SQL)"
+            ]
+          ]
+        }
+      ]
+    }
+  ]
+}
