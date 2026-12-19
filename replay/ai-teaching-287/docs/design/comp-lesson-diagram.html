@@ -1,0 +1,175 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>서버 vs 내 컴퓨터</title><style>@font-face{font-family:'Pretendard';src:url('fonts/PretendardVariable.woff2') format('woff2-variations');font-weight:45 920}
+@font-face{font-family:'Wanted Sans';src:url('fonts/WantedSansVariable.woff2') format('woff2-variations');font-weight:400 1000}
+@font-face{font-family:'SUIT';src:url('fonts/SUIT-Variable.woff2') format('woff2-variations');font-weight:100 900}
+:root{--ink:#17202c;--text:#2a313c;--sub:#667085;--faint:#98a1b0;--spot:#2f5fd0;--spot-soft:#eaf0fc;--ground:#f3f4f6;--sheet:#fff;--rule:#e6e8ec;--note:#fbf6e8;--noteink:#7a5c12;--hf:'Wanted Sans';--bf:Pretendard}
+*{box-sizing:border-box}html{background:var(--ground)}
+body{margin:0;color:var(--text);font:17px/1.85 var(--bf),system-ui,sans-serif;word-break:keep-all;-webkit-font-smoothing:antialiased}
+a{color:inherit;text-decoration:none}::selection{background:#d5e1fb}:focus-visible{outline:2px solid var(--spot);outline-offset:3px}
+.mast{position:sticky;top:0;z-index:5;background:rgba(243,244,246,.92);backdrop-filter:saturate(1.4) blur(8px)}
+.mast-in{max-width:1320px;margin:0 auto;height:64px;display:grid;grid-template-columns:260px 1fr 300px;align-items:center;padding:0 32px}
+.brand{font:800 19px/1 var(--hf);letter-spacing:-.03em;color:var(--ink)}
+.chap{font:600 14px/1 var(--hf);color:var(--sub);justify-self:center}.chap b{color:var(--ink);margin-right:8px}
+.me{justify-self:end;display:flex;align-items:center;gap:10px;font-size:13.5px;color:var(--sub)}
+.me span{display:inline-flex;align-items:center;gap:6px;background:var(--sheet);border:1px solid var(--rule);border-radius:999px;padding:5px 12px 5px 8px;color:var(--ink);font-weight:600}
+.me span i{width:8px;height:8px;border-radius:50%;background:#10a37f}
+.wrap{max-width:1320px;margin:0 auto;display:grid;grid-template-columns:260px minmax(0,1fr) 300px;gap:0;padding:8px 32px 80px}
+.toc{position:sticky;top:88px;align-self:start;padding-right:28px;font-size:14.5px}
+.toc .ct{font:700 12px/1 var(--hf);color:var(--faint);letter-spacing:.02em;margin:6px 0 14px}
+.toc ol{list-style:none;margin:0 0 30px;padding:0}
+.toc li{display:flex;gap:12px;align-items:baseline;padding:7px 0;color:var(--sub)}
+.toc li b{font:600 13px/1 var(--hf);color:var(--faint);min-width:24px;font-variant-numeric:tabular-nums}
+.toc li.done{color:var(--faint)}.toc li.done b{color:var(--spot)}
+.toc li.now{color:var(--ink);font-weight:700}.toc li.now b{color:var(--spot)}
+.toc li.now{position:relative}.toc li.now::after{content:"";position:absolute;left:-14px;top:50%;width:6px;height:6px;border-radius:50%;background:var(--spot);transform:translateY(-50%)}
+.sheet{background:var(--sheet);border-radius:10px;box-shadow:0 1px 2px rgba(23,32,44,.05),0 8px 28px rgba(23,32,44,.06);padding:56px 64px 64px;min-width:0}
+.eyeline{display:flex;justify-content:space-between;align-items:center;font-size:13.5px;color:var(--sub);margin-bottom:26px}
+.dots{display:flex;gap:5px}.dots i{width:22px;height:4px;border-radius:2px;background:var(--rule)}.dots i.d{background:var(--spot)}.dots i.n{background:var(--ink)}
+h1{font:800 44px/1.2 var(--hf);letter-spacing:-.035em;color:var(--ink);margin:0 0 14px}
+.lede{font-size:19px;line-height:1.75;color:var(--text);margin:0 0 30px;max-width:36em}
+.lede strong{color:var(--ink)}
+.img{position:relative;aspect-ratio:16/8.5;border-radius:8px;background:
+ repeating-linear-gradient(135deg,#eef2f8 0 12px,#f6f8fb 12px 24px);display:grid;place-items:center;margin:0 0 12px;color:#8592a8;font-size:14px}
+.img span{background:rgba(255,255,255,.85);border:1px dashed #b7c3d6;border-radius:6px;padding:8px 14px}
+.cap{font-size:14px;color:var(--sub);margin:0 0 40px}.cap b{color:var(--ink);font-weight:650;margin-right:8px}
+.sum{margin:0 0 44px;padding:22px 26px;border-radius:8px;background:var(--spot-soft)}
+.sum h2{font:700 14px/1 var(--hf);color:var(--spot);margin:0 0 12px;letter-spacing:.01em}
+.sum ol{margin:0;padding-left:22px}.sum li{margin:2px 0}.sum li::marker{color:var(--spot);font-weight:700;font-family:var(--hf)}
+section{margin:0 0 46px}
+.sec{display:flex;align-items:baseline;gap:12px;margin:0 0 14px}
+.sec h2{font:750 24px/1.35 var(--hf);letter-spacing:-.025em;color:var(--ink);margin:0}
+.sec small{font-size:13.5px;color:var(--sub)}
+.tags{display:flex;gap:6px;margin:-4px 0 16px}.tags span{font-size:12.5px;font-weight:600;color:#126b54;background:#e6f5f0;border-radius:999px;padding:2px 10px}
+.tags span+span{color:var(--sub);background:var(--ground)}
+.steps{margin:0 0 18px;padding-left:24px}.steps li{padding-left:4px;margin:3px 0}.steps li::marker{font:700 15px var(--hf);color:var(--spot)}
+.prompt{position:relative;border:1px solid var(--rule);border-radius:8px;padding:18px 20px 18px 20px;background:#fbfcfd}
+.prompt p{margin:0;padding-right:72px;color:var(--ink)}
+.prompt button{position:absolute;top:14px;right:14px;font:600 13px var(--hf);color:var(--spot);background:#fff;border:1px solid var(--rule);border-radius:6px;padding:6px 12px;cursor:pointer}
+.note{border-radius:8px;background:var(--note);padding:18px 22px;color:#4a3d1e}
+.note b{display:block;font:700 14px/1.4 var(--hf);color:var(--noteink);margin-bottom:4px}
+.quiz ol{list-style:none;margin:0;padding:0;display:grid;gap:10px;counter-reset:q}
+.quiz li{counter-increment:q}
+.quiz button{width:100%;display:flex;gap:14px;align-items:center;text-align:left;font:inherit;color:var(--text);background:#fff;border:1px solid var(--rule);border-radius:8px;padding:14px 18px;cursor:pointer;transition:border-color .15s}
+.quiz button::before{content:counter(q,upper-alpha);font:700 14px var(--hf);color:var(--faint);width:18px}
+.quiz button:hover{border-color:var(--spot)}
+.next{display:flex;justify-content:space-between;align-items:center;border-top:1px solid var(--rule);padding-top:24px;margin-top:10px}
+.next a{font-size:14px;color:var(--sub)}.next a.go{font:700 15px var(--hf);color:#fff;background:var(--ink);border-radius:8px;padding:12px 20px}
+.rail{position:sticky;top:88px;align-self:start;padding-left:28px;font-size:14.5px}
+.rail h2{font:700 12px/1 var(--hf);color:var(--faint);margin:6px 0 16px}
+.rail dl{margin:0}.rail dt{font:700 15px/1.5 var(--hf);color:var(--ink)}.rail dd{margin:2px 0 18px;color:var(--sub);line-height:1.65}
+.tabs{display:none}
+@media (max-width:1023px){
+ html{background:#fff}.mast{background:rgba(255,255,255,.94);border-bottom:1px solid var(--rule)}
+ .mast-in{grid-template-columns:1fr auto;height:56px;padding:0 18px}.chap{display:none}.me>span{padding:4px 10px 4px 7px;font-size:12.5px}
+ .wrap{grid-template-columns:1fr;padding:0}.toc,.rail{display:none}
+ .sheet{border-radius:0;box-shadow:none;padding:26px 20px 100px}
+ h1{font-size:31px}.lede{font-size:17.5px}.img{margin:0 -20px 10px;border-radius:0;aspect-ratio:4/3}.sum{padding:18px 18px}
+ .sec h2{font-size:21px}
+ .tabs{display:grid;grid-template-columns:repeat(3,1fr);position:fixed;left:0;right:0;bottom:0;height:62px;background:#fff;border-top:1px solid var(--rule)}
+ .tabs a{display:grid;place-items:center;font:600 13px var(--hf);color:var(--faint)}.tabs a[aria-current]{color:var(--ink)}
+}
+
+.me>span::after{content:"";width:7px;height:7px;border-right:1.6px solid var(--sub);border-bottom:1.6px solid var(--sub);transform:rotate(45deg) translate(-2px,-2px);margin-left:4px}
+.me a.chg{color:var(--spot);font-weight:600;font-size:13.5px;margin-left:2px}
+.me .who{color:var(--ink);font-weight:600;padding-left:14px;margin-left:4px;border-left:1px solid var(--rule)}
+.center{min-height:calc(100vh - 64px);display:grid;place-items:start center;padding:56px 20px 80px}
+.card{width:100%;max-width:440px;background:#fff;border-radius:10px;box-shadow:0 1px 2px rgba(23,32,44,.05),0 8px 28px rgba(23,32,44,.06);padding:44px 44px 36px}
+.card h1{font-size:30px;margin:0 0 8px}.card .lede{font-size:15.5px;color:var(--sub);margin:0 0 28px}
+.field{display:block;margin:0 0 18px}
+.field span{display:block;font:650 14px/1.4 var(--hf);color:var(--ink);margin-bottom:6px}
+.field input{width:100%;font:inherit;font-size:16px;color:var(--ink);padding:12px 14px;border:1px solid #d5dae2;border-radius:8px;background:#fff}
+.field input:focus{outline:2px solid var(--spot);outline-offset:0;border-color:transparent}
+.field small{display:block;color:var(--faint);font-size:13px;margin-top:6px}
+.btn{display:block;width:100%;text-align:center;font:700 16px var(--hf);color:#fff;background:var(--ink);border:0;border-radius:8px;padding:14px;cursor:pointer;margin-top:8px}
+.btn.ghost{background:#fff;color:var(--ink);border:1px solid var(--rule)}
+.alt{text-align:center;font-size:14.5px;color:var(--sub);margin:22px 0 0}.alt a{color:var(--spot);font-weight:650}
+.hint{background:var(--spot-soft);border-radius:8px;padding:14px 16px;font-size:14px;color:#2b3b5e;margin:6px 0 18px}
+.page{max-width:760px;margin:0 auto;padding:40px 20px 90px}
+.page h1{font-size:36px;margin:0 0 6px}.page>.lede{color:var(--sub);font-size:16px;margin:0 0 30px}
+.block{background:#fff;border-radius:10px;box-shadow:0 1px 2px rgba(23,32,44,.05),0 8px 28px rgba(23,32,44,.05);padding:28px 32px;margin:0 0 20px}
+.block h2{font:750 19px/1.4 var(--hf);color:var(--ink);margin:0 0 4px}.block>p{color:var(--sub);font-size:14.5px;margin:0 0 18px}
+.ai{display:grid;grid-template-columns:150px 1fr auto;align-items:center;gap:14px;padding:14px 0;border-top:1px solid var(--rule)}
+.ai:first-of-type{border-top:0}
+.ai b{font:700 16px var(--hf);color:var(--ink)}
+.seg{display:flex;flex-wrap:wrap;gap:6px}
+.seg button{font:600 13.5px Pretendard;border:1px solid #d5dae2;background:#fff;color:var(--text);border-radius:999px;padding:6px 12px;cursor:pointer}
+.seg button[aria-pressed=true]{background:var(--ink);border-color:var(--ink);color:#fff}
+.x{font-size:13.5px;color:var(--faint);background:none;border:0;cursor:pointer}
+.add{display:inline-flex;gap:8px;align-items:center;margin-top:14px;font:650 14.5px var(--hf);color:var(--spot);background:none;border:1px dashed #b9c7e6;border-radius:8px;padding:10px 14px;cursor:pointer}
+.row{display:grid;grid-template-columns:150px 1fr auto;gap:14px;align-items:center;padding:12px 0;border-top:1px solid var(--rule);font-size:15px}
+.row:first-of-type{border-top:0}.row span{color:var(--sub)}.row a{color:var(--spot);font-weight:600;font-size:14px}
+.bar{height:6px;background:var(--rule);border-radius:3px;overflow:hidden}.bar i{display:block;height:100%;width:23%;background:var(--spot)}
+.end{display:flex;justify-content:space-between;align-items:center;margin-top:30px}
+.end .out{font:700 15px var(--hf);color:var(--ink);background:#fff;border:1px solid var(--rule);border-radius:8px;padding:12px 22px}
+.end .reset{font-size:14px;color:#a3332b;background:none;border:0}
+/* sheet over lesson */
+.scrim{position:fixed;inset:0;background:rgba(23,32,44,.28);z-index:9}
+.side{position:fixed;z-index:10;top:0;right:0;bottom:0;width:440px;background:#fff;box-shadow:-12px 0 40px rgba(23,32,44,.12);padding:28px 30px;overflow:auto}
+.side h2{font:750 22px/1.3 var(--hf);color:var(--ink);margin:0 0 6px}.side>p{color:var(--sub);font-size:14.5px;margin:0 0 18px}
+.side .ai{grid-template-columns:1fr;gap:8px}.side .ai .top{display:flex;justify-content:space-between}
+.side .foot{display:flex;gap:10px;margin-top:22px}.side .foot .btn{margin:0}
+.close{position:absolute;top:20px;right:22px;width:36px;height:36px;border-radius:8px;border:1px solid var(--rule);background:#fff;display:grid;place-items:center;cursor:pointer}
+@media (max-width:1023px){
+ .me a.chg,.me .who{display:none}
+ .card{box-shadow:none;padding:8px 4px}.center{padding:28px 20px 60px;background:#fff}
+ .page{padding:24px 16px 90px}.page h1{font-size:28px}.block{padding:22px 18px;box-shadow:none;border:1px solid var(--rule)}
+ .ai,.row{grid-template-columns:1fr;gap:8px}.ai .x{justify-self:start}
+ .side{top:auto;left:0;width:auto;max-height:86vh;border-radius:16px 16px 0 0;padding:22px 20px 28px}
+}
+
+.dg{margin:0 0 12px;border:1px solid var(--rule);border-radius:10px;padding:22px 22px 16px 0;display:grid;grid-template-columns:86px 1fr;row-gap:8px;background:#fff}
+.dg-rows{display:grid;grid-template-rows:1fr 32px 1fr;font:600 12.5px/1.3 var(--hf);color:var(--faint);padding-left:20px}
+.dg-rows span{align-self:center}.dg-rows span:last-child{grid-row:3}
+.dg-grid{display:grid;grid-template-columns:1fr 40px 1fr 40px 1fr 40px 1fr;align-items:center}
+.dg-col{display:grid;grid-template-rows:auto 32px auto;justify-items:center;text-align:center;border-radius:10px;padding:10px 4px}
+.dg-col.srv{background:var(--spot-soft);outline:1.5px dashed #a9bdea;outline-offset:-1px}
+.dg-cell{display:grid;justify-items:center;gap:6px}
+.dg-cell b{font:700 15px/1.2 var(--hf);color:var(--ink)}
+.dg-cell small{font-size:12.5px;line-height:1.4;color:var(--sub)}
+.dg-ic{width:54px;height:54px;border-radius:14px;display:grid;place-items:center;color:var(--spot);background:var(--spot-soft)}
+.dg-col.srv .dg-ic{background:#fff}
+.dg-ic.soft{color:#8a6a2b;background:#f6efe1}
+.dg-eq{font:700 16px var(--hf);color:var(--faint);align-self:center}
+.dg-arr{color:#9fb2dc;display:grid;place-items:center;align-self:start;margin-top:30px}
+.dg-back{grid-column:2;position:relative;color:#9fb2dc;padding:0 6%}
+.dg-back svg{width:100%;height:16px;display:block}
+.dg-back span{display:block;text-align:center;font-size:12.5px;color:var(--sub);margin-top:2px}
+.dg-tag{position:absolute}
+@media (max-width:1023px){
+ .dg{grid-template-columns:1fr;padding:16px 12px;margin:0 0 10px}.dg-rows{display:none}
+ .dg-grid{grid-template-columns:1fr;gap:6px}.dg-arr{transform:rotate(90deg);margin:0;height:24px}
+ .dg-col{grid-template-columns:1fr 24px 1fr;grid-template-rows:auto;align-items:center;padding:10px 6px}
+ .dg-back{display:none}
+}
+</style></head><body>
+<header class="mast"><div class="mast-in"><a class="brand">AI 전문가 교육자료</a><span class="chap"><b>1장</b>컴퓨터·인터넷 기초</span><span class="me">내 AI <span><i></i>ChatGPT 무료</span><a class="chg">바꾸기</a><a class="who">지훈 님</a></span></div></header>
+<div class="wrap"><nav class="toc" aria-label="목차"><p class="ct">1장 · 컴퓨터·인터넷 기초</p><ol><li class="done"><b>1.1</b>파일과 폴더</li><li class="done"><b>1.2</b>브라우저와 인터넷</li><li class="now"><b>1.3</b>서버 vs 내 컴퓨터</li><li class="todo"><b>1.4</b>클라우드</li></ol><p class="ct">다음 장</p><ol><li><b>2</b>AI는 어떻게 동작하나</li><li><b>3</b>대화 잘하기</li><li><b>4</b>일상에 쓰기</li><li><b>5</b>개발 세계 지도</li><li><b>6</b>AI에게 손 달아주기</li><li><b>7</b>코딩 에이전트 원리</li></ol></nav>
+<article class="sheet"><div class="eyeline"><span>레슨 1.3 · 읽기 6분 · 실습 5분</span><span class="dots" aria-label="4개 중 3번째"><i class="d"></i><i class="d"></i><i class="n"></i><i></i></span></div>
+<h1>서버 vs 내 컴퓨터</h1>
+<p class="lede">우리가 보는 웹사이트는 <strong>내 컴퓨터가 아니라 멀리 있는 다른 컴퓨터</strong>에 있어요. 그 컴퓨터를 서버라고 불러요.</p>
+<figure class="dg" aria-label="식당과 인터넷 비교 도식">
+<div class="dg-rows"><span>식당에서</span><span>인터넷에서</span></div>
+<div class="dg-grid"><div class="dg-col">
+<div class="dg-cell"><span class="dg-ic soft"><svg viewBox="0 0 256 256" width="34" height="34" fill="currentColor" aria-hidden="true"><path d="M192,96a64,64,0,1,1-64-64A64,64,0,0,1,192,96Z" opacity="0.2"/><path d="M230.92,212c-15.23-26.33-38.7-45.21-66.09-54.16a72,72,0,1,0-73.66,0C63.78,166.78,40.31,185.66,25.08,212a8,8,0,1,0,13.85,8c18.84-32.56,52.14-52,89.07-52s70.23,19.44,89.07,52a8,8,0,1,0,13.85-8ZM72,96a56,56,0,1,1,56,56A56.06,56.06,0,0,1,72,96Z"/></svg></span><b>손님</b></div>
+<div class="dg-eq" aria-hidden="true">=</div>
+<div class="dg-cell"><span class="dg-ic"><svg viewBox="0 0 256 256" width="34" height="34" fill="currentColor" aria-hidden="true"><path d="M224,56V200a8,8,0,0,1-8,8H40a8,8,0,0,1-8-8V56a8,8,0,0,1,8-8H216A8,8,0,0,1,224,56Z" opacity="0.2"/><path d="M216,40H40A16,16,0,0,0,24,56V200a16,16,0,0,0,16,16H216a16,16,0,0,0,16-16V56A16,16,0,0,0,216,40Zm0,160H40V56H216V200ZM80,84A12,12,0,1,1,68,72,12,12,0,0,1,80,84Zm40,0a12,12,0,1,1-12-12A12,12,0,0,1,120,84Z"/></svg></span><b>브라우저</b><small>내 폰·PC의 크롬, 사파리</small></div></div><div class="dg-arr" aria-hidden="true"><svg viewBox="0 0 40 12" width="40" height="12"><path d="M0 6H34M28 1l6 5-6 5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></div><div class="dg-col">
+<div class="dg-cell"><span class="dg-ic soft"><svg viewBox="0 0 256 256" width="34" height="34" fill="currentColor" aria-hidden="true"><path d="M224,56V208l-32-16-32,16-32-16L96,208,64,192,32,208V56a8,8,0,0,1,8-8H216A8,8,0,0,1,224,56Z" opacity="0.2"/><path d="M72,104a8,8,0,0,1,8-8h96a8,8,0,0,1,0,16H80A8,8,0,0,1,72,104Zm8,40h96a8,8,0,0,0,0-16H80a8,8,0,0,0,0,16ZM232,56V208a8,8,0,0,1-11.58,7.15L192,200.94l-28.42,14.21a8,8,0,0,1-7.16,0L128,200.94,99.58,215.15a8,8,0,0,1-7.16,0L64,200.94,35.58,215.15A8,8,0,0,1,24,208V56A16,16,0,0,1,40,40H216A16,16,0,0,1,232,56Zm-16,0H40V195.06l20.42-10.22a8,8,0,0,1,7.16,0L96,199.06l28.42-14.22a8,8,0,0,1,7.16,0L160,199.06l28.42-14.22a8,8,0,0,1,7.16,0L216,195.06Z"/></svg></span><b>주문서</b></div>
+<div class="dg-eq" aria-hidden="true">=</div>
+<div class="dg-cell"><span class="dg-ic"><svg viewBox="0 0 256 256" width="34" height="34" fill="currentColor" aria-hidden="true"><path d="M223.69,42.18l-58.22,192a8,8,0,0,1-14.92,1.25L108,148,20.58,105.45a8,8,0,0,1,1.25-14.92l192-58.22A8,8,0,0,1,223.69,42.18Z" opacity="0.2"/><path d="M227.32,28.68a16,16,0,0,0-15.66-4.08l-.15,0L19.57,82.84a16,16,0,0,0-2.49,29.8L102,154l41.3,84.87A15.86,15.86,0,0,0,157.74,248q.69,0,1.38-.06a15.88,15.88,0,0,0,14-11.51l58.2-191.94c0-.05,0-.1,0-.15A16,16,0,0,0,227.32,28.68ZM157.83,231.85l-.05.14,0-.07-40.06-82.3,48-48a8,8,0,0,0-11.31-11.31l-48,48L24.08,98.25l-.07,0,.14,0L216,40Z"/></svg></span><b>요청</b><small>“이 페이지 주세요”</small></div></div><div class="dg-arr" aria-hidden="true"><svg viewBox="0 0 40 12" width="40" height="12"><path d="M0 6H34M28 1l6 5-6 5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></div><div class="dg-col srv">
+<div class="dg-cell"><span class="dg-ic soft"><svg viewBox="0 0 256 256" width="34" height="34" fill="currentColor" aria-hidden="true"><path d="M232,112a48,48,0,0,1-48,48H72A48,48,0,1,1,82.35,65.12h0a48,48,0,0,1,91.28,0h0A48,48,0,0,1,232,112Z" opacity="0.2"/><path d="M240,112a56.06,56.06,0,0,0-56-56c-1.77,0-3.54.1-5.29.26a56,56,0,0,0-101.42,0C75.54,56.1,73.77,56,72,56A56,56,0,0,0,48,162.59V208a16,16,0,0,0,16,16H192a16,16,0,0,0,16-16V162.59A56.09,56.09,0,0,0,240,112Zm-48,96H64V167.42a55.49,55.49,0,0,0,8,.58H184a55.49,55.49,0,0,0,8-.58Zm-8-56H170.25l5.51-22.06a8,8,0,0,0-15.52-3.88L153.75,152H136V128a8,8,0,0,0-16,0v24H102.25l-6.49-25.94a8,8,0,1,0-15.52,3.88L85.75,152H72a40,40,0,0,1,0-80l.58,0A55.21,55.21,0,0,0,72,80a8,8,0,0,0,16,0,40,40,0,0,1,80,0,8,8,0,0,0,16,0,55.21,55.21,0,0,0-.58-8l.58,0a40,40,0,0,1,0,80Z"/></svg></span><b>주방</b></div>
+<div class="dg-eq" aria-hidden="true">=</div>
+<div class="dg-cell"><span class="dg-ic"><svg viewBox="0 0 256 256" width="34" height="34" fill="currentColor" aria-hidden="true"><path d="M216,152v48a8,8,0,0,1-8,8H48a8,8,0,0,1-8-8V152a8,8,0,0,1,8-8H208A8,8,0,0,1,216,152ZM208,48H48a8,8,0,0,0-8,8v48a8,8,0,0,0,8,8H208a8,8,0,0,0,8-8V56A8,8,0,0,0,208,48Z" opacity="0.2"/><path d="M208,136H48a16,16,0,0,0-16,16v48a16,16,0,0,0,16,16H208a16,16,0,0,0,16-16V152A16,16,0,0,0,208,136Zm0,64H48V152H208v48Zm0-160H48A16,16,0,0,0,32,56v48a16,16,0,0,0,16,16H208a16,16,0,0,0,16-16V56A16,16,0,0,0,208,40Zm0,64H48V56H208v48ZM192,80a12,12,0,1,1-12-12A12,12,0,0,1,192,80Zm0,96a12,12,0,1,1-12-12A12,12,0,0,1,192,176Z"/></svg></span><b>서버</b><small>회사의 컴퓨터</small></div></div><div class="dg-arr" aria-hidden="true"><svg viewBox="0 0 40 12" width="40" height="12"><path d="M0 6H34M28 1l6 5-6 5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></div><div class="dg-col">
+<div class="dg-cell"><span class="dg-ic soft"><svg viewBox="0 0 256 256" width="34" height="34" fill="currentColor" aria-hidden="true"><path d="M224,112a96,96,0,0,1-56,87.3V208a8,8,0,0,1-8,8H96a8,8,0,0,1-8-8v-8.7A96,96,0,0,1,32,112Z" opacity="0.2"/><path d="M224,104h-8.37a88,88,0,0,0-175.26,0H32a8,8,0,0,0-8,8,104.35,104.35,0,0,0,56,92.28V208a16,16,0,0,0,16,16h64a16,16,0,0,0,16-16v-3.72A104.35,104.35,0,0,0,232,112,8,8,0,0,0,224,104ZM173.48,56.23q2.75,2.25,5.27,4.75a87.92,87.92,0,0,0-49.15,43H100.1A72.26,72.26,0,0,1,168,56C169.83,56,171.66,56.09,173.48,56.23Zm15.91,18.2A71.45,71.45,0,0,1,199.54,104H148.12A71.84,71.84,0,0,1,189.39,74.43ZM128,40a71.87,71.87,0,0,1,19,2.57A88.36,88.36,0,0,0,83.33,104H56.46A72.08,72.08,0,0,1,128,40Zm36.66,152A8,8,0,0,0,160,199.3V208H96v-8.7A8,8,0,0,0,91.34,192a88.29,88.29,0,0,1-51-72H215.63A88.29,88.29,0,0,1,164.66,192Z"/></svg></span><b>음식</b></div>
+<div class="dg-eq" aria-hidden="true">=</div>
+<div class="dg-cell"><span class="dg-ic"><svg viewBox="0 0 256 256" width="34" height="34" fill="currentColor" aria-hidden="true"><path d="M224,56V200a8,8,0,0,1-8,8H40a8,8,0,0,1-8-8V56a8,8,0,0,1,8-8H216A8,8,0,0,1,224,56Z" opacity="0.2"/><path d="M216,40H40A16,16,0,0,0,24,56V200a16,16,0,0,0,16,16H216a16,16,0,0,0,16-16V56A16,16,0,0,0,216,40Zm0,160H40V56H216V200ZM80,84A12,12,0,1,1,68,72,12,12,0,0,1,80,84Zm40,0a12,12,0,1,1-12-12A12,12,0,0,1,120,84Z"/></svg></span><b>응답</b><small>화면에 뜨는 페이지</small></div></div></div>
+<div class="dg-back"><svg viewBox="0 0 200 16" preserveAspectRatio="none" aria-hidden="true"><path d="M196 2V8H4V2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-dasharray="3 4"/></svg><span>응답은 다시 내 화면으로 돌아와요</span></div>
+</figure>
+<p class="cap"><b>도식 1.3</b>손님(브라우저)은 주방(서버)에 들어가지 않아요. 주문하고 받기만 해요.</p>
+<div class="sum"><h2>3줄 요약</h2><ol><li>웹사이트는 내 컴퓨터가 아니라, 멀리 있는 다른 컴퓨터(서버)에 있어요.</li><li>브라우저가 “이거 보여 주세요” 하고 요청하면, 서버가 응답을 돌려줘요.</li><li>ChatGPT도 똑같아요. 질문은 서버로 가고, 답은 서버에서 만들어져요.</li></ol></div>
+<section><div class="sec"><h2>식당으로 생각해 보기</h2></div><p>식당으로 생각해 볼게요. 손님(브라우저)이 주문서(요청)를 내면, 주방(서버)이 음식(응답)을 만들어 내보내요. 손님은 주방에 들어가지 않아요. 주문만 하고 받기만 해요.</p>
+<div class="note"><b>알아두기</b>ChatGPT에 질문할 때 내 휴대폰은 손님이고, 답은 ChatGPT 회사의 주방(서버)에서 만들어져요.</div></section>
+<section><div class="sec"><h2>내 ChatGPT에서 해 보기</h2></div><div class="tags"><span>무료로 가능</span><span>사용량 가벼움</span></div>
+<ol class="steps"><li>ChatGPT에서 새 대화를 열어요.</li><li>아래 프롬프트를 복사해서 붙여넣어요.</li><li>답을 위 그림과 비교해 봐요. 짝이 맞나요?</li></ol><div class="prompt"><p>서버가 뭔지 식당에 비유해서 설명해 줘. 손님, 주문서, 주방, 음식이 각각 무엇인지 짝지어 줘.</p><button type="button">복사</button></div></section>
+<section class="quiz"><div class="sec"><h2>확인 문제</h2><small>1 / 3</small></div><p>ChatGPT에 질문하면, 답은 어디서 만들어질까요?</p><ol><li><button type="button">내 휴대폰 안</button></li><li><button type="button">ChatGPT 회사의 서버</button></li><li><button type="button">집에 있는 와이파이 공유기</button></li></ol></section>
+<div class="next"><a>← 1.2 브라우저와 인터넷</a><a class="go">다음: 1.4 클라우드 →</a></div></article>
+<aside class="rail"><h2>이 레슨의 용어</h2><dl><dt>서버</dt><dd>다른 컴퓨터에게 무언가를 내어 주는 컴퓨터. 식당의 주방.</dd><dt>브라우저</dt><dd>웹사이트를 보여 주는 프로그램. 크롬, 사파리 같은 것.</dd><dt>요청</dt><dd>“이거 주세요” 하고 보내는 말. 주문서.</dd><dt>응답</dt><dd>요청을 받고 돌려주는 결과. 나온 음식.</dd></dl></aside></div>
+<nav class="tabs"><a aria-current="page">배우기</a><a>용어</a><a>내 진도</a></nav></body></html>
