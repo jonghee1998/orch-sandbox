@@ -29,6 +29,12 @@ export function truncateText(s, max) {
   return chars.slice(0, max - 1).join("") + "…";
 }
 
+/** Reverse by code points (one emoji stays one char). Non-strings return null. */
+export function reverseText(s) {
+  if (typeof s !== "string") return null;
+  return Array.from(s).reverse().join("");
+}
+
 /** Top n most frequent words (lowercased, punctuation stripped). Ties sorted alphabetically. */
 export function topWords(text, n = 3) {
   if (!Number.isInteger(n) || n <= 0) return [];
