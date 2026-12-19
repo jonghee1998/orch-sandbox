@@ -57,6 +57,11 @@ export function awaitWeekMemoIdle(): Promise<void> {
   return new Promise((res) => idleWaiters.push(res));
 }
 
+/** 지금 이 순간 진행 중이거나 예약된 쓰기가 있는지(동기). 기다림이 끝난 뒤 다음 일 바로 앞에서 다시 확인하는 데 쓴다. */
+export function weekMemoBusy(): boolean {
+  return running !== null || pending !== null;
+}
+
 function flushIdle(): void {
   const w = idleWaiters;
   idleWaiters = [];
