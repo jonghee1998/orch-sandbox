@@ -35,6 +35,12 @@ export function reverseText(s) {
   return Array.from(s).reverse().join("");
 }
 
+/** Count non-empty pieces split by space, tab, or newline. Non-strings return null. */
+export function countWords(s) {
+  if (typeof s !== "string") return null;
+  return s.split(/[ \t\r\n]+/).filter((p) => p !== "").length;
+}
+
 /** Top n most frequent words (lowercased, punctuation stripped). Ties sorted alphabetically. */
 export function topWords(text, n = 3) {
   if (!Number.isInteger(n) || n <= 0) return [];
