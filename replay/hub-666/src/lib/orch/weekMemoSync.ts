@@ -176,6 +176,11 @@ export function awaitWeekMemoIdle(): Promise<void> {
   return idle();
 }
 
+/** 지금 시작·대기 중인(끝나지 않은) 메모 쓰기가 있는가. 기다린 뒤 다음 일 바로 앞에서 새 쓰기가 들어왔는지 동기로 확인할 때 쓴다. */
+export function weekMemoPending(): boolean {
+  return [running, slot].some((j) => !!j && !j.settled);
+}
+
 /** 테스트용: 등록·횟수·실제 쓰기 기록(진행 중인 실제 쓰기는 lastOk=null). */
 export function weekMemoSyncStateForTest(): { cur: string | null; attempts: Record<string, number>; lastIssued: WeekReading | null; lastOk: boolean | null } {
   const pend = running && running.issued && !running.settled ? running : null;
