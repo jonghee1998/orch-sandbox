@@ -1,6 +1,34 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { wordCount, charCount, topWords, squashSpaces, truncateText, reverseText } from "../src/text.mjs";
+import { wordCount, charCount, topWords, squashSpaces, truncateText, reverseText, countWords } from "../src/text.mjs";
+
+test("countWords non-string", () => {
+  assert.equal(countWords(null), null);
+  assert.equal(countWords(undefined), null);
+  assert.equal(countWords(123), null);
+  assert.equal(countWords(["a"]), null);
+});
+
+test("countWords empty and whitespace-only", () => {
+  assert.equal(countWords(""), 0);
+  assert.equal(countWords("   "), 0);
+  assert.equal(countWords(" \t\n "), 0);
+});
+
+test("countWords spaces", () => {
+  assert.equal(countWords("a"), 1);
+  assert.equal(countWords("  a   b  "), 2);
+});
+
+test("countWords tabs and newlines", () => {
+  assert.equal(countWords("a\tb\nc"), 3);
+  assert.equal(countWords("a\n\n\tb\r\n"), 2);
+});
+
+test("countWords korean", () => {
+  assert.equal(countWords("안녕 하세요  세계"), 3);
+  assert.equal(countWords("안녕하세요"), 1);
+});
 
 test("reverseText non-string", () => {
   assert.equal(reverseText(null), null);
