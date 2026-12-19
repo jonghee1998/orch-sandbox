@@ -520,8 +520,9 @@ export const WEEK_MEMO_TIMEOUT_MS = 8_000;
 
 /**
  * 상황판 실시간 확인 값을 허브 메모에 남긴다(엔진이 같은 값으로 판정하게). 2.104.6: 쓰기 직전에 허브 메모를 다시 읽는다.
- *   "written"  : 썼다(허브가 이미 정확히 같은 메모면 PATCH 없이 확인만)
- *   "skipped"  : 허브에 더 새(확인 시각이 더 늦은) 유효 메모가 있어 보존했다 — 쓰지 않음
+ *   "written"  : 실제로 썼다(PATCH 또는 404 뒤 POST 성공)
+ *   "skipped"  : 쓰지 않았다 — 허브에 더 새(확인 시각이 더 늦은) 유효 메모가 있어 보존했거나, 허브가 이미 정확히 같은 메모임.
+ *                begin을 부르지 않으므로 실제 쓰기 기록(lastIssued·lastOk)·done을 바꾸지 않는다.
  *   "failed"   : 쓰기 토큰 없음, 재조회 실패(404 말고 모든 오류·시간 초과·JSON 예외·description이 글자가 아님·
  *                비어 있지 않은데 읽을 수 없는 메모 = 확인 불능), PATCH·POST 실패·시간 초과
  *   "cancelled": opts.begin()이 거절함(그사이 더 새 값이 등록됨) — 쓰지 않음
@@ -548,7 +549,8 @@ export async function writeWeekMemo(r: WeekReading, env: Env, f: Fetch = fetch, 
     if (!cur) return "failed";
     if (pickWeekReading([cur]) && Date.parse(cur.checkedAt) > Date.parse(r.checkedAt)) return "skipped";
   }
+  // 허브가 이미 정확히 같은 메모(같은 값·같은 확인 시각)면 실제로 쓰지 않는다 — begin 전이라 쓰기 기록·done을 바꾸지 않음.
+  if (text === want) return "skipped";
   if (opts.begin && !opts.begin()) return "cancelled";
-  if (text === want) return "written";
   try { await putLabel(f, token, HUB_REPO, WEEKLY_MEMO_LABEL, want, ms); return "written"; } catch { return "failed"; }
 }

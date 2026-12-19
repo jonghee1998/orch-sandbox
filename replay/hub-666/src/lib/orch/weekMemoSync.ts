@@ -9,6 +9,9 @@
 //   타이머 없이 다음 요청이 올 때만 다시 쓴다. 더 새 checkedAt이 오면 모두 0부터.
 // 같은 확인 시각에 다른 값이 오면 나중에 등록된 값을 채택한다(진행 중 쓰기에 합류하지 않고 시도 횟수도 따로).
 // 생략(skip)은 done을 만들지 않는다. skip="newer"(호출자가 본 허브 메모가 더 새로움)는 절대 쓰지 않는다.
+// skip="same"을 무시하고 쓰는 것은 '실제 쓰기'(begin 통과)가 진행 중이거나 마지막 실제 쓰기가 다른 값·실패일 때뿐이다 —
+//   재조회만 하는 중인 앞 쓰기는 새 값 등록으로 begin이 거절되어 메모를 못 바꾸므로 이유가 되지 않는다.
+// 다시 읽은 허브 메모가 이미 정확히 같으면 writeWeekMemo가 begin 전에 "skipped"를 돌려준다(실제 쓰기 없음 → done·기록 그대로).
 // lastIssued·lastOk는 이 프로세스가 '실제로 쓰기를 시작한'(begin 통과) 값과 그 결과다 — 다시 읽기 실패·토큰 없음·
 //   시간 초과처럼 쓰기 전에 끝난 시도는 바꾸지 않는다.
 // 보장 범위: 같은 프로세스 안의 순서만 보장한다. 엔진(GitHub Actions)이나 다른 인스턴스가 허브 메모를 쓰는 것과는
@@ -31,6 +34,10 @@ type Job = {
   write: WeekMemoWrite;
   /** 결과가 정해졌거나(begin 거절·칸에서 취소) 끝난 쓰기 — 여기에는 합류하지 않는다. */
   closed: boolean;
+  /** begin을 받는 write인가(인자 2개 선언). 아니면 시작하자마자 실제로 쓰고 있을 수 있다고 본다. */
+  twoPhase: boolean;
+  /** 허브 메모를 실제로 바꾸고 있을 수 있음: begin 통과, 또는 begin을 모르는 write가 실행 중. */
+  writing: boolean;
   promise: Promise<WeekMemoSyncOutcome>;
   resolve: (o: WeekMemoSyncOutcome) => void;
 };
@@ -83,10 +90,11 @@ async function runJob(job: Job): Promise<void> {
     const counts = attempts;
     counts.set(job.key, (counts.get(job.key) ?? 0) + 1);
     let begun: boolean | null = null;
+    if (!job.twoPhase) job.writing = true; // begin을 모르는 write: 언제 실제로 쓰는지 모르므로 실행 중 내내 쓰는 중으로 본다
     const begin = () => {
       if (begun !== null) return begun;
       begun = isLatest(job);
-      if (begun) { lastIssued = job.r; lastOk = null; }
+      if (begun) { lastIssued = job.r; lastOk = null; job.writing = true; }
       else job.closed = true;
       return begun;
     };
@@ -105,6 +113,7 @@ async function runJob(job: Job): Promise<void> {
     if (outcome === "written" && isLatest(job)) doneKey = job.key;
   }
   job.closed = true;
+  job.writing = false;
   if (job.gen === gen && running === job) running = null;
   job.resolve(outcome);
   if (job.gen === gen) pump();
@@ -141,7 +150,10 @@ export async function syncWeekMemo(r: WeekReading, write: WeekMemoWrite | ((r: W
   }
   // (나) 쓸 필요 판단 — 부른 때의 상태로 정한다.
   if (opts.skip === "newer") return finish(Promise.resolve("skipped"));
-  if (opts.skip === "same" && !running && !slot && (lastIssued === null || (lastOk === true && sameValue(lastIssued, r)))) return finish(Promise.resolve("skipped"));
+  // same: 호출자가 읽은 메모를 바꿀 수 있는 '실제 쓰기'가 진행 중이 아니고, 이 프로세스가 쓴 적 없거나 마지막 실제 쓰기가
+  //   같은 값으로 성공했으면 생략. 재조회 중(begin 전)인 앞 쓰기나 칸의 예약은 위 등록으로 최신이 아니게 되어 begin에서
+  //   거절되므로(또는 r과 같은 값이라 허브가 같으면 쓰지 않으므로) 메모를 바꾸지 못한다 — 그것 때문에 쓰지 않는다.
+  if (opts.skip === "same" && !(running && running.writing) && (lastIssued === null || (lastOk === true && sameValue(lastIssued, r)))) return finish(Promise.resolve("skipped"));
   // (다) 쓰기 규칙
   if (doneKey === key) return "reused";
   if (running && !running.closed && isLatest(running) && running.key === key) return finish(running.promise);
@@ -150,7 +162,7 @@ export async function syncWeekMemo(r: WeekReading, write: WeekMemoWrite | ((r: W
   // (라) 다음 값 칸에 넣고 일꾼을 깨운다.
   let resolve!: (o: WeekMemoSyncOutcome) => void;
   const promise = new Promise<WeekMemoSyncOutcome>((res) => { resolve = res; });
-  const job: Job = { r, t, key, gen, write: write as WeekMemoWrite, closed: false, promise, resolve };
+  const job: Job = { r, t, key, gen, write: write as WeekMemoWrite, closed: false, twoPhase: write.length >= 2, writing: false, promise, resolve };
   cancelSlot();
   slot = job;
   pump();

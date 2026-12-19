@@ -673,11 +673,119 @@ test("2.104.6 A 재조회 지연 → B same 등록 → A 조회 끝: A 쓰기 0�
   const pB = syncWeekMemo(B, g.write, { skip: "same" });
   gate.resolve();
   assert.equal(await pA, "stale", "PATCH 직전 검사로 A는 쓰지 않음");
-  await pB;
+  assert.equal(await pB, "skipped", "A가 실제 쓰기 전에 취소되므로 B도 쓸 필요 없음");
   assert.ok(!g.h.calls.some((c) => c.desc?.startsWith("7일 61%")), "낡은 값 A 쓰기 0회");
+  assert.equal(g.writes(), 0, "PATCH·POST 0회");
+  assert.equal(g.h.memo, M, "메모 문자열(확인 시각 포함) 그대로");
   const final = parseWeekMemo(g.h.memo);
   assert.equal(final?.pct, 60, "메모 값 보존");
   assert.equal(final?.resetsAt, RESET);
+});
+
+test("2.104.6 실제 쓰기 전(재조회 중·칸 대기) 앞 쓰기 뒤 더 새 B가 same으로 오면 B는 skipped, PATCH·POST 0회, 메모 문자열 그대로(60%·65%·같은 확인 시각·await 0·1·2)", async () => {
+  for (const pct of [60, 65]) {
+    for (const shape of ["rereading", "queued", "same-checkedAt", "reread-answered"] as const) {
+      for (const ticks of [0, 1, 2]) {
+        const label = `B ${pct}% ${shape} ticks=${ticks}`;
+        resetWeekMemoSyncForTest();
+        const bSec = shape === "same-checkedAt" ? 0 : 10;
+        const M = weekMemo(rd(pct, -60)); // B와 같은 값의 메모(B 자신과는 확인 시각이 다름)
+        const g = fakeHub(M);
+        const gate = deferred<void>();
+        // reread-answered: 허브가 GET을 처리했지만 응답이 아직 안 돌아옴
+        g.h.next.GET.push(shape === "reread-answered" ? { after: gate } : { before: gate });
+        const pending: Promise<WeekMemoSyncOutcome>[] = [];
+        const Z = rd(55, -30), A = rd(61, 0), B = rd(pct, bSec);
+        if (shape === "queued") {
+          pending.push(syncWeekMemo(Z, g.write)); // Z 재조회 중
+          await flush(2);
+          pending.push(syncWeekMemo(A, g.write)); // A는 칸에서 대기
+        } else {
+          pending.push(syncWeekMemo(A, g.write)); // A 재조회 중
+        }
+        await waitFor(() => g.h.calls.length === 1, `${label}: 앞 쓰기의 재조회 시작`);
+        for (let i = 0; i < ticks; i++) await Promise.resolve();
+        const pB = syncWeekMemo(B, g.write, { skip: "same" });
+        for (let i = 0; i < ticks; i++) await Promise.resolve();
+        gate.resolve();
+        for (const o of await Promise.all(pending)) assert.equal(o, "stale", `${label}: 앞 쓰기는 실제 쓰기 전에 취소`);
+        assert.equal(await pB, "skipped", label);
+        await awaitWeekMemoIdle();
+        assert.equal(g.writes(), 0, `${label}: PATCH·POST 0회 ${JSON.stringify(g.h.calls)}`);
+        assert.equal(g.h.memo, M, `${label}: 메모 문자열 그대로`);
+        const st = weekMemoSyncStateForTest();
+        assert.equal(st.lastIssued, null, `${label}: 실제 쓰기 기록 없음`);
+        assert.equal(st.done, null, `${label}: 생략은 done을 만들지 않음`);
+      }
+    }
+  }
+});
+
+test("2.104.6 앞 쓰기가 실제 PATCH 중이면 더 새 B same도 쓴다(실제 writeWeekMemo, 최종 B)", async () => {
+  for (const pct of [60, 65]) {
+    resetWeekMemoSyncForTest();
+    const M = weekMemo(rd(pct, -60));
+    const g = fakeHub(M);
+    const gate = deferred<void>();
+    g.h.next.PATCH.push({ before: gate }); // A의 PATCH가 나갔지만 아직 안 닿음
+    const A = rd(61, 0), B = rd(pct, 10);
+    const pA = syncWeekMemo(A, g.write);
+    await waitFor(() => g.h.calls.some((c) => c.method === "PATCH"), "A의 PATCH 시작");
+    const pB = syncWeekMemo(B, g.write, { skip: "same" });
+    gate.resolve(); // A가 나중에 성공해도 B는 건너뛰지 않음(부른 때 A의 실제 쓰기가 진행 중)
+    assert.equal(await pA, "written");
+    assert.equal(await pB, "written");
+    assert.deepEqual(g.h.written, [weekMemo(A), weekMemo(B)], `B ${pct}%: A→B 순서`);
+    assert.equal(g.h.memo, weekMemo(B));
+  }
+});
+
+test("2.104.6 재조회가 이미 같은 메모면 PATCH 없이 skipped: done·쓰기 기록·시도 횟수 그대로, 허브를 비우거나 지우면 같은 값을 다시 씀", async () => {
+  const A = rd(61, 0);
+  // (1) 쓴 적 없음: 허브가 정확히 A면 실제 쓰기 0회 skipped — 여러 번 되풀이해도 시도 횟수 0(상한에 닿지 않음)
+  const g = fakeHub(weekMemo(A));
+  for (let i = 0; i < WEEK_MEMO_MAX_ATTEMPTS + 1; i++) assert.equal(await syncWeekMemo(A, g.write), "skipped", `${i + 1}번째`);
+  assert.equal(g.writes(), 0, "PATCH·POST 0회");
+  let st = weekMemoSyncStateForTest();
+  assert.equal(st.done, null, "실제 쓰기 없음 → done 아님");
+  assert.equal(st.lastIssued, null);
+  assert.equal(st.lastOk, null);
+  assert.equal(st.attempts[keyOf(A)] ?? 0, 0);
+  // 허브를 비우면(빈 설명) 같은 값을 다시 요청할 때 reused가 아니라 실제로 쓴다
+  g.h.memo = "";
+  assert.equal(await syncWeekMemo(A, g.write), "written");
+  assert.equal(g.h.memo, weekMemo(A));
+  assert.equal(g.writes(), 1);
+
+  // (2) 앞 회차에 X를 실제로 썼고, 이번엔 허브가 정확히 A → 쓰기 기록(X·성공) 그대로, 라벨이 지워지면(404) 다시 생성
+  resetWeekMemoSyncForTest();
+  const X = rd(55, -30);
+  const g2 = fakeHub();
+  assert.equal(await syncWeekMemo(X, g2.write), "written");
+  g2.h.memo = weekMemo(A); // 다른 쪽이 정확히 A를 기록
+  const n = g2.writes();
+  assert.equal(await syncWeekMemo(A, g2.write), "skipped");
+  assert.equal(await syncWeekMemo(A, g2.write, { skip: "same" }), "skipped", "same이어도 실제로 쓰지 않음");
+  assert.equal(g2.writes(), n, "PATCH·POST 0회");
+  st = weekMemoSyncStateForTest();
+  assert.deepEqual(st.lastIssued, X, "쓰기 기록 그대로");
+  assert.equal(st.lastOk, true);
+  assert.equal(st.done, null);
+  g2.h.memo = undefined; // 라벨이 지워짐
+  assert.equal(await syncWeekMemo(A, g2.write), "written", "reused가 아니라 다시 씀");
+  assert.equal(g2.h.memo, weekMemo(A));
+  assert.deepEqual(g2.h.calls.slice(-3).map((c) => c.method), ["GET", "PATCH", "POST"]);
+
+  // (3) 경계: 값은 같고 확인 시각만 더 오래된 메모는 정확히 같은 메모가 아니므로 덮어쓴다
+  resetWeekMemoSyncForTest();
+  const g3 = fakeHub(weekMemo(rd(61, -60)));
+  assert.equal(await syncWeekMemo(A, g3.write), "written");
+  assert.equal(g3.writes(), 1);
+  assert.equal(g3.h.memo, weekMemo(A));
+  // writeWeekMemo 자체도 같은 메모면 begin을 부르지 않는다
+  let begun = 0;
+  assert.equal(await writeWeekMemo(A, ENVW, fakeHub(weekMemo(A)).f, { begin: () => { begun++; return true; }, timeoutMs: 1000 }), "skipped");
+  assert.equal(begun, 0, "실제 쓰기를 시작하지 않음");
 });
 
 test("2.104.6 모든 순서: A·B·A 세 호출 × 앞 호출 네 때 × await 0·1·2 → 마지막 값이 남고 같은 값이 연달아 두 번 쓰이지 않음", async () => {
