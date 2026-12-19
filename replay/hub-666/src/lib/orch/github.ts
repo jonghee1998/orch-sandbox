@@ -521,7 +521,7 @@ export const WEEK_MEMO_TIMEOUT_MS = 8_000;
  * 상황판 실시간 확인 값을 허브 메모에 남긴다(엔진이 같은 값으로 판정하게). 2.104.6: 쓰기 직전에 허브 메모를 다시 읽는다.
  *   쓰기 토큰 없음 → failed(호출 0) · 다시 읽기 500·시간 초과·200인데 JSON 예외/description 키 없음/타입 틀림/잘못된 메모 → failed(쓰기 0, 확인 불능)
  *   404·빈 설명(null·공백 포함) → 메모 없음, 씀 · 허브가 쓸 내용과 글자까지 같음 → unchanged
- *   유효한 허브 메모의 확인 시각이 더 새로움 → skipped · 같은 시각 다른 값 → 이 프로세스가 쓴 것(gate.own)이면 덮고 아니면 skipped
+ *   유효한 허브 메모의 확인 시각이 더 새로움 → skipped · 같은 시각 다른 값 → 이 프로세스가 보낸 적 있는 메모(gate.isOwn)면 덮고 아니면(엔진 등 외부·gate 없음) skipped
  *   엔진이 무시하는 메모(초기화 시각 지남 등, pickWeekReading 무효)·더 옛 메모 → 덮어씀
  *   쓰기 직전 gate.begin()이 false면 skipped(쓰기 0). PATCH(404면 POST) 성공 → written, 실패·시간 초과 → failed.
  * 엔진과 원자적이지 않다: 다시 읽은 뒤 PATCH까지의 틈에 엔진이 쓴 값은 덮일 수 있다(weekMemoSync.ts 머리말).
@@ -551,7 +551,7 @@ export async function writeWeekMemo(r: WeekReading, env: Env, f: Fetch = fetch, 
     if (pickWeekReading([stored.reading])) {
       const theirs = Date.parse(stored.reading.checkedAt), mine = Date.parse(r.checkedAt);
       if (theirs > mine) return "skipped";
-      if (theirs === mine && stored.raw !== opts.gate?.own) return "skipped";
+      if (theirs === mine && !opts.gate?.isOwn(stored.reading)) return "skipped";
     }
   }
   if (opts.gate && !opts.gate.begin()) return "skipped";

@@ -491,9 +491,9 @@ test("다시 읽은 메모가 쓸 내용과 글자까지 같으면 쓰기 0회 s
 test("같은 확인 시각 다른 값 메모: 이 프로세스가 쓴 것만 덮고 엔진 메모는 보존", async () => {
   const E = weekMemo(rd(62, 0));
   const h = fakeHub(E);
-  assert.equal(await writeWeekMemo(rd(63, 0), ENV, h.f, { gate: { begin: () => true, own: null } }), "skipped");
+  assert.equal(await writeWeekMemo(rd(63, 0), ENV, h.f, { gate: { begin: () => true, isOwn: () => false } }), "skipped");
   assert.equal(h.desc, E);
-  assert.equal(await writeWeekMemo(rd(63, 0), ENV, h.f, { gate: { begin: () => true, own: E } }), "written");
+  assert.equal(await writeWeekMemo(rd(63, 0), ENV, h.f, { gate: { begin: () => true, isOwn: (r) => weekMemo(r) === E } }), "written");
   assert.equal(h.desc, weekMemo(rd(63, 0)));
   // syncWeekMemo로: A를 쓴 뒤 같은 시각 B → 자기 메모라 덮어 B
   resetWeekMemoSyncForTest();
@@ -733,4 +733,92 @@ test("아주 큰 값·아주 작은 값: Infinity·NaN·잘못된 시각은 쓰�
   assert.equal(await syncWeekMemo({ ...rd(0, 2), pct: 0.1 + 0.2 }, s.write), "reused", "같은 수는 같은 값");
   assert.equal(await syncWeekMemo({ ...rd(0, 2), pct: 0.3 }, s.write), "written", "0.1+0.2와 0.3은 다른 수 — 다른 값의 성공을 재사용하지 않음");
   assert.equal(s.calls.length, 5);
+});
+
+// ---------------------------------------------------------------- 수정 1회차(Codex 지적 1·3)
+
+const RESET2 = new Date(T0 + 3 * 24 * 3600_000).toISOString();
+const SAME_TIME_PAIRS: [string, WeekReading, WeekReading][] = [
+  ["pct만 다름", rd(60, 0), rd(61, 0)],
+  ["resetsAt만 다름", rd(60, 0), rd(60, 0, RESET2)],
+  ["pct·resetsAt 둘 다 다름", rd(60, 0), rd(61, 0, RESET2)],
+];
+const failNext = (h: ReturnType<typeof fakeHub>, kind: "500" | "timeout") => { if (kind === "500") h.status.PATCH = [500]; else h.hang.push("PATCH"); };
+
+test("같은 확인 시각 X 성공 → Y 실패 → Y 다시: 허브에 남은 X를 자기 메모로 알아보고 Y를 상한 안에서 다시 씀(pct만·resetsAt만·둘 다 × 두 순서 × 500·시간 초과)", async () => {
+  for (const [name, P, Q] of SAME_TIME_PAIRS) for (const [X, Y] of [[P, Q], [Q, P]]) for (const kind of ["500", "timeout"] as const) {
+    const label = `${name} ${X === P ? "P→Q" : "Q→P"} ${kind}`;
+    resetWeekMemoSyncForTest();
+    const h = fakeHub(weekMemo(rd(40, -20))); // 옛 메모가 있어 첫 쓰기는 PATCH 1회
+    assert.equal(await syncWeekMemo(X, real(h, 30)), "written", label);
+    assert.equal(h.desc, weekMemo(X));
+    failNext(h, kind);
+    assert.equal(await syncWeekMemo(Y, real(h, 30)), "failed", label);
+    assert.equal(h.desc, weekMemo(X), `${label}: 실패한 Y는 허브를 못 바꿈`);
+    assert.equal(await syncWeekMemo(Y, real(h, 30)), "written", `${label}: 허브의 X는 이 프로세스가 쓴 것 → Y를 다시 씀`);
+    assert.equal(h.desc, weekMemo(Y), label);
+    assert.equal(h.writes(weekMemo(Y)).length, 2, `${label}: Y 실제 쓰기 2회(실패 1 + 성공 1)`);
+    assert.equal(await syncWeekMemo(Y, real(h, 30)), "reused", label);
+    assert.equal(h.writes(weekMemo(Y)).length, 2, label);
+  }
+});
+
+test("같은 확인 시각 X 성공 → Y 3회 실패 → 4번째 Y는 쓰기 0회 failed, X 다시는 허브가 이미 X라 쓰기 0회(두 순서)", async () => {
+  for (const [name, P, Q] of SAME_TIME_PAIRS) for (const [X, Y] of [[P, Q], [Q, P]]) {
+    const label = `${name} ${X === P ? "P→Q" : "Q→P"}`;
+    resetWeekMemoSyncForTest();
+    const h = fakeHub(weekMemo(rd(40, -20))); // 옛 메모가 있어 첫 쓰기는 PATCH 1회
+    assert.equal(await syncWeekMemo(X, real(h)), "written", label);
+    h.status.PATCH = [500, 500, 500];
+    for (let i = 0; i < WEEK_MEMO_MAX_ATTEMPTS; i++) assert.equal(await syncWeekMemo(Y, real(h)), "failed", `${label} ${i}`);
+    assert.equal(h.writes(weekMemo(Y)).length, WEEK_MEMO_MAX_ATTEMPTS, `${label}: Y는 매번 실제로 다시 시도(자기 메모 X를 외부 값으로 오인하지 않음)`);
+    const n = h.calls.length;
+    assert.equal(await syncWeekMemo(Y, real(h)), "failed", `${label}: 상한`);
+    assert.equal(h.calls.length, n, `${label}: 상한 뒤 바깥 호출 0`);
+    assert.equal(await syncWeekMemo(X, real(h)), "skipped", `${label}: 허브가 이미 X와 글자까지 같음`);
+    assert.equal(h.writes(weekMemo(X)).length, 1, label);
+    assert.equal(h.desc, weekMemo(X), label);
+  }
+});
+
+test("자기 메모 판단: 바깥 호출을 보낸 값만 자기 것 — 다시 읽기 실패·토큰 없음으로 못 보낸 값은 아님, 같은 시각 엔진 메모는 계속 보존", async () => {
+  const X = rd(60, 0), Y = rd(61, 0), E = rd(62, 0);
+  const h = fakeHub(weekMemo(rd(40, -20))); // 옛 메모가 있어 첫 쓰기는 PATCH 1회
+  assert.equal(await syncWeekMemo(X, real(h)), "written");
+  h.status.GET = [500];
+  assert.equal(await syncWeekMemo(Y, real(h)), "failed");
+  assert.equal(h.writes(weekMemo(Y)).length, 0, "다시 읽기 실패면 바깥 쓰기 0");
+  h.desc = weekMemo(E); // 엔진이 같은 시각 다른 값 E를 씀(자기 메모 아님)
+  assert.equal(await syncWeekMemo(Y, real(h)), "skipped", "외부 메모 E는 같은 시각이라도 덮지 않음");
+  assert.equal(h.desc, weekMemo(E));
+  assert.equal(await syncWeekMemo(X, real(h)), "reused", "X는 앞서 성공(마지막 실제 쓰기) → 쓰지 않고, E는 보존");
+  assert.equal(h.desc, weekMemo(E));
+  assert.equal(h.writes().length, 1);
+});
+
+test("boolean 쓰기 콜백: true는 written이고 그 뒤 reused, false는 failed이고 다시 시도, false 3회 뒤 상한", async () => {
+  let n = 0;
+  const A = rd(60, 0);
+  const yes: (r: WeekReading) => Promise<boolean> = async () => { n++; return true; };
+  assert.equal(await syncWeekMemo(A, yes), "written");
+  assert.equal(await syncWeekMemo(A, yes), "reused");
+  assert.equal(n, 1, "성공 뒤 추가 호출 0");
+  assert.equal(await syncWeekMemo(rd(60, 1), yes, { skip: "same" }), "skipped", "true도 실제 쓰기 성공 기록(같은 값 same은 생략)");
+  assert.equal(n, 1);
+  resetWeekMemoSyncForTest();
+  const plan = [false, true];
+  let m = 0;
+  const flaky = async (_r: WeekReading) => { m++; return plan.shift()!; };
+  assert.equal(await syncWeekMemo(A, flaky), "failed");
+  assert.equal(await syncWeekMemo(A, flaky), "written");
+  assert.equal(await syncWeekMemo(A, flaky), "reused");
+  assert.equal(m, 2);
+  resetWeekMemoSyncForTest();
+  let k = 0;
+  const no = async (_r: WeekReading) => { k++; return false; };
+  for (let i = 0; i < WEEK_MEMO_MAX_ATTEMPTS + 1; i++) assert.equal(await syncWeekMemo(A, no), "failed");
+  assert.equal(k, WEEK_MEMO_MAX_ATTEMPTS, "false도 시도 횟수에 셈");
+  resetWeekMemoSyncForTest();
+  assert.equal(await syncWeekMemo(A, async () => { throw new Error("boom"); }), "failed", "throw는 failed");
+  assert.equal(await syncWeekMemo(A, async () => true), "written", "throw 뒤 다시 시도");
 });

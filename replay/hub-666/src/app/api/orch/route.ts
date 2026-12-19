@@ -36,7 +36,7 @@ import { GitHubError, approvePlan, checkIdea, createIdea, describeGitHubError, r
 import { pickWeekReading, validCap, weeklyLockView, type WeekReading, type WeeklyLockView } from "@/lib/orch/weeklyLock";
 import type { ClaudeLiveView } from "@/lib/orch/model";
 import { clearRepoCache, readRepoCached, readWeeklyLockCached } from "@/lib/orch/repoCache";
-import { syncWeekMemo } from "@/lib/orch/weekMemoSync";
+import { isOwnWeekMemo, syncWeekMemo } from "@/lib/orch/weekMemoSync";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -73,7 +73,8 @@ function liveWeekReading(live: ClaudeLiveView | null): WeekReading | null {
 /**
  * 2.104.6 실시간 값을 허브 메모에 맞춰야 하는지. null = 유효한 실시간 값 없음.
  * skip 없음 = 써야 함(메모 없음, 또는 실시간이 더 새롭고 값이 다름) · "same" = 확인 시각이 같거나 실시간이 더 새롭고 값이 같음 ·
- * "newer" = 메모의 확인 시각이 더 새로움(값이 같아도) 또는 같은 시각에 값이 다름 — 엔진 등 다른 쪽이 쓴 값을 덮지 않는다.
+ * "newer" = 메모의 확인 시각이 더 새로움(값이 같아도) 또는 같은 시각에 값이 다른 외부(엔진 등) 메모 — 다른 쪽이 쓴 값을 덮지 않는다.
+ * 같은 시각에 값이 다른 메모가 이 프로세스가 보낸 메모(isOwnWeekMemo)면 써야 함(나중에 본 실시간 값으로 바꾼다; 쓰기 직전 다시 읽기도 같은 판단).
  */
 function liveMemoDecision(liveReading: WeekReading | null, readings: readonly WeekReading[]): { reading: WeekReading; skip?: "same" | "newer" } | null {
   if (!liveReading || !pickWeekReading([liveReading])) return null;
@@ -83,7 +84,7 @@ function liveMemoDecision(liveReading: WeekReading | null, readings: readonly We
   if (bt > lt) return { reading: liveReading, skip: "newer" };
   const same = liveReading.pct === best.pct && Date.parse(liveReading.resetsAt) === Date.parse(best.resetsAt);
   if (same) return { reading: liveReading, skip: "same" };
-  return lt > bt ? { reading: liveReading } : { reading: liveReading, skip: "newer" };
+  return lt > bt || isOwnWeekMemo(best) ? { reading: liveReading } : { reading: liveReading, skip: "newer" };
 }
 
 /** 실시간 Claude 값(있으면)을 메모들에 더해 잠금 상태를 만든다. 실시간 값이 메모보다 새롭고 다르면 허브 메모도 고쳐 엔진이 같은 값으로 판정하게. */

@@ -490,3 +490,57 @@ test("2.104.6 GET: 첫 주간 기록 읽기(허브 메모 GET)만 500·시간 �
     }, { live: { pct: 63, resetsAt: inMs(2 * DAY) } }, opts);
   }
 });
+
+/** 실시간 캐시를 정해진 시각 nowMs의 값으로 채운다(같은 checkedAt에 다른 값을 만들 때). */
+async function primeLiveAt(nowMs: number): Promise<WeekReading> {
+  const l = await claudeLive(process.env, true, nowMs);
+  assert.ok(l?.ok && l.sevenDay?.resetsAt, "실시간 값 있음");
+  return { pct: l.sevenDay.pct, resetsAt: l.sevenDay.resetsAt, checkedAt: l.checkedAt };
+}
+
+test("2.104.6 GET: 같은 확인 시각에 자기 메모 X를 다시 읽고 다른 실시간 값 Y를 받으면 Y로 바꾸고, Y 쓰기 500이면 다음 GET에서 다시 씀(두 순서·pct만·resetsAt만)", async () => {
+  const R1 = inMs(2 * DAY), R2 = inMs(3 * DAY);
+  const pairs: [string, { pct: number; resetsAt: string }, { pct: number; resetsAt: string }][] = [
+    ["pct 60→61", { pct: 60, resetsAt: R1 }, { pct: 61, resetsAt: R1 }],
+    ["pct 61→60", { pct: 61, resetsAt: R1 }, { pct: 60, resetsAt: R1 }],
+    ["resetsAt만", { pct: 60, resetsAt: R1 }, { pct: 60, resetsAt: R2 }],
+    ["resetsAt만 역순", { pct: 60, resetsAt: R2 }, { pct: 60, resetsAt: R1 }],
+  ];
+  for (const [name, x, y] of pairs) {
+    const liveOpt: LiveOpt = { live: { ...x } };
+    await withRoute({}, ENV_LIVE, async ({ get, calls, labels, opts }) => {
+      const N = Date.now();
+      const X = await primeLiveAt(N);
+      await get();
+      assert.equal(labels[HUB_REPO][WEEKLY_MEMO_LABEL], weekMemo(X), `${name}: 첫 GET이 X를 씀`);
+      liveOpt.live = { ...y };
+      const Y = await primeLiveAt(N);
+      assert.equal(Y.checkedAt, X.checkedAt, `${name}: 같은 확인 시각`);
+      opts.failMemoWrites = 1;
+      const n = hubMemoPatches(calls).length;
+      await get("?fresh=1"); // 허브에서 자기 메모 X(같은 시각·다른 값)를 읽음 → newer로 막지 않고 Y를 써 봄 → 500
+      assert.equal(hubMemoPatches(calls).length, n + 1, `${name}: Y 쓰기 시도`);
+      assert.equal(labels[HUB_REPO][WEEKLY_MEMO_LABEL], weekMemo(X), `${name}: 500이라 아직 X`);
+      await get("?fresh=1"); // 다시 X를 읽음 → 자기 메모라 Y 재시도
+      assert.equal(labels[HUB_REPO][WEEKLY_MEMO_LABEL], weekMemo(Y), `${name}: 다음 GET에서 Y로`);
+      assert.equal(hubMemoPatches(calls).length, n + 2, name);
+      const m = hubMemoWrites(calls).length;
+      await get("?fresh=1");
+      await get();
+      assert.equal(hubMemoWrites(calls).length, m, `${name}: Y 성공 뒤 쓰기 0`);
+    }, liveOpt);
+  }
+});
+
+test("2.104.6 GET: 같은 확인 시각의 외부(엔진) 메모 E는 값이 달라도 덮지 않음", async () => {
+  const N = Date.now();
+  const E = weekMemo({ pct: 70, resetsAt: inMs(2 * DAY), checkedAt: new Date(N).toISOString() });
+  await withRoute({ [HUB_REPO]: { [WEEKLY_MEMO_LABEL]: E } }, ENV_LIVE, async ({ get, calls, labels }) => {
+    const L = await primeLiveAt(N);
+    assert.equal(Date.parse(L.checkedAt), Date.parse(parseWeekMemo(E)!.checkedAt), "같은 확인 시각");
+    await get();
+    await get("?fresh=1");
+    assert.equal(hubMemoWrites(calls).length, 0, "PATCH·POST 0회");
+    assert.equal(labels[HUB_REPO][WEEKLY_MEMO_LABEL], E);
+  }, { live: { pct: 63, resetsAt: inMs(2 * DAY) } });
+});

@@ -28,11 +28,12 @@ export type WeekMemoWriteResult = "written" | "unchanged" | "skipped" | "failed"
 export interface WeekMemoWriteGate {
   /** 바깥 쓰기(PATCH) 바로 앞에서 부른다(사이에 await 없이). false면 쓰지 않는다. true면 실제 쓰기 기록이 시작된다. */
   begin: () => boolean;
-  /** 이 프로세스가 마지막으로 실제 쓰기를 보낸 메모 글자(없으면 null) — 같은 확인 시각의 다른 값 메모가 자기 것인지 가릴 때. */
-  own: string | null;
+  /** 이 메모가 이 프로세스가 (지금 확인 시각에서) 바깥 쓰기를 보낸 적 있는 것인지 — 같은 확인 시각의 다른 값 메모가 자기 것인지 가릴 때. */
+  isOwn: (stored: WeekReading) => boolean;
 }
 
-export type WeekMemoWrite = (r: WeekReading, gate: WeekMemoWriteGate) => Promise<WeekMemoWriteResult>;
+/** 쓰기 함수. boolean도 받는다(true = written, false = failed) — 지시의 (r) => Promise<boolean> 콜백 그대로. */
+export type WeekMemoWrite = (r: WeekReading, gate: WeekMemoWriteGate) => Promise<WeekMemoWriteResult | boolean>;
 
 type WriteRecord = { reading: WeekReading; ok: boolean | null };
 type Job = {
@@ -52,8 +53,13 @@ let gen = 0;
 let cur: { t: number; key: string } | null = null;
 /** cur.t 안에서 값별 끝난 시도 수(written·failed). */
 let attempts = new Map<string, number>();
-/** 마지막 실제 쓰기(바깥 호출을 보낸 것)와 그 결과(null = 진행 중). */
+/** 마지막 실제 쓰기(바깥 호출을 보낸 것)와 그 결과(null = 진행 중) — skip=same·reused 판단용(lastIssued·lastOk). */
 let lastWrite: WriteRecord | null = null;
+/**
+ * cur.t에서 이 프로세스가 바깥 쓰기를 보낸 적 있는 메모 글자들(성공·실패·진행 중 모두 — 실패 응답이어도 실제로는 반영됐을 수 있음).
+ * 마지막 시도(lastWrite)와 따로 둔다: X 성공 → Y 실패여도 허브에 남은 X를 자기 메모로 알아봐 Y를 다시 쓸 수 있게.
+ */
+let sentMemos = new Set<string>();
 let active: Job | null = null;
 let pending: Job | null = null;
 let running = false;
@@ -96,6 +102,21 @@ async function pump(): Promise<void> {
   }
 }
 
+/** 바깥 쓰기를 보낸 순간: 마지막 실제 쓰기 기록(결과 대기)을 남기고, 지금 확인 시각이면 '보낸 메모' 목록에 더한다. */
+function markSent(job: Job): void {
+  job.rec = { reading: job.r, ok: null };
+  lastWrite = job.rec;
+  if (cur?.t === job.t) sentMemos.add(weekMemo(job.r));
+}
+
+/**
+ * stored(허브 등에서 읽은 메모)가 이 프로세스가 지금 확인 시각에서 바깥 쓰기를 보낸 메모인지(글자 비교, weekMemo로 맞춤).
+ * 같은 확인 시각의 다른 값 메모를 덮어도 되는지 가릴 때 쓴다 — 자기 메모면 나중 값으로 바꾸고, 아니면(엔진 등 외부) 보존.
+ */
+export function isOwnWeekMemo(stored: WeekReading): boolean {
+  return sentMemos.has(weekMemo(stored));
+}
+
 async function runJob(job: Job): Promise<WeekMemoSyncOutcome> {
   const isLatest = () => job.gen === gen && cur !== null && cur.t === job.t && cur.key === job.key;
   if (!isLatest()) return "stale";
@@ -103,16 +124,17 @@ async function runJob(job: Job): Promise<WeekMemoSyncOutcome> {
     begin: () => {
       if (job.refused) return false;
       if (!isLatest()) { job.refused = true; return false; }
-      if (!job.rec) { job.rec = { reading: job.r, ok: null }; lastWrite = job.rec; }
+      if (!job.rec) markSent(job);
       return true;
     },
-    own: lastWrite ? weekMemo(lastWrite.reading) : null,
+    isOwn: isOwnWeekMemo,
   };
   let res: unknown;
   try { res = await job.write(job.r, gate); } catch { res = "failed"; }
   if (job.refused) return "stale";
-  const out: WeekMemoSyncOutcome = res === "written" ? "written" : res === "unchanged" || res === "skipped" ? "skipped" : "failed";
-  if (out === "written" && !job.rec && job.gen === gen) { job.rec = { reading: job.r, ok: null }; lastWrite = job.rec; } // begin을 부르지 않은 쓰기 함수
+  const out: WeekMemoSyncOutcome = res === "written" || res === true ? "written" : res === "unchanged" || res === "skipped" ? "skipped" : "failed";
+  // begin을 부르지 않은 쓰기 함수(boolean 콜백 등): written이면 바깥 쓰기를 했다고 본다(실패는 바깥 호출 전 실패와 가릴 수 없어 기록하지 않음).
+  if (out === "written" && !job.rec && job.gen === gen) markSent(job);
   if (job.rec) job.rec.ok = out === "written"; // 바깥 호출을 보낸 뒤 skipped를 주면 모름 → 실패 쪽
   if ((out === "written" || out === "failed") && job.gen === gen && cur?.t === job.t) attempts.set(job.key, (attempts.get(job.key) ?? 0) + 1);
   return out;
@@ -132,7 +154,7 @@ export async function syncWeekMemo(r: WeekReading, write: WeekMemoWrite, opts: {
   if (!Number.isFinite(t) || !Number.isFinite(Date.parse(r.resetsAt)) || !Number.isFinite(Number(r.pct))) return "failed";
   const key = keyOf(r);
   if (cur && t < cur.t) return afterIdle("stale");
-  if (!cur || t > cur.t) { cur = { t, key }; attempts = new Map(); } else cur = { t, key }; // 같은 시각: 나중 값 채택
+  if (!cur || t > cur.t) { cur = { t, key }; attempts = new Map(); sentMemos = new Set(); } else cur = { t, key }; // 같은 시각: 나중 값 채택
   if (pending && !(pending.t === t && pending.key === key)) cancelPending();
   if (opts.skip === "newer") return afterIdle("skipped");
   const same = findJob(t, key);
@@ -154,5 +176,6 @@ export function resetWeekMemoSyncForTest(): void {
   cur = null;
   attempts = new Map();
   lastWrite = null;
+  sentMemos = new Set();
   active = null;
 }
