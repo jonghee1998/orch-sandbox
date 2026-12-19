@@ -15,6 +15,8 @@ export function renderPage({ title = "시험장", sub = "오늘 할 일", todo =
   .updated { margin: 4px 0 0; font-size: 12px; color: #fff; opacity: .7; }
   main { padding: 16px; display: grid; gap: 12px; }
   .card { background: #fff; border-radius: 12px; padding: 14px; box-shadow: 0 1px 2px rgba(0,0,0,.08); }
+  .week-title { margin: 0 0 8px; font-size: 16px; }
+  .week-line { margin: 4px 0 0; font-size: 14px; }
   .bar { font-family: ui-monospace, monospace; letter-spacing: 1px; }
   select { height: 40px; padding: 0 10px; border-radius: 8px; border: 1px solid #c9ccd1; -webkit-appearance: none; appearance: none; background: #fff; font-size: 16px; }
 </style></head><body>
@@ -22,6 +24,12 @@ export function renderPage({ title = "시험장", sub = "오늘 할 일", todo =
 </header>
 <main>
   <section class="card" data-testid="todo">${esc(badge("할 일", todo))}</section>
+  <section class="card" data-testid="week">
+    <h2 class="week-title">이번 주 요약</h2>
+    <p class="week-line">끝낸 일 12개</p>
+    <p class="week-line">남은 일 3개</p>
+    <p class="week-line">가장 오래 걸린 일: 화면 검사 6분</p>
+  </section>
   <section class="card"><div class="bar" data-testid="progress">${esc(progressBar(pct))}</div></section>
   <section class="card"><label>보기 <select data-testid="view"><option>오늘</option><option>이번 주</option></select></label></section>
 </main></body></html>`;
