@@ -699,7 +699,7 @@ for (const ticks of [0, 1]) {
   });
 }
 
-test("2.104.6 POST claude-cap 순서 B→A·A→B: 어느 쪽이 먼저 시작돼도 더 새 쓰기가 끝나기 전 cap 저장·깨우기 0회", async () => {
+test("2.104.6 POST claude-cap 순서 B→A: 더 새 쓰기가 먼저 진행 중이면 끝나기 전 cap 저장·깨우기 0회", async () => {
   const reset = inMs(2 * DAY);
   // B→A: 더 새 쓰기 B 가 먼저 진행 중, 그 뒤 POST(낡은 A)
   await withRoute({}, ENV_LIVE, async ({ post, calls, opts }) => {
@@ -713,24 +713,48 @@ test("2.104.6 POST claude-cap 순서 B→A·A→B: 어느 쪽이 먼저 시작�
     assert.equal((await postP).status, 200);
     assert.ok(hubCapWrites(calls).length >= 1 && dispatchCalls(calls).length >= 1);
   }, { live: { pct: 63, resetsAt: reset } });
-  // A→B: POST 가 자기 쓰기(A)를 시작해 둔 뒤 더 새 값 B 가 등록됨
-  await withRoute({}, ENV_LIVE, async ({ post, calls, opts }) => {
-    const a = (await claudeLive(process.env)) as { checkedAt: string };
-    const hold = deferred();
-    opts.holdMemoWrites = { gate: hold.gate };
-    const postP = post({ action: "claude-cap", value: 70 });
-    await waitFor(() => hubMemoLabelWrites(calls).length > 0); // POST 자신의 메모 쓰기가 허브에 닿아 지연 중
-    const p2 = syncWeekMemo({ pct: 64, resetsAt: reset, checkedAt: new Date(Date.parse(a.checkedAt) + 1000).toISOString() }, (x, ctx) => writeWeekMemo(x, process.env, undefined, ctx));
-    await settle();
-    assert.equal(hubCapWrites(calls).length + dispatchCalls(calls).length, 0);
-    hold.release();
-    await p2;
-    const r = await postP;
-    assert.equal(r.status, 200);
-    assert.ok(["written", "skipped"].includes((await capBody(r)).memo));
-    assert.ok(hubCapWrites(calls).length >= 1 && dispatchCalls(calls).length >= 1);
-  }, { live: { pct: 63, resetsAt: reset } });
 });
+
+// POST A 시작 → GET B 등록 → A 끝 → B 지연: A 와 B 는 서로 다른 게이트. A 만 풀어도 B 가 끝나기 전엔 cap 저장·깨우기 0회.
+for (const fail of [false, true]) {
+  test(`2.104.6 POST claude-cap A→B: A 해제 뒤에도 B 쓰기가 끝나기 전 cap 저장·깨우기 0회 — B 쓰기 ${fail ? "500 실패" : "성공"}`, async () => {
+    const reset = inMs(2 * DAY);
+    // 허브 메모 라벨이 이미 있어야 PATCH 한 번으로 끝난다(404 → POST 로 두 번째 호출이 생기지 않음)
+    const old = weekMemo({ pct: 10, resetsAt: reset, checkedAt: inMs(-3600_000) });
+    await withRoute({ [HUB_REPO]: { [WEEKLY_MEMO_LABEL]: old } }, ENV_LIVE, async ({ post, calls, labels, opts }) => {
+      const a = (await claudeLive(process.env)) as { checkedAt: string };
+      const gateA = deferred();
+      opts.holdMemoWrites = { gate: gateA.gate };
+      const postP = post({ action: "claude-cap", value: 70 });
+      await waitFor(() => hubMemoLabelWrites(calls).length > 0); // POST 자신의 메모 쓰기(A)가 허브에 닿아 지연 중
+      let done = false;
+      void postP.then(() => { done = true; });
+      // GET B 등록: 더 새 확인 시각. 이 쓰기는 별도 게이트(gateB)에서 지연된다 — A 의 요청은 이미 gateA 를 잡고 있다.
+      const gateB = { ...deferred(), fail };
+      opts.holdMemoWrites = gateB;
+      const B = { pct: 64, resetsAt: reset, checkedAt: new Date(Date.parse(a.checkedAt) + 1000).toISOString() };
+      const p2 = syncWeekMemo(B, (x, ctx) => writeWeekMemo(x, process.env, undefined, ctx));
+      await settle();
+      assert.equal(hubCapWrites(calls).length + dispatchCalls(calls).length, 0, "A 가 끝나기 전 0회");
+      const writesBeforeB = hubMemoLabelWrites(calls).length;
+      gateA.release(); // A 만 푼다
+      await waitFor(() => hubMemoLabelWrites(calls).length > writesBeforeB); // B 의 쓰기가 허브에 닿아 gateB 에서 지연 중
+      await settle();
+      assert.equal(hubCapWrites(calls).length, 0, "A 끝난 뒤에도 B 가 끝나기 전 허브 cap 쓰기 0회");
+      assert.equal(dispatchCalls(calls).length, 0, "A 끝난 뒤에도 B 가 끝나기 전 dispatches 0회");
+      assert.equal(done, false, "B 가 끝나기 전 POST 는 끝나지 않음");
+      gateB.release();
+      await p2;
+      const r = await postP;
+      assert.equal(r.status, 200);
+      assert.ok(hubCapWrites(calls).length >= 1);
+      assert.ok(dispatchCalls(calls).length >= 1);
+      const j = await capBody(r);
+      assert.equal(labels[HUB_REPO][WEEKLY_CAP_LABEL], j.stored);
+      assert.ok(["written", "skipped"].includes(j.memo));
+    }, { live: { pct: 63, resetsAt: reset } });
+  });
+}
 
 // 2.104.0 재발 방지: AI ON/OFF 맨 위 주간 잠금 두 줄(사용자가 정한 문구 12-18).
 test("2.104.0 weeklyLockLines: 현상태 문구 두 가지만, '지금:·넘으면:·풀림:' 없음", () => {
