@@ -70,6 +70,11 @@ export function awaitWeekMemoIdle(): Promise<void> {
   return new Promise<void>((res) => { idleWaiters.push(res); });
 }
 
+/** 지금 실행 중이거나 한 칸에 대기 중인 쓰기가 있는가(동기). 기다림이 끝난 직후 새 쓰기가 들어왔는지 다시 볼 때 쓴다. */
+export function weekMemoBusy(): boolean {
+  return running !== null || next !== null;
+}
+
 function flushIdle(): void {
   const ws = idleWaiters;
   idleWaiters = [];
