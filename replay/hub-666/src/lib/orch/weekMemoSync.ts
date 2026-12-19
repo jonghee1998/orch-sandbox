@@ -5,7 +5,7 @@
 //     라벨 PATCH 는 취소할 수 없으니 한 번에 하나씩 쓰고, 새 값이 등록되면 칸에서 기다리던 낡은 예약은 쓰지 않고 'stale'.
 //   - 최신 등록 = 가장 새 checkedAt, 같은 checkedAt 이면 나중에 등록된 값. 최신이 아닌 쓰기는 실제 쓰기 직전(begin)에 멈춘다.
 //   - '실제 쓰기' = 되돌릴 수 없는 바깥 호출(PATCH·POST)을 보낸 순간부터. 다시 읽기만 한 것·생략한 것은
-//     성공(done)도 쓰기 기록(lastWrite)도 아니고 시도 횟수에도 넣지 않는다.
+//     성공(done)도 쓰기 기록(lastWrite)도 아니고 시도 횟수에도 넣지 않는다(실제 쓰기 전 실패도 횟수를 되돌린다).
 //   - 생략(skipped)은 성공이 아니다. skip="newer"(더 새 허브 메모)는 절대 덮어쓰지 않는다.
 //     skip="same" 은 이 프로세스가 실제로 쓴 적이 없거나 마지막 실제 쓰기가 같은 값으로 성공했을 때만 생략한다.
 //   보장 범위: 이 프로세스 안의 순서만 지킨다. 엔진·다른 서버 인스턴스의 쓰기와는 원자적이지 않다 — 쓰기 직전 다시
@@ -111,6 +111,9 @@ async function runJob(j: Job): Promise<void> {
     if (v && j.rec) v.doneRec = j.rec;
     j.resolve("written");
   } else if (res === "failed") {
+    // 실제 쓰기(begin) 전에 실패(다시 읽기 실패·시간 초과·토큰 없음·begin 전 throw)면 바깥 쓰기를 안 보냈으니
+    // 시도 횟수를 되돌린다 — 허브가 회복되면 같은 checkedAt 으로 다시 쓸 수 있게. 실제 쓰기를 시작한 실패만 상한에 센다.
+    if (!j.rec) uncount(j);
     j.resolve("failed");
   } else {
     // 실제로 쓰지 않음: 시도 횟수를 되돌리고, 최신이 아니라서 안 쓴 것이면 stale.

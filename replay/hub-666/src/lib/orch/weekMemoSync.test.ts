@@ -501,9 +501,12 @@ test("writeWeekMemo: 재조회 500·시간 초과 → 쓰기 0회 'failed', 쓰�
   }
 });
 
-test("writeWeekMemo: 재조회가 같은 값이면 쓰지 않고 성공(done)으로 치지 않음", async () => {
-  const { h, f } = fakeHub(weekMemo(rd(60, -10)));
-  const r = rd(60.04, -5); // 메모는 0.1 단위라 같은 값
+test("writeWeekMemo: 재조회가 같은 값·같은 확인 시각이면 'unchanged'로 쓰지 않고 성공(done)으로 치지 않음", async () => {
+  const r = rd(60.04, -5); // 메모는 0.1 단위라 60 과 같은 값
+  const { h, f } = fakeHub(weekMemo({ ...r, pct: 60 })); // 확인 시각까지 같은 메모
+  assert.equal(await writeWeekMemo(r, ENV, f), "unchanged");
+  assert.equal(writes(h), 0);
+  h.calls.length = 0;
   assert.equal(await go(r, f), "skipped");
   assert.equal(writes(h), 0);
   const snap = weekMemoSyncSnapshotForTest();
@@ -512,6 +515,64 @@ test("writeWeekMemo: 재조회가 같은 값이면 쓰지 않고 성공(done)으
   const gets = h.calls.length;
   assert.equal(await go(r, f), "skipped", "'reused' 가 아님");
   assert.equal(h.calls.length, gets + 1, "다시 확인함");
+});
+
+test("writeWeekMemo: 재조회가 같은 값이지만 더 오래된 확인 시각이면 확인 시각을 새로 써서 'written'", async () => {
+  // 다른 저장소에 더 새 다른 값이 있을 수 있으니(엔진은 가장 새 확인 시각을 고른다) 오래된 같은 값은 확인 시각을 갱신해야 한다.
+  for (const pct of [60, 60.04, 40]) {
+    resetWeekMemoSyncForTest();
+    const old = weekMemo(rd(pct, -60));
+    const { h, f } = fakeHub(old);
+    const r = rd(pct, -5);
+    assert.equal(await go(r, f), "written", `${pct}`);
+    assert.deepEqual(h.calls.map((c) => c.method), ["GET", "PATCH"], `${pct}: 쓰기 1회`);
+    assert.equal(h.memo, weekMemo(r), `${pct}: 새 확인 시각으로`);
+    assert.equal(await go(r, f), "reused", `${pct}: 성공 뒤 같은 값은 재사용`);
+  }
+});
+
+test("guarded 쓰기가 실제 쓰기 전에 실패(재조회 500·시간 초과·토큰 없음·begin 전 throw)하면 시도 횟수를 되돌려 3번 넘게 다시 시도", async () => {
+  const kinds = ["500", "hang", "token", "throw"] as const;
+  for (const kind of kinds) {
+    resetWeekMemoSyncForTest();
+    const old = weekMemo(rd(50, -30));
+    const { h, f } = fakeHub(old);
+    const r = rd(60, -5);
+    const failing = (x: WeekReading, ctx: { begin: () => boolean }) => {
+      if (kind === "throw") return Promise.reject(new Error("before begin"));
+      if (kind === "token") return writeWeekMemo(x, {}, f, { begin: ctx.begin });
+      return writeWeekMemo(x, ENV, f, { begin: ctx.begin, timeoutMs: 20 });
+    };
+    if (kind === "500" || kind === "hang") h.get = kind;
+    for (let i = 0; i < WEEK_MEMO_MAX_ATTEMPTS + 2; i++) {
+      assert.equal(await syncWeekMemo(r, failing, { guarded: true }), "failed", `${kind} ${i + 1}번째`);
+      assert.deepEqual(weekMemoSyncSnapshotForTest().attempts, { [weekMemoKeyForTest(r)]: 0 }, `${kind}: 실제 쓰기 전 실패는 시도 횟수에 안 셈`);
+    }
+    assert.equal(writes(h), 0, `${kind}: PATCH·POST 0회`);
+    assert.equal(weekMemoSyncSnapshotForTest().lastWrite, null, `${kind}: 쓰기 기록 그대로`);
+    // 겹침: 실패할 재조회가 진행 중일 때 같은 값이 오면 합류(바깥 호출 1번)
+    if (kind === "500") {
+      const n = h.calls.length;
+      const both = await Promise.all([syncWeekMemo(r, failing, { guarded: true }), syncWeekMemo(r, failing, { guarded: true })]);
+      assert.deepEqual(both, ["failed", "failed"]);
+      assert.equal(h.calls.length, n + 1, "진행 중 재조회에 합류");
+    }
+    h.get = "ok"; // 허브 회복 → 같은 checkedAt 으로 다시 써짐
+    assert.equal(await go(r, f), "written", `${kind}: 회복 뒤 다시 씀`);
+    assert.equal(h.memo, weekMemo(r));
+    assert.deepEqual(weekMemoSyncSnapshotForTest().attempts, { [weekMemoKeyForTest(r)]: 1 });
+  }
+});
+
+test("guarded 쓰기가 PATCH를 보낸 뒤 실패하면 시도 횟수에 세어 4번째는 write 0회 'failed'", async () => {
+  const { h, f } = fakeHub(undefined);
+  h.post = ["500", "500", "500"]; // PATCH 404 → POST 500
+  const r = rd(60, -5);
+  for (let i = 0; i < WEEK_MEMO_MAX_ATTEMPTS; i++) assert.equal(await go(r, f), "failed", `${i + 1}번째`);
+  const n = h.calls.length;
+  assert.equal(await go(r, f), "failed", "4번째");
+  assert.equal(h.calls.length, n, "4번째는 바깥 호출 0회");
+  assert.deepEqual(weekMemoSyncSnapshotForTest().attempts, { [weekMemoKeyForTest(r)]: 3 });
 });
 
 test("쓰기 직전 재조회에서 더 새 허브 값 → 'skipped', done 아님·쓰기 기록·시도 횟수 그대로, 같은 값 다시 요청도 보존", async () => {

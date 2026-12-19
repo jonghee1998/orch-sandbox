@@ -70,15 +70,18 @@ function liveWeekReading(live: ClaudeLiveView | null): WeekReading | null {
 
 /**
  * 실시간 값을 허브 메모에 맞출지(2.104.6). null = 유효한 실시간 값 없음. skip 없음 = 써야 함,
- * "newer" = 읽어 둔 가장 새 메모가 실시간보다 같거나 늦은 시각(값이 같아도 먼저 newer — 엔진이 쓴 더 새 값을 덮지 않음),
- * "same" = 실시간이 더 새롭지만 메모와 같은 값(pct·초기화 시각).
+ * 판정 순서: ① 메모가 실시간보다 늦은 시각이면 값이 같아도 "newer"(엔진이 쓴 더 새 값을 덮지 않음)
+ * ② 값(pct 0.1 단위·초기화 시각)이 같으면 "same"(같은 시각 포함) ③ 같은 시각에 값이 다르면 "newer" ④ 실시간이 더 새롭고 다르면 써야 함.
  */
 function liveMemoDecision(liveReading: WeekReading | null, readings: WeekReading[]): { reading: WeekReading; skip?: "same" | "newer" } | null {
   if (!liveReading || !pickWeekReading([liveReading])) return null;
   const best = pickWeekReading(readings);
   if (!best) return { reading: liveReading };
-  if (Date.parse(liveReading.checkedAt) <= Date.parse(best.checkedAt)) return { reading: liveReading, skip: "newer" };
-  if (liveReading.pct === best.pct && Date.parse(liveReading.resetsAt) === Date.parse(best.resetsAt)) return { reading: liveReading, skip: "same" };
+  const liveAt = Date.parse(liveReading.checkedAt), bestAt = Date.parse(best.checkedAt);
+  if (bestAt > liveAt) return { reading: liveReading, skip: "newer" };
+  const pct01 = (p: number) => Math.round(Number(p) * 10) / 10; // 메모(weekMemo)와 같은 0.1 단위
+  if (pct01(liveReading.pct) === pct01(best.pct) && Date.parse(liveReading.resetsAt) === Date.parse(best.resetsAt)) return { reading: liveReading, skip: "same" };
+  if (bestAt === liveAt) return { reading: liveReading, skip: "newer" };
   return { reading: liveReading };
 }
 

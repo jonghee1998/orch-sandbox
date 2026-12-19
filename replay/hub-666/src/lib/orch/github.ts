@@ -529,7 +529,7 @@ async function readHubWeekMemo(f: Fetch, token: string, signal: AbortSignal): Pr
  * 상황판 실시간 확인 값을 허브 메모에 남긴다(엔진이 같은 값으로 판정하게).
  *   failed   : 쓰기 토큰 없음(호출 0회)·다시 읽기 확인 불능·PATCH/POST 실패·시간 초과
  *   skipped  : 다시 읽은 허브 메모가 더 새(유효한) 값 — 엔진이 쓴 값을 보존. 또는 opts.begin() 이 false(더 새 값이 등록됨)
- *   unchanged: 다시 읽은 허브 메모가 이미 같은 값(pct·초기화 시각)
+ *   unchanged: 다시 읽은 허브 메모가 이미 같은 값·같은 확인 시각(쓸 글자가 그대로)
  *   written  : PATCH(없으면 POST) 성공
  * 다시 읽기·PATCH·POST 는 각각 timeoutMs(기본 8초) 뒤 중단한다. 다시 읽은 뒤 PATCH 사이에 남이 쓴 값은 막지 못한다(원자적 아님).
  */
@@ -551,8 +551,10 @@ export async function writeWeekMemo(
   try { hub = await timed((s) => readHubWeekMemo(f, token, s)); } catch { return "failed"; }
   if (hub && pickWeekReading([hub])) {
     if (Date.parse(hub.checkedAt) > Date.parse(r.checkedAt)) return "skipped";
+    // 확인 시각까지 같을 때만 unchanged. 값만 같고 확인 시각이 오래됐으면 다시 쓴다 — 다른 저장소에 그보다 새 다른 값이
+    // 있으면 엔진은 그쪽(가장 새 확인 시각)을 고르기 때문(호출자가 쓰기가 필요하다고 정한 경우다).
     const want = parseWeekMemo(weekMemo(r));
-    if (want && want.pct === hub.pct && want.resetsAt === hub.resetsAt) return "unchanged";
+    if (want && want.pct === hub.pct && want.resetsAt === hub.resetsAt && want.checkedAt === hub.checkedAt) return "unchanged";
   }
   if (opts.begin && !opts.begin()) return "skipped";
   const description = weekMemo(r);
