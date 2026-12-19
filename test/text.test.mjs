@@ -1,6 +1,28 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { wordCount, charCount, topWords } from "../src/text.mjs";
+import { wordCount, charCount, topWords, squashSpaces } from "../src/text.mjs";
+
+test("squashSpaces non-string", () => {
+  assert.equal(squashSpaces(null), null);
+  assert.equal(squashSpaces(undefined), null);
+  assert.equal(squashSpaces(123), null);
+});
+
+test("squashSpaces empty and whitespace-only", () => {
+  assert.equal(squashSpaces(""), "");
+  assert.equal(squashSpaces("   "), "");
+  assert.equal(squashSpaces(" \t\n "), "");
+});
+
+test("squashSpaces tabs and newlines", () => {
+  assert.equal(squashSpaces("\ta\t\tb\n\nc \n"), "a b c");
+  assert.equal(squashSpaces("a \t\n b"), "a b");
+});
+
+test("squashSpaces already clean", () => {
+  assert.equal(squashSpaces("a b c"), "a b c");
+  assert.equal(squashSpaces(squashSpaces("  a   b ")), "a b");
+});
 
 test("wordCount", () => {
   assert.equal(wordCount(""), 0);
