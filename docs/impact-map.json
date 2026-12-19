@@ -1,0 +1,17 @@
+{
+  "lightTestPaths": [
+    "canary/**",
+    "src/ui/**",
+    "test/ui-*.test.mjs",
+    "docs/**",
+    "*.md"
+  ],
+  "dataPaths": [
+    "src/data/**",
+    "test-data/**"
+  ],
+  "lightMode": "data-only",
+  "heavyTestPaths": [
+    "test-data/**"
+  ]
+}
