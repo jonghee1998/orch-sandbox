@@ -96,7 +96,9 @@ type LiveOpt = { live?: { pct: number; resetsAt: string }; fail?: boolean };
  * 2.104.6 메모 실패 흉내(참조로 넘겨 테스트 중간에 바꿀 수 있음): failMemoWrites=N 이면 허브 메모 라벨 PATCH·POST 처음 N번 500,
  * failMemoReads 면 모든 저장소의 메모 라벨 GET 500, failMemoReadCount=N 이면 메모 라벨 GET 처음 N번만 500.
  */
-type MemoOpt = { failMemoWrites?: number; failMemoReads?: boolean; failMemoReadCount?: number };
+type MemoOpt = { failMemoWrites?: number; failMemoReads?: boolean; failMemoReadCount?: number; hangMemoReads?: number };
+// hangMemoReads=N: 허브 메모 라벨 GET 처음 N번은 응답하지 않는다 — signal 이 있으면 중단될 때 AbortError,
+// 없으면(라우트 첫 읽기) 잠시 뒤 fetch 시간 초과(TimeoutError)로 끝난다.
 
 function fakeGitHub(labels: Record<string, Record<string, string>>, liveOpt: LiveOpt = {}, memoOpt: MemoOpt = {}) {
   const calls: Call[] = [];
@@ -121,6 +123,14 @@ function fakeGitHub(labels: Record<string, Record<string, string>>, liveOpt: Liv
     const lm = /^\/labels\/(.+)$/.exec(rest);
     if (lm) {
       const name = decodeURIComponent(lm[1]);
+      if (name === WEEKLY_MEMO_LABEL && method === "GET" && repo === HUB_REPO && memoOpt.hangMemoReads! > 0) {
+        memoOpt.hangMemoReads!--;
+        await new Promise<never>((_, rej) => {
+          const sig = init?.signal;
+          if (sig) sig.addEventListener("abort", () => rej(new DOMException("aborted", "AbortError")));
+          else setTimeout(() => rej(new DOMException("The operation timed out.", "TimeoutError")), 20);
+        });
+      }
       if (name === WEEKLY_MEMO_LABEL && method === "GET" && (memoOpt.failMemoReads || memoOpt.failMemoReadCount! > 0)) {
         if (!memoOpt.failMemoReads) memoOpt.failMemoReadCount!--;
         return json(500, {});
@@ -466,6 +476,24 @@ test("2.104.6 GET: 허브 첫 읽기가 500이어도 더 새 허브 값을 덮�
       assert.equal(calls.filter((c) => c.method === "GET" && c.path === MEMO_PATH).length, 2, "라우트 읽기 1 + 쓰기 직전 재조회 1");
     }, { live: { pct: 63, resetsAt: inMs(2 * DAY) } }, memoOpt);
   }
+});
+
+test("2.104.6 GET: 허브 첫 읽기가 시간 초과여도 재조회에서 더 새 엔진 메모를 보면 PATCH·POST 0회, 메모 그대로", async () => {
+  await withRoute({ [HUB_REPO]: {} }, ENV_LIVE, async ({ get, calls, labels, opts }) => {
+    const live = await fillLive();
+    const C = weekMemo({ pct: 80, resetsAt: live.resetsAt, checkedAt: later(live, 60_000) });
+    labels[HUB_REPO][WEEKLY_MEMO_LABEL] = C; // 엔진이 더 새 값을 기록해 둠
+    const r = await get();
+    assert.equal(opts.hangMemoReads, 0, "첫 읽기가 시간 초과로 끝남");
+    assert.equal(r.weeklyLock.reading?.checkedAt, live.checkedAt, "메모를 못 읽어 화면은 실시간 값");
+    assert.equal(r.weeklyLock.locked, true);
+    assert.equal(calls.filter((c) => c.method === "GET" && c.path === MEMO_PATH).length, 2, "라우트 읽기 1 + 쓰기 직전 재조회 1");
+    assert.equal(hubMemoWrites(calls).length, 0, "PATCH·POST 0회");
+    assert.equal(labels[HUB_REPO][WEEKLY_MEMO_LABEL], C);
+    await get(); // 같은 캐시 값으로 다시 와도 더 새 C 를 덮지 않음
+    assert.equal(hubMemoWrites(calls).length, 0);
+    assert.equal(labels[HUB_REPO][WEEKLY_MEMO_LABEL], C);
+  }, { live: { pct: 63, resetsAt: inMs(2 * DAY) } }, { hangMemoReads: 1 });
 });
 
 test("2.104.6 GET: 낡은 주간 캐시여도 쓰기 직전 재조회로 더 새 허브 값을 지킴", async () => {

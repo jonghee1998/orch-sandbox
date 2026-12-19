@@ -105,7 +105,9 @@ async function runJob(j: Job): Promise<void> {
   if (j.sent && lastSent === j && j.gen === gen) lastOk = res === "written";
   const own = j.gen === gen && j.t === cur && vals.get(j.key) === j.val;
   let out: WeekMemoSyncOutcome;
-  if (res === "written") { out = "written"; if (own) j.val.done = true; }
+  // 시도 횟수: 실제로 시도한 것(성공·보낸 뒤 실패·보내기 전 실패)은 모두 센다 — 같은 시각에 A·B를 번갈아 성공시켜도
+  // 값마다 첫 시도 포함 최대 3번. 생략(newer·unchanged)·취소(stale)는 세지 않는다.
+  if (res === "written") { out = "written"; j.val.attempts++; if (own) j.val.done = true; }
   else if (res === "failed" || res === "unknown") { out = "failed"; j.val.attempts++; }
   else if (res === "cancelled") out = "stale";
   else out = "skipped"; // newer·unchanged: 실제로 안 썼으니 done·쓰기 기록·시도 횟수 그대로
@@ -144,11 +146,14 @@ export async function syncWeekMemo(r: WeekReading, write: WeekMemoWrite | ((r: W
   const key = keyOf(r);
   latestKey = key;
   if (opts.skip === "newer") { await awaitWeekMemoIdle(); return "skipped"; }
-  if (opts.skip === "same" && (!lastIssued || (lastOk === true && sameValue(lastIssued, r)))) { await awaitWeekMemoIdle(); return "skipped"; }
   let v = vals.get(key);
+  // 같은 값의 쓰기가 예약 중이거나 진행 중(재조회 단계 포함 — 아직 lastIssued 가 없을 수 있음)이면 skip="same"이어도 합류한다.
+  // 그 쓰기가 허브를 이 값으로 바꾸는 중이므로, 생략(skipped)하면 실제 결과(written·failed)를 숨기게 된다.
+  const active = v?.job && (v.job.state === "queued" || v.job.state === "running") ? v.job : null;
+  if (active) return active.promise;
+  if (opts.skip === "same" && (!lastIssued || (lastOk === true && sameValue(lastIssued, r)))) { await awaitWeekMemoIdle(); return "skipped"; }
   if (!v) { v = { attempts: 0, done: false, job: null }; vals.set(key, v); }
   if (v.done) return "reused";
-  if (v.job && (v.job.state === "queued" || v.job.state === "running")) return v.job.promise;
   if (v.attempts >= WEEK_MEMO_MAX_ATTEMPTS) return "failed";
   let resolve!: (o: WeekMemoSyncOutcome) => void;
   const promise = new Promise<WeekMemoSyncOutcome>((res) => { resolve = res; });

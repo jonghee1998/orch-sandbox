@@ -87,7 +87,7 @@ test("더 새 checkedAt이면 시도 횟수를 새로 시작", async () => {
   const b = rd(61, 1); // 같은 값, 더 새 확인 시각
   assert.equal(await syncWeekMemo(b, w.write), "written");
   assert.equal(w.calls.length, 4);
-  assert.deepEqual(weekMemoSyncSnapshotForTest().vals, { [keyOf(b)]: { attempts: 0, done: true } }, "새 시각은 횟수를 모두 초기화");
+  assert.deepEqual(weekMemoSyncSnapshotForTest().vals, { [keyOf(b)]: { attempts: 1, done: true } }, "새 시각은 횟수를 모두 초기화(새 시각의 성공 1회만 셈)");
 });
 
 test("동시 두 호출(같은 checkedAt) write 1회, 둘 다 written", async () => {
@@ -279,7 +279,7 @@ test("A 진행 → B 대기 → C 등록: A 성공·실패 각각 B는 취소되
     assert.deepEqual(w.calls, [A, C], "B는 write 없음");
     assert.deepEqual(w.st.last, C);
     const s = weekMemoSyncSnapshotForTest();
-    assert.deepEqual(s.vals, { [keyOf(C)]: { attempts: 0, done: true } }, "B 취소는 횟수에 안 셈, A 결과는 C 상태를 안 건드림");
+    assert.deepEqual(s.vals, { [keyOf(C)]: { attempts: 1, done: true } }, "B 취소는 횟수에 안 셈(B 항목 없음), C 는 자기 성공 1회, A 결과는 C 상태를 안 건드림");
     assert.deepEqual(s.lastIssued, C);
     assert.equal(s.lastOk, true);
     assert.equal(await syncWeekMemo(B, w.write), "stale");
@@ -318,7 +318,7 @@ test("같은 확인 시각 다른 값: 진행 중·성공 후·실패 후 × 두
     assert.equal(await syncWeekMemo(Y, w3.write), "written");
     const s = weekMemoSyncSnapshotForTest();
     assert.equal(s.vals[keyOf(X)].attempts, 1);
-    assert.deepEqual(s.vals[keyOf(Y)], { attempts: 0, done: true }, "횟수 공유 없음");
+    assert.deepEqual(s.vals[keyOf(Y)], { attempts: 1, done: true }, "횟수 공유 없음(Y 는 자기 성공 1회만)");
     assert.equal(s.latestKey, keyOf(Y));
     assert.deepEqual(w3.st.last, Y);
   }
@@ -339,6 +339,43 @@ test("같은 확인 시각 값별 시도 횟수: A 3회 실패 → B 시도 → 
     const newer = { ...X, checkedAt: rd(0, 1).checkedAt };
     assert.equal(await syncWeekMemo(newer, w.write), "failed");
     assert.equal(w.calls.length, 6, "더 새 checkedAt 은 횟수 초기화");
+  }
+});
+
+test("같은 확인 시각 A·B를 번갈아 성공시켜도 값마다 실제 쓰기는 첫 시도 포함 최대 3번(두 순서)", async () => {
+  const A = rd(61, 0), B = rd(62, 0);
+  for (const [X, Y] of [[A, B], [B, A]]) {
+    resetWeekMemoSyncForTest();
+    const w = writer();
+    const outs: WeekMemoSyncOutcome[] = [];
+    for (let i = 0; i < 4; i++) { outs.push(await syncWeekMemo(X, w.write)); outs.push(await syncWeekMemo(Y, w.write)); }
+    assert.deepEqual(outs, ["written", "written", "written", "written", "written", "written", "failed", "reused"], "X 4번째는 상한, Y 는 마지막 성공이 그대로라 reused");
+    assert.equal(w.calls.filter((r) => r === X).length, 3, "성공도 시도 횟수에 셈");
+    assert.equal(w.calls.filter((r) => r === Y).length, 3);
+    assert.deepEqual(w.st.last, Y);
+    const s = weekMemoSyncSnapshotForTest();
+    assert.equal(s.vals[keyOf(X)].attempts, 3);
+    assert.equal(s.vals[keyOf(Y)].attempts, 3);
+    assert.equal(await syncWeekMemo(X, w.write), "failed");
+    assert.equal(w.calls.length, 6, "몇 번을 더 번갈아도 쓰기 없음");
+    const newer = { ...X, checkedAt: rd(0, 1).checkedAt };
+    assert.equal(await syncWeekMemo(newer, w.write), "written", "더 새 checkedAt 은 횟수 초기화");
+    assert.equal(w.calls.length, 7);
+  }
+});
+
+test("같은 확인 시각 A 실패 2번 뒤 성공 → B → A 다시: A의 네 번째 쓰기 없음(두 순서)", async () => {
+  const A = rd(61, 0), B = rd(62, 0);
+  for (const [X, Y] of [[A, B], [B, A]]) {
+    resetWeekMemoSyncForTest();
+    let xn = 0;
+    const w = writer((r) => (r === X ? ++xn > 2 : true));
+    assert.deepEqual([await syncWeekMemo(X, w.write), await syncWeekMemo(X, w.write), await syncWeekMemo(X, w.write)], ["failed", "failed", "written"]);
+    assert.equal(await syncWeekMemo(Y, w.write), "written");
+    assert.equal(await syncWeekMemo(X, w.write), "failed", "X 는 이미 3번 씀");
+    assert.equal(w.calls.filter((r) => r === X).length, 3);
+    assert.equal(await syncWeekMemo(Y, w.write), "reused");
+    assert.deepEqual(w.st.last, Y, "허브는 Y 그대로");
   }
 });
 
@@ -554,6 +591,36 @@ test("A 재조회 지연 → B same 등록 → A 조회 끝: 낡은 쓰기 0회,
   assert.equal(writes(), 0);
   assert.equal(h.desc, M);
   assert.equal(weekMemoSyncSnapshotForTest().lastIssued, null, "다시 읽기만 한 것은 쓰기 기록 아님");
+});
+
+test("skip=same 같은 값이 재조회 중·예약 중인 쓰기에 합류: 성공이면 written, 실패면 failed(실제 writeWeekMemo)", async () => {
+  for (const phase of ["reading", "queued"] as const) for (const ok of [true, false]) {
+    const label = `${phase} ${ok ? "성공" : "실패"}`;
+    resetWeekMemoSyncForTest();
+    const { h, write } = fakeHub(null);
+    const gate = deferred<void>();
+    h.gate = (m, n) => (m === "GET" && n === 1 ? gate.promise : undefined); // 첫 재조회를 붙잡음
+    if (!ok) h.override = (m) => (m === "PATCH" ? new Response("{}", { status: 500 }) : undefined);
+    const A = liveAt(61, -60);
+    const ps: Promise<WeekMemoSyncOutcome>[] = [];
+    if (phase === "queued") ps.push(syncWeekMemo(liveAt(50, -120), write)); // 앞 값이 재조회 중 → A 는 예약만
+    const pA = syncWeekMemo(A, write);
+    await ticks(3);
+    assert.equal(weekMemoSyncSnapshotForTest().lastIssued, null, `${label}: 아직 실제 쓰기 전`);
+    const same = track(syncWeekMemo(A, write, { skip: "same" }));
+    await ticks(5);
+    assert.equal(same.settled, false, `${label}: skipped 로 끝내지 않고 합류`);
+    gate.resolve();
+    const want = ok ? "written" : "failed";
+    assert.equal(await pA, want, label);
+    await Promise.all(ps);
+    await awaitWeekMemoIdle();
+    await ticks(3);
+    assert.equal(same.value, want, label);
+    assert.equal(h.calls.filter((c) => c.startsWith("PATCH ")).length, 1, `${label}: 실제 쓰기 1회`);
+    if (ok) assert.equal(h.desc, weekMemo(A), label);
+    assert.equal(weekMemoSyncSnapshotForTest().vals[keyOf(A)].attempts, 1, `${label}: 합류는 시도 횟수를 더하지 않음`);
+  }
 });
 
 test("재조회 같음 경계: 같은 시각·같은 값이면 쓰기 0회, 값이 같아도 시각이 다르면 시각을 새로 씀", async () => {
