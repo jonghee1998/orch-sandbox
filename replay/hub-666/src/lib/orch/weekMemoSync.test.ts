@@ -2,7 +2,7 @@
 // 가짜 쓰기(fakeStore)로 규칙을 보고, 동시성·다시 읽기 테스트는 실제 writeWeekMemo + 가짜 fetch(fakeHub, 바깥 요청만 흉내)로 돈다.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { WEEK_MEMO_MAX_ATTEMPTS, awaitWeekMemoIdle, resetWeekMemoSyncForTest, syncWeekMemo, type WeekMemoSyncOutcome, type WeekMemoWrite, type WeekMemoWriteResult } from "./weekMemoSync";
+import { WEEK_MEMO_MAX_ATTEMPTS, awaitWeekMemoIdle, gatedWeekMemoWrite, resetWeekMemoSyncForTest, syncWeekMemo, type WeekMemoSyncOutcome, type WeekMemoWriteResult } from "./weekMemoSync";
 import { writeWeekMemo } from "./github";
 import { HUB_REPO, WEEKLY_MEMO_LABEL, weekMemo, type WeekReading } from "./weeklyLock";
 
@@ -27,11 +27,10 @@ function track<T>(p: Promise<T>) {
 
 // ---------------------------------------------------------------- 가짜 쓰기(저장소 변수 하나)
 
-type Plan = "ok" | "fail" | "throw" | Deferred<"ok" | "fail">;
+type Plan = "ok" | "fail" | "throw" | Deferred<"ok" | "fail"> | Deferred<"ok" | "fail" | "throw">;
 function fakeStore(stored: WeekReading | null = null) {
   const s = { calls: [] as WeekReading[], stored, running: 0, maxRunning: 0, plan: [] as Plan[] };
-  const write: WeekMemoWrite = async (r, gate) => {
-    if (!gate.begin()) return "skipped"; // 실제 쓰기 시작(바깥 호출에 해당)
+  const exec = async (r: WeekReading): Promise<"written" | "failed"> => {
     s.calls.push(r);
     s.running++;
     s.maxRunning = Math.max(s.maxRunning, s.running);
@@ -46,7 +45,11 @@ function fakeStore(stored: WeekReading | null = null) {
       s.running--;
     }
   };
-  return Object.assign(s, { write });
+  // gate 쓰기: gate.begin()이 실제 쓰기 시작(바깥 호출에 해당)
+  const write = gatedWeekMemoWrite(async (r, gate) => (gate.begin() ? exec(r) : "skipped"));
+  // gate 없는 boolean 콜백(지시의 (r) => Promise<boolean> 그대로): 불리는 순간이 실제 쓰기
+  const plain = async (r: WeekReading): Promise<boolean> => (await exec(r)) === "written";
+  return Object.assign(s, { write, plain });
 }
 
 test.beforeEach(() => resetWeekMemoSyncForTest());
@@ -417,7 +420,7 @@ function fakeHub(desc?: string) {
   const hold = (method: string) => { const d = deferred(); h.holds.push({ method, until: d.promise }); return d; };
   return Object.assign(h, { f, writes, gets, hold });
 }
-const real = (h: ReturnType<typeof fakeHub>, timeoutMs?: number, env: Record<string, string | undefined> = ENV): WeekMemoWrite => (r, gate) => writeWeekMemo(r, env, h.f, { gate, timeoutMs });
+const real = (h: ReturnType<typeof fakeHub>, timeoutMs?: number, env: Record<string, string | undefined> = ENV) => gatedWeekMemoWrite((r, gate) => writeWeekMemo(r, env, h.f, { gate, timeoutMs }));
 
 test("writeWeekMemo: 쓰기 토큰 없음 → 호출 0회 failed, 쓰기 기록 그대로", async () => {
   const h = fakeHub();
@@ -698,12 +701,12 @@ test("취소된 작업이 아직 진행 중 칸에 남은 한 박자(0·1·2박�
     const gateWait = deferred();
     let first = true;
     const written: WeekReading[] = [];
-    const w: WeekMemoWrite = async (r, g) => {
+    const w = gatedWeekMemoWrite(async (r, g) => {
       if (first) { first = false; await gateWait.promise; }
       if (!g.begin()) return "skipped";
       written.push(r);
       return "written";
-    };
+    });
     const ra = syncWeekMemo(A, w);
     const rb = syncWeekMemo(B, w);
     gateWait.resolve();
@@ -821,4 +824,142 @@ test("boolean 쓰기 콜백: true는 written이고 그 뒤 reused, false는 fail
   resetWeekMemoSyncForTest();
   assert.equal(await syncWeekMemo(A, async () => { throw new Error("boom"); }), "failed", "throw는 failed");
   assert.equal(await syncWeekMemo(A, async () => true), "written", "throw 뒤 다시 시도");
+});
+
+// ---------------------------------------------------------------- gate 없는 boolean 콜백의 진행 중·실패 기록(수정 2회차)
+// 위 테스트들의 fakeStore.write는 gate.begin()을 부른다. 여기서는 같은 경우를 gate를 모르는 순수 (r) => Promise<boolean>로 돈다.
+
+test("gate 없는 boolean 콜백: A 지연 중 더 새 B(60%) same → B도 씀, 순서 A→B, 최종 B, 동시 실행 없음(A 성공·false·throw)", async () => {
+  for (const end of ["ok", "fail", "throw"] as const) {
+    resetWeekMemoSyncForTest();
+    const s = fakeStore(rd(60, -5)); // 저장된 메모 60% 가정 → 호출자는 B를 same으로 알림
+    const d = deferred<"ok" | "fail" | "throw">();
+    s.plan.push(d, "ok");
+    const A = rd(61, 0), B = rd(60, 1);
+    const pa = syncWeekMemo(A, s.plain);
+    const pb = track(syncWeekMemo(B, s.plain, { skip: "same" }));
+    await tick();
+    assert.equal(pb.done, false, `${end}: A가 끝나기 전에는 B도 안 끝남`);
+    d.resolve(end); // A가 나중에 성공해도 B를 건너뛰지 않는다(부른 때 상태로 판단)
+    assert.equal(await pa, end === "ok" ? "written" : "failed", end);
+    await awaitWeekMemoIdle();
+    await tick();
+    assert.equal(pb.value, "written", `${end}: B는 복구 쓰기`);
+    assert.deepEqual(s.calls, [A, B], end);
+    assert.deepEqual(s.stored, B, `${end}: 최종 B`);
+    assert.equal(s.maxRunning, 1, end);
+  }
+});
+
+test("gate 없는 boolean 콜백: 같은 확인 시각 A 진행 중·성공 후·실패 후 다른 값 B same → B 씀, 최종 B(pct만·resetsAt만·둘 다 × 두 순서)", async () => {
+  for (const [name, P, Q] of SAME_TIME_PAIRS) for (const [X, Y] of [[P, Q], [Q, P]]) {
+    const label = `${name} ${X === P ? "P→Q" : "Q→P"}`;
+    // 진행 중(X 성공·실패 각각): Y는 X에 합류하지 않고 X 뒤에 자기 쓰기
+    for (const end of ["ok", "fail"] as const) {
+      resetWeekMemoSyncForTest();
+      const s = fakeStore(Y); // 호출자가 읽은 메모가 Y와 같은 값이라 same
+      const d = deferred<"ok" | "fail">();
+      s.plan.push(d, "ok");
+      const px = syncWeekMemo(X, s.plain);
+      const py = syncWeekMemo(Y, s.plain, { skip: "same" });
+      await tick();
+      d.resolve(end);
+      assert.deepEqual(await Promise.all([px, py]), [end === "ok" ? "written" : "failed", "written"], `${label} 진행 중 ${end}`);
+      assert.deepEqual(s.calls, [X, Y], `${label} 진행 중 ${end}`);
+      assert.deepEqual(s.stored, Y, `${label} 진행 중 ${end}: 최종 Y`);
+      assert.equal(s.maxRunning, 1);
+    }
+    // 성공 후
+    resetWeekMemoSyncForTest();
+    let s = fakeStore(Y);
+    assert.equal(await syncWeekMemo(X, s.plain), "written", label);
+    assert.equal(await syncWeekMemo(Y, s.plain, { skip: "same" }), "written", `${label} 성공 후: 허브가 X로 바뀜 → Y 다시 씀`);
+    assert.deepEqual(s.stored, Y, label);
+    // 실패 후(false·throw): X가 실제로 반영됐을 수 있어 Y를 생략하지 않는다
+    for (const how of ["fail", "throw"] as const) {
+      resetWeekMemoSyncForTest();
+      s = fakeStore(Y);
+      s.plan.push(how);
+      assert.equal(await syncWeekMemo(X, s.plain), "failed", `${label} ${how}`);
+      assert.equal(await syncWeekMemo(Y, s.plain, { skip: "same" }), "written", `${label} 실패 후 ${how}`);
+      assert.deepEqual(s.calls, [X, Y], `${label} ${how}`);
+      assert.deepEqual(s.stored, Y, `${label} ${how}`);
+    }
+  }
+});
+
+test("gate 없는 boolean 콜백: false·throw 뒤 같은 값 same은 다시 씀(앞 성공 기록이 있어도), 성공 뒤 same은 생략, 진행 중 같은 값 same은 합류", async () => {
+  const A = rd(60, 0);
+  for (const how of ["fail", "throw"] as const) {
+    resetWeekMemoSyncForTest();
+    const s = fakeStore(A);
+    s.plan.push(how);
+    assert.equal(await syncWeekMemo(A, s.plain), "failed", how);
+    assert.equal(await syncWeekMemo(A, s.plain, { skip: "same" }), "written", `${how} 뒤 same은 다시 씀`);
+    assert.deepEqual(s.calls, [A, A], how);
+    // 앞 성공 기록(X)이 남은 채 다음 쓰기(Y)가 실패
+    resetWeekMemoSyncForTest();
+    const t = fakeStore();
+    const X = rd(61, 1), Y = rd(60, 2);
+    t.plan.push("ok", how, "ok");
+    assert.equal(await syncWeekMemo(X, t.plain), "written");
+    assert.equal(await syncWeekMemo(Y, t.plain), "failed", how);
+    t.stored = Y; // 호출자가 Y와 같은 값을 읽었다고 알림(실패 응답이어도 반영됐을 수 있음)
+    assert.equal(await syncWeekMemo(Y, t.plain, { skip: "same" }), "written", `${how}: 마지막 실제 쓰기 Y가 실패 → same이어도 다시 씀`);
+    assert.deepEqual(t.calls, [X, Y, Y], how);
+    assert.deepEqual(t.stored, Y);
+    assert.equal(await syncWeekMemo({ ...Y, checkedAt: at(3) }, t.plain, { skip: "same" }), "skipped", "성공 뒤 같은 값 same은 생략");
+    assert.equal(t.calls.length, 3);
+  }
+  // 진행 중 같은 값 same → 합류(쓰기 1회, 같은 결과), 성공·실패 각각
+  for (const end of ["ok", "fail"] as const) {
+    resetWeekMemoSyncForTest();
+    const s = fakeStore(A);
+    const d = deferred<"ok" | "fail">();
+    s.plan.push(d);
+    const p1 = syncWeekMemo(A, s.plain);
+    const p2 = syncWeekMemo({ ...A }, s.plain, { skip: "same" });
+    await tick();
+    d.resolve(end);
+    const out = end === "ok" ? "written" : "failed";
+    assert.deepEqual(await Promise.all([p1, p2]), [out, out], end);
+    assert.equal(s.calls.length, 1, `${end}: 같은 값 쓰기 1회`);
+  }
+});
+
+test("gate 없는 boolean 콜백: same 먼저는 skipped·낡은 값 stale, newer는 항상 쓰기 0회, 값별 3회 상한(번갈아도), 더 새 시각은 초기화", async () => {
+  // same 먼저(이 프로세스가 아직 안 씀) → skipped, 낡은 A stale, 생략은 done이 아님
+  let s = fakeStore(rd(60, -5));
+  const B = rd(60, 1), A = rd(61, 0);
+  assert.equal(await syncWeekMemo(B, s.plain, { skip: "same" }), "skipped");
+  assert.equal(await syncWeekMemo(A, s.plain), "stale");
+  assert.equal(s.calls.length, 0);
+  assert.equal(await syncWeekMemo(B, s.plain), "written", "생략은 done을 만들지 않음");
+  // newer: 성공 뒤·실패 뒤·진행 중 모두 쓰기 0회, 엔진 C 그대로
+  resetWeekMemoSyncForTest();
+  s = fakeStore();
+  assert.equal(await syncWeekMemo(rd(60, 1), s.plain), "written");
+  const C = rd(80, 10);
+  s.stored = C;
+  assert.equal(await syncWeekMemo(rd(61, 2), s.plain, { skip: "newer" }), "skipped", "성공 뒤");
+  s.plan.push("fail");
+  assert.equal(await syncWeekMemo(rd(62, 3), s.plain), "failed");
+  s.stored = C;
+  assert.equal(await syncWeekMemo(rd(63, 4), s.plain, { skip: "newer" }), "skipped", "실패 뒤");
+  assert.equal(s.calls.length, 2);
+  assert.deepEqual(s.stored, C);
+  // 값별 3회 상한, 두 순서
+  const P = rd(60, 0), Q = rd(61, 0);
+  for (const [X, Y] of [[P, Q], [Q, P]]) {
+    resetWeekMemoSyncForTest();
+    const t = fakeStore();
+    t.plan.push("fail", "fail", "fail", "fail", "ok");
+    for (let i = 0; i < 3; i++) assert.equal(await syncWeekMemo(X, t.plain), "failed");
+    assert.equal(await syncWeekMemo(Y, t.plain), "failed");
+    assert.equal(await syncWeekMemo(X, t.plain), "failed");
+    assert.equal(await syncWeekMemo(X, t.plain, { skip: "same" }), "failed", "same이어도 상한");
+    assert.equal(t.calls.length, 4, "X는 4번째 시도를 하지 않음");
+    assert.equal(await syncWeekMemo({ ...X, checkedAt: at(1) }, t.plain), "written", "더 새 checkedAt은 0부터");
+    assert.equal(t.calls.length, 5);
+  }
 });

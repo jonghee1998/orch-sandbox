@@ -6,6 +6,8 @@
 //   - 한 칸에 이미 있던 값이 최신이 아니게 되면 그 예약은 취소(stale)되고, 취소된 예약에는 합류하지 않는다.
 //   - 실제 PATCH 직전(gate.begin, 사이에 await 없음)에 최신 등록을 다시 검사한다 — 다시 읽는 동안 더 새 값이 오면 쓰지 않는다.
 //   - '실제 쓰기'는 바깥 호출(PATCH·POST)을 보내는 순간부터다. 그때만 쓰기 기록(lastWrite: 값·결과)을 남긴다.
+//     쓰기 방식은 호출 계약으로 나눈다: gatedWeekMemoWrite(fn)으로 감싼 쓰기는 fn이 부르는 gate.begin()이 시작점,
+//     감싸지 않은 (r) => Promise<boolean> 콜백은 부르는 순간이 시작점(진행 중 ok=null, 끝나면 true=성공·false/throw=실패).
 //     다시 읽어 보니 같은 글자이거나 더 새 허브 값이 있어 안 쓴 것(skipped)은 성공도, 쓰기 기록도, 시도 횟수도 아니다.
 //   - 시도 횟수는 같은 확인 시각 안에서 값별로 세고(첫 시도 포함 WEEK_MEMO_MAX_ATTEMPTS번), 더 새 확인 시각이 오면 모두 0부터.
 //     타이머 재시도는 없다 — 다음 요청이 올 때만 다시 시도한다.
@@ -32,8 +34,24 @@ export interface WeekMemoWriteGate {
   isOwn: (stored: WeekReading) => boolean;
 }
 
-/** 쓰기 함수. boolean도 받는다(true = written, false = failed) — 지시의 (r) => Promise<boolean> 콜백 그대로. */
+/**
+ * gate를 쓰는 쓰기 함수(실제 GitHub writeWeekMemo처럼 바깥 쓰기 직전에 gate.begin()을 부름). syncWeekMemo에 줄 때는
+ * gatedWeekMemoWrite(fn)으로 감싸야 gate 방식으로 다룬다 — 감싸지 않은 함수는 아래 boolean 콜백 방식이다.
+ */
 export type WeekMemoWrite = (r: WeekReading, gate: WeekMemoWriteGate) => Promise<WeekMemoWriteResult | boolean>;
+/** 지시의 (r) => Promise<boolean> 콜백: 불리는 순간을 실제 쓰기 시작으로 기록하고, true = 성공, false·throw = 실패. */
+export type WeekMemoBoolWrite = (r: WeekReading) => Promise<boolean>;
+const GATED = Symbol("weekMemoGatedWrite");
+/** gatedWeekMemoWrite가 만든 쓰기(호출 계약 표시). */
+export type GatedWeekMemoWrite = { readonly [GATED]: WeekMemoWrite };
+/**
+ * 쓰기 방식을 명시하는 어댑터: fn이 바깥 쓰기 직전에 gate.begin()을 부른다는 계약. 이렇게 감싼 쓰기만 gate.begin()을 실제 쓰기 시작점으로
+ * 삼는다(다시 읽기 실패·토큰 없음·더 새 메모 보존처럼 바깥 호출 전에 끝난 것은 쓰기 기록에 남지 않음).
+ */
+export function gatedWeekMemoWrite(fn: WeekMemoWrite): GatedWeekMemoWrite {
+  return { [GATED]: fn };
+}
+type AnyWrite = WeekMemoBoolWrite | GatedWeekMemoWrite;
 
 type WriteRecord = { reading: WeekReading; ok: boolean | null };
 type Job = {
@@ -41,7 +59,7 @@ type Job = {
   t: number;
   key: string;
   gen: number;
-  write: WeekMemoWrite;
+  write: AnyWrite;
   promise: Promise<WeekMemoSyncOutcome>;
   resolve: (o: WeekMemoSyncOutcome) => void;
   rec: WriteRecord | null;
@@ -120,6 +138,16 @@ export function isOwnWeekMemo(stored: WeekReading): boolean {
 async function runJob(job: Job): Promise<WeekMemoSyncOutcome> {
   const isLatest = () => job.gen === gen && cur !== null && cur.t === job.t && cur.key === job.key;
   if (!isLatest()) return "stale";
+  if (typeof job.write === "function") {
+    // boolean 콜백: 부르는 순간(최신 확인과 사이에 await 없음)이 실제 쓰기 시작 → 진행 중 기록(ok=null)을 먼저 남기고 결과를 그 기록에 적는다.
+    markSent(job);
+    let ok = false;
+    try { ok = (await job.write(job.r)) === true; } catch { ok = false; }
+    job.rec!.ok = ok;
+    if (job.gen === gen && cur?.t === job.t) attempts.set(job.key, (attempts.get(job.key) ?? 0) + 1);
+    return ok ? "written" : "failed";
+  }
+  const fn = job.write[GATED];
   const gate: WeekMemoWriteGate = {
     begin: () => {
       if (job.refused) return false;
@@ -130,10 +158,10 @@ async function runJob(job: Job): Promise<WeekMemoSyncOutcome> {
     isOwn: isOwnWeekMemo,
   };
   let res: unknown;
-  try { res = await job.write(job.r, gate); } catch { res = "failed"; }
+  try { res = await fn(job.r, gate); } catch { res = "failed"; }
   if (job.refused) return "stale";
   const out: WeekMemoSyncOutcome = res === "written" || res === true ? "written" : res === "unchanged" || res === "skipped" ? "skipped" : "failed";
-  // begin을 부르지 않은 쓰기 함수(boolean 콜백 등): written이면 바깥 쓰기를 했다고 본다(실패는 바깥 호출 전 실패와 가릴 수 없어 기록하지 않음).
+  // gate 계약을 어기고 begin 없이 written을 준 경우만 방어: 쓴 것으로 기록(뒤늦게라도 skip=same이 놓치지 않게).
   if (out === "written" && !job.rec && job.gen === gen) markSent(job);
   if (job.rec) job.rec.ok = out === "written"; // 바깥 호출을 보낸 뒤 skipped를 주면 모름 → 실패 쪽
   if ((out === "written" || out === "failed") && job.gen === gen && cur?.t === job.t) attempts.set(job.key, (attempts.get(job.key) ?? 0) + 1);
@@ -149,7 +177,7 @@ function findJob(t: number, key: string): Job | null {
  * r(유효한 실시간 값)을 허브 메모에 맞춘다. opts.skip: "same" = 호출자가 읽은 메모가 r과 같은 값, "newer" = 더 새 메모가 있음(절대 쓰지 않음).
  * skip과 상관없이 r의 확인 시각은 최신으로 등록된다.
  */
-export async function syncWeekMemo(r: WeekReading, write: WeekMemoWrite, opts: { skip?: "same" | "newer" } = {}): Promise<WeekMemoSyncOutcome> {
+export async function syncWeekMemo(r: WeekReading, write: WeekMemoBoolWrite | GatedWeekMemoWrite, opts: { skip?: "same" | "newer" } = {}): Promise<WeekMemoSyncOutcome> {
   const t = Date.parse(r.checkedAt);
   if (!Number.isFinite(t) || !Number.isFinite(Date.parse(r.resetsAt)) || !Number.isFinite(Number(r.pct))) return "failed";
   const key = keyOf(r);

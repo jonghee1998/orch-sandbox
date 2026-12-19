@@ -36,7 +36,7 @@ import { GitHubError, approvePlan, checkIdea, createIdea, describeGitHubError, r
 import { pickWeekReading, validCap, weeklyLockView, type WeekReading, type WeeklyLockView } from "@/lib/orch/weeklyLock";
 import type { ClaudeLiveView } from "@/lib/orch/model";
 import { clearRepoCache, readRepoCached, readWeeklyLockCached } from "@/lib/orch/repoCache";
-import { isOwnWeekMemo, syncWeekMemo } from "@/lib/orch/weekMemoSync";
+import { gatedWeekMemoWrite, isOwnWeekMemo, syncWeekMemo } from "@/lib/orch/weekMemoSync";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -92,7 +92,7 @@ async function weeklyLockWithLive(week: { capRaw: string; readings: WeekReading[
   const liveReading = liveWeekReading(live);
   const d = liveMemoDecision(liveReading, week.readings);
   // skip이 있어도 부른다(최신 확인 시각 등록·낡은 쓰기 뒤처리). 실패해도 화면 값·200은 그대로 — 다음 GET이 상한 안에서 다시 쓴다.
-  if (d) await syncWeekMemo(d.reading, (x, gate) => writeWeekMemo(x, process.env, undefined, { gate }), { skip: d.skip });
+  if (d) await syncWeekMemo(d.reading, gatedWeekMemoWrite((x, gate) => writeWeekMemo(x, process.env, undefined, { gate })), { skip: d.skip });
   return weeklyLockView(week.capRaw, liveReading ? [...week.readings, liveReading] : week.readings);
 }
 
