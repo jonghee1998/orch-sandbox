@@ -18,6 +18,8 @@
 // GET also carries weeklyLock: { cap, stored, reading, locked, capUntil } — 엔진과 같은 규칙(weeklyLock.ts ↔ core.mjs).
 // 2.104.6 GET은 실시간 값을 허브 메모에 남긴다(liveMemoDecision → syncWeekMemo: 실패하면 다음 GET에서 다시, 같은 값 최대 3번,
 // 한 번에 하나씩 순서대로, 더 새 허브 메모는 덮지 않음). 메모 쓰기 결과와 상관없이 화면 값·200 응답은 같다.
+// 2.104.6 POST claude-cap은 cap 저장·엔진 깨우기 전에 실시간 값 메모부터 맞추고 진행 중인 최신 메모 쓰기가 끝나길 기다린다
+// (응답 memo: written | already | skipped | failed — 메모 쓰기가 실패해도 저장·깨우기는 한다).
 // GET reads each repo through a 60-second per-repo cache (repoCache.ts); every repos[i] carries readAt (ms, when the read
 // that produced it started). GET ?fresh=1 bypasses that cache and the Codex live cache. Every POST past auth and body
 // checks clears this instance's repo cache before answering. 보장 범위: 같은 인스턴스는 쓰기 뒤 모든 GET 이 새로 읽고,
@@ -36,7 +38,7 @@ import { GitHubError, approvePlan, checkIdea, createIdea, describeGitHubError, r
 import { pickWeekReading, validCap, weeklyLockView, type WeekReading, type WeeklyLockView } from "@/lib/orch/weeklyLock";
 import type { ClaudeLiveView } from "@/lib/orch/model";
 import { clearRepoCache, readRepoCached, readWeeklyLockCached } from "@/lib/orch/repoCache";
-import { isOwnWeekMemo, syncWeekMemo } from "@/lib/orch/weekMemoSync";
+import { awaitWeekMemoIdle, isOwnWeekMemo, syncWeekMemo, weekMemoBusy } from "@/lib/orch/weekMemoSync";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -151,9 +153,20 @@ async function handleAction(b: Record<string, unknown>): Promise<Response> {
     const pick = pickWeekReading(liveReading ? [...week.readings, liveReading] : week.readings);
     if (!pick) return NextResponse.json({ error: "week_unknown" }, { status: 503, headers: NOSTORE });
     const stored = `${pct}@${new Date(Date.parse(pick.resetsAt)).toISOString()}`;
+    // 2.104.6 엔진을 깨우기 전에 실시간 사용량 메모부터 맞춘다. 실패해도 잠금 % 저장·깨우기는 한다.
+    const d = liveMemoDecision(liveReading, week.readings);
+    let memo: "written" | "already" | "skipped" | "failed" = "skipped";
+    if (d) {
+      const o = await syncWeekMemo(d.reading, (x, ctx) => writeWeekMemo(x, process.env, undefined, ctx), { skip: d.skip });
+      memo = o === "written" ? "written" : o === "reused" ? "already" : o === "failed" ? "failed" : "skipped";
+    }
+    // 진행 중인 더 새 쓰기(그동안 GET 등이 더 얹은 것 포함)가 끝날 때까지 기다린다. 기다림이 끝난 뒤에도 다시 확인하고,
+    // cap 저장 호출 바로 앞에는 await가 없다(동기 확인 → 바로 저장).
+    await awaitWeekMemoIdle();
+    while (weekMemoBusy()) await awaitWeekMemoIdle();
     try {
       const r = await writeWeeklyCap(stored, repos, process.env);
-      return NextResponse.json({ ok: true, cap: pct, stored, woke: r.woke }, { headers: NOSTORE });
+      return NextResponse.json({ ok: true, cap: pct, stored, woke: r.woke, memo }, { headers: NOSTORE });
     } catch (e) {
       return NextResponse.json({ error: "github_error", detail: describeGitHubError(e) }, { status: 502, headers: NOSTORE });
     }
