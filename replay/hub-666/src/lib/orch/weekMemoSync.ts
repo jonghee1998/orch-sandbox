@@ -188,6 +188,11 @@ export function awaitWeekMemoIdle(): Promise<void> {
   return idle();
 }
 
+/** 지금 실행 중이거나 대기 중인 메모 쓰기가 있는가(기다린 뒤 새 쓰기가 들어왔는지 다시 확인하는 데 쓴다). */
+export function weekMemoBusy(): boolean {
+  return !!(running || next);
+}
+
 /** 테스트용: 값별 시도 횟수와 마지막 실제 쓰기 기록. */
 export function weekMemoSyncStateForTest(r?: WeekReading): { attempts: number; lastIssued: WeekReading | null; lastOk: boolean | null; busy: boolean } {
   const n = r && cur !== null && Date.parse(r.checkedAt) === cur ? attempts.get(valueKey(r)) ?? 0 : 0;
