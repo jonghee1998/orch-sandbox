@@ -25,8 +25,9 @@ export class GitHubError extends Error {
   constructor(public status: number, message: string) { super(message); }
 }
 
-async function call(f: Fetch, token: string, method: string, path: string, body?: unknown): Promise<unknown> {
+async function call(f: Fetch, token: string, method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<unknown> {
   const r = await f(`${apiBase()}${path}`, {
+    ...(signal ? { signal } : {}),
     method,
     headers: {
       authorization: `Bearer ${token}`,
@@ -469,14 +470,27 @@ export { describe as describeGitHubError };
 
 // ---------------------------------------------------------------- Claude weekly lock (엔진 2.103.0, weeklyLock.ts)
 
-/** 잠금 %(허브 라벨)와 저장소별 사용량 메모(허브·시험장·등록된 저장소). 못 읽은 곳은 건너뜀. */
+/** 주간 잠금 라벨 요청(목록 읽기·메모 다시 읽기·PATCH·POST) 한 번의 제한 시간(ms). */
+export const WEEK_MEMO_TIMEOUT_MS = 8000;
+let weekMemoTimeoutMs = WEEK_MEMO_TIMEOUT_MS;
+/** 테스트용: 주간 잠금 라벨 요청의 기본 제한 시간을 바꾼다(인자 없으면 8000ms 로 되돌림). */
+export function setWeekMemoTimeoutForTest(ms?: number): void { weekMemoTimeoutMs = ms ?? WEEK_MEMO_TIMEOUT_MS; }
+
+/**
+ * 잠금 %(허브 라벨)와 저장소별 사용량 메모(허브·시험장·등록된 저장소). 못 읽은 곳은 건너뜀.
+ * 2.104.6: 라벨 GET 하나하나에 제한 시간(기본 8000ms)을 둔다 — 응답 없는 GET 이 상황판 GET 전체를 멈추지 않게(시간 초과 = 못 읽음).
+ */
 export async function readWeeklyLock(repos: readonly string[], env: Env, f: Fetch = fetch): Promise<{ capRaw: string; readings: WeekReading[] }> {
   const token = readToken(env);
   if (!token) return { capRaw: "", readings: [] };
   const all = [...new Set([HUB_REPO, SANDBOX_REPO, ...repos])];
+  const ms = weekMemoTimeoutMs;
   const label = async (repo: string, name: string) => {
-    try { return ((await call(f, token, "GET", `/repos/${repo}/labels/${encodeURIComponent(name)}`)) as { description?: string } | null)?.description ?? ""; }
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(new Error("timeout")), ms);
+    try { return ((await call(f, token, "GET", `/repos/${repo}/labels/${encodeURIComponent(name)}`, undefined, ac.signal)) as { description?: string } | null)?.description ?? ""; }
     catch { return ""; }
+    finally { clearTimeout(timer); }
   };
   const [capRaw, ...memos] = await Promise.all([label(HUB_REPO, WEEKLY_CAP_LABEL), ...all.map((r) => label(r, WEEKLY_MEMO_LABEL))]);
   return { capRaw: capRaw.trim(), readings: memos.map(parseWeekMemo).filter((r): r is WeekReading => !!r) };
@@ -503,9 +517,58 @@ export async function writeWeeklyCap(value: string, repos: readonly string[], en
   return { woke };
 }
 
-/** 상황판 실시간 확인 값을 허브 메모에 남긴다(엔진이 같은 값으로 판정하게). 쓰기 토큰 없으면 안 씀. */
-export async function writeWeekMemo(r: WeekReading, env: Env, f: Fetch = fetch): Promise<boolean> {
+export type WeekMemoWriteOutcome = "written" | "skipped" | "failed";
+
+/**
+ * 상황판 실시간 확인 값을 허브 메모에 남긴다(엔진이 같은 값으로 판정하게). 2.104.6:
+ *   1) 쓰기 직전 허브 메모를 다시 읽는다. 404·빈 설명 = 메모 없음, 정상 형식이면 비교.
+ *      읽기 실패(500·시간 초과)·200인데 description 키 없음·타입 틀림·JSON 예외·비어 있지 않은데 형식이 틀림 = 확인 불능 → 쓰지 않고 "failed".
+ *      (description null 은 GitHub 가 '설명 없음'을 주는 모양이라 빈 설명과 같다.)
+ *   2) 허브 메모 확인 시각이 r 보다 늦으면(엔진이 더 새 값을 씀) 값이 같아도 보존 → "skipped".
+ *      같은 시각이면 저장 문자열이 쓸 내용과 글자까지 같을 때만 생략("skipped", 성공 아님), 값이 다르면 덮어쓴다.
+ *   3) opts.proceed() 가 false 면(그새 더 새 값이 등록됨) 쓰지 않고 "skipped". true 면 PATCH(404 면 POST 생성).
+ * 쓰기 토큰 없으면 호출 없이 "failed". 각 요청은 opts.timeoutMs(기본 8000ms) 뒤 중단돼 "failed".
+ * 보장 범위: 다시 읽기와 PATCH 사이에 엔진이 쓴 값은 막을 수 없다(GitHub 라벨에 조건부 쓰기가 없음). 이 틈은 요청 한 번 길이로 좁힐 뿐이다.
+ */
+export async function writeWeekMemo(r: WeekReading, env: Env, f: Fetch = fetch, opts: { proceed?: () => boolean; timeoutMs?: number } = {}): Promise<WeekMemoWriteOutcome> {
   const token = writeToken(env);
-  if (!token) return false;
-  try { await putLabel(f, token, HUB_REPO, WEEKLY_MEMO_LABEL, weekMemo(r)); return true; } catch { return false; }
+  if (!token) return "failed";
+  const ms = opts.timeoutMs ?? weekMemoTimeoutMs;
+  const timed = async (method: string, path: string, body?: unknown) => {
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(new Error("timeout")), ms);
+    try { return await call(f, token, method, path, body, ac.signal); } finally { clearTimeout(timer); }
+  };
+  const labelPath = `/repos/${HUB_REPO}/labels/${encodeURIComponent(WEEKLY_MEMO_LABEL)}`;
+  const memo = weekMemo(r);
+  let stored = "";
+  try {
+    const j = await timed("GET", labelPath);
+    if (!j || typeof j !== "object" || !("description" in j)) return "failed";
+    const d = (j as { description: unknown }).description;
+    if (d === null) stored = "";
+    else if (typeof d === "string") stored = d;
+    else return "failed";
+  } catch (e) {
+    if (!(e instanceof GitHubError && e.status === 404)) return "failed";
+  }
+  if (stored.length > 0) {
+    const have = parseWeekMemo(stored);
+    if (!have) return "failed";
+    const ht = Date.parse(have.checkedAt), rt = Date.parse(r.checkedAt);
+    if (!(ht <= rt)) return "skipped";
+    if (ht === rt && stored.trim() === memo) return "skipped";
+  }
+  if (opts.proceed && !opts.proceed()) return "skipped";
+  try {
+    try {
+      await timed("PATCH", labelPath, { description: memo });
+    } catch (e) {
+      if (!(e instanceof GitHubError && e.status === 404)) throw e;
+      await timed("POST", `/repos/${HUB_REPO}/labels`, { name: WEEKLY_MEMO_LABEL, color: "ededed", description: memo });
+    }
+    return "written";
+  } catch {
+    return "failed";
+  }
 }
