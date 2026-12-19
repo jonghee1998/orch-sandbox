@@ -67,6 +67,11 @@ export function awaitWeekMemoIdle(): Promise<void> {
   return idleOf(S);
 }
 
+/** 지금 시작·대기 중인 메모 쓰기가 하나도 없는가(동기 확인). 기다린 뒤 다음 일 바로 앞에서 다시 확인하는 데 쓴다. */
+export function weekMemoIdleNow(): boolean {
+  return !S.running && !S.next;
+}
+
 function detach(s: State, job: Job): void {
   if (s.jobs.get(job.key) === job) s.jobs.delete(job.key);
 }
