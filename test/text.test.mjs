@@ -1,6 +1,49 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { wordCount, charCount, topWords, squashSpaces } from "../src/text.mjs";
+import { wordCount, charCount, topWords, squashSpaces, truncateText } from "../src/text.mjs";
+
+test("truncateText non-string", () => {
+  assert.equal(truncateText(null, 3), null);
+  assert.equal(truncateText(undefined, 3), null);
+  assert.equal(truncateText(123, 3), null);
+});
+
+test("truncateText invalid max", () => {
+  assert.equal(truncateText("abc"), null);
+  assert.equal(truncateText("abc", -1), null);
+  assert.equal(truncateText("abc", 1.5), null);
+  assert.equal(truncateText("abc", NaN), null);
+  assert.equal(truncateText("abc", Infinity), null);
+  assert.equal(truncateText("abc", "2"), null);
+});
+
+test("truncateText empty and whitespace-only", () => {
+  assert.equal(truncateText("", 3), "");
+  assert.equal(truncateText("   ", 3), "   ");
+  assert.equal(truncateText("", 0), "");
+});
+
+test("truncateText max 0 and 1", () => {
+  assert.equal(truncateText("abc", 0), "");
+  assert.equal(truncateText("abc", 1), "…");
+  assert.equal(truncateText("a", 1), "a");
+});
+
+test("truncateText exactly max", () => {
+  assert.equal(truncateText("abc", 3), "abc");
+  assert.equal(truncateText("abc", Number.MAX_SAFE_INTEGER), "abc");
+});
+
+test("truncateText over max", () => {
+  assert.equal(truncateText("abcdef", 4), "abc…");
+  assert.equal(truncateText("abcd", 3), "ab…");
+});
+
+test("truncateText emoji", () => {
+  assert.equal(truncateText("😀😀😀", 3), "😀😀😀");
+  assert.equal(truncateText("😀😀😀😀", 3), "😀😀…");
+  assert.equal(truncateText("😀😀", 1), "…");
+});
 
 test("squashSpaces non-string", () => {
   assert.equal(squashSpaces(null), null);
