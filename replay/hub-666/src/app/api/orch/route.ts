@@ -33,6 +33,7 @@ import { codexLive, pollDeviceLogin, startDeviceLogin } from "@/lib/orch/codexLi
 import { GitHubError, approvePlan, checkIdea, createIdea, describeGitHubError, readToken, readWeeklyLock, refreshUsageIfStale, requestUsageRun, writeSwitch, writeToken, writeWeekMemo, writeWeeklyCap } from "@/lib/orch/github";
 import { pickWeekReading, validCap, weeklyLockView, type WeekReading, type WeeklyLockView } from "@/lib/orch/weeklyLock";
 import type { ClaudeLiveView } from "@/lib/orch/model";
+import { syncWeekMemo } from "@/lib/orch/weekMemoSync";
 import { clearRepoCache, readRepoCached, readWeeklyLockCached } from "@/lib/orch/repoCache";
 
 export const dynamic = "force-dynamic";
@@ -67,15 +68,29 @@ function liveWeekReading(live: ClaudeLiveView | null): WeekReading | null {
   return live?.ok && s && typeof s.pct === "number" && s.resetsAt ? { pct: s.pct, resetsAt: s.resetsAt, checkedAt: live.checkedAt } : null;
 }
 
-let lastMemoWrite = "";
-/** 실시간 Claude 값(있으면)을 메모들에 더해 잠금 상태를 만든다. 실시간 값이 메모보다 새롭고 다르면 허브 메모도 고쳐 엔진이 같은 값으로 판정하게. */
+/**
+ * 실시간 값을 허브 메모에 맞출지(2.104.6). null = 유효한 실시간 값 없음. skip 없음 = 써야 함,
+ * 판정 순서: ① 메모가 실시간보다 늦은 시각이면 값이 같아도 "newer"(엔진이 쓴 더 새 값을 덮지 않음)
+ * ② 값(pct 0.1 단위·초기화 시각)이 같으면 "same"(같은 시각 포함) ③ 같은 시각에 값이 다르면 "newer" ④ 실시간이 더 새롭고 다르면 써야 함.
+ */
+function liveMemoDecision(liveReading: WeekReading | null, readings: WeekReading[]): { reading: WeekReading; skip?: "same" | "newer" } | null {
+  if (!liveReading || !pickWeekReading([liveReading])) return null;
+  const best = pickWeekReading(readings);
+  if (!best) return { reading: liveReading };
+  const liveAt = Date.parse(liveReading.checkedAt), bestAt = Date.parse(best.checkedAt);
+  if (bestAt > liveAt) return { reading: liveReading, skip: "newer" };
+  const pct01 = (p: number) => Math.round(Number(p) * 10) / 10; // 메모(weekMemo)와 같은 0.1 단위
+  if (pct01(liveReading.pct) === pct01(best.pct) && Date.parse(liveReading.resetsAt) === Date.parse(best.resetsAt)) return { reading: liveReading, skip: "same" };
+  if (bestAt === liveAt) return { reading: liveReading, skip: "newer" };
+  return { reading: liveReading };
+}
+
+/** 실시간 Claude 값(있으면)을 메모들에 더해 잠금 상태를 만든다. 실시간 값이 메모보다 새롭고 다르면 허브 메모도 고쳐 엔진이 같은 값으로 판정하게(실패하면 다음 요청에서 다시, weekMemoSync.ts). */
 async function weeklyLockWithLive(week: { capRaw: string; readings: WeekReading[] }, live: ClaudeLiveView | null): Promise<WeeklyLockView> {
   const liveReading = liveWeekReading(live);
-  const best = pickWeekReading(week.readings);
-  if (liveReading && liveReading.checkedAt !== lastMemoWrite && pickWeekReading([liveReading]) && (!best || (liveReading.checkedAt > best.checkedAt && (liveReading.pct !== best.pct || liveReading.resetsAt !== best.resetsAt)))) {
-    lastMemoWrite = liveReading.checkedAt; // 같은 실시간 값(60초 캐시)으로 폴링마다 다시 쓰지 않게
-    await writeWeekMemo(liveReading, process.env);
-  }
+  const d = liveMemoDecision(liveReading, week.readings);
+  // skip 이 있어도 부른다: 최신 확인 시각 등록·낡은 예약 취소. 결과는 화면 값·응답에 쓰지 않는다.
+  if (d) await syncWeekMemo(d.reading, (x, ctx) => writeWeekMemo(x, process.env, fetch, { begin: ctx.begin }), { skip: d.skip, guarded: true });
   return weeklyLockView(week.capRaw, liveReading ? [...week.readings, liveReading] : week.readings);
 }
 
