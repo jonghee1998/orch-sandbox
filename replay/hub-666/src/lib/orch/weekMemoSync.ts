@@ -3,6 +3,8 @@
 // 구조: 쓰는 일꾼 하나(working) + 다음에 쓸 값 한 칸(pending) + 지금 쓰는 일(running). Promise 사슬을 손으로 잇지 않는다.
 //   - 이 프로세스의 쓰기는 한 번에 하나씩 순서대로 실행된다. 라벨 PATCH 는 취소할 수 없으니 낡은 값이 늦게 끝나 새 값을 덮지 않게.
 //   - 더 새 확인 시각(checkedAt)이 등록되면 대기 중인 낡은 값은 쓰지 않고('stale'), 실행 중이라도 바깥 호출 직전(ctx.proceed)에 다시 확인한다.
+//     일꾼은 첫 작업도 비동기로 시작하므로 같은 박자에 낡은 값·새 값이 이어 오면 낡은 값은 실행 직전 검사에서 걸러진다.
+//   - 기다림(awaitWeekMemoIdle·stale·skipped)은 부른 순간 이미 시작·대기 중인 쓰기까지만 기다린다(뒤에 온 쓰기로 늘어나지 않음).
 //   - 같은 확인 시각에 다른 값이 오면(겹친 실시간 조회) 나중에 등록된 값을 채택한다. 진행 중인 다른 값 쓰기에 합류하지 않는다.
 //   - 쓰기가 실패하면 다음 요청이 올 때 다시 쓴다. 같은 확인 시각 안에서 값(pct·resetsAt)별로 첫 시도 포함 최대
 //     WEEK_MEMO_MAX_ATTEMPTS 번(타이머 없음). 더 새 확인 시각이 오면 모두 초기화.
@@ -49,33 +51,45 @@ let pending: Job | null = null; // 다음에 쓸 값 한 칸
 let running: Job | null = null; // 지금 쓰는 일
 let working = false; // 일꾼이 돌고 있음
 let last: Issued | null = null; // 마지막 실제 쓰기(lastIssued·lastOk)
-let idleWaiters: (() => void)[] = [];
+let live = new Set<Job>(); // 아직 끝나지 않은(promise 가 settle 전인) 작업 — 대기 칸에서 취소돼 'stale' 을 기다리는 것 포함
 
 // 같은 값 = 메모 글자가 같은 값: pct 는 weekMemo 와 같이 0.1 단위 반올림·0~100 으로 맞춘다(0.1+0.2 와 0.3, MAX_VALUE 와 100).
 const valueKey = (r: WeekReading) => `${Math.max(0, Math.min(100, Math.round(Number(r.pct) * 10) / 10))}|${Date.parse(r.resetsAt)}`;
 const sameValue = (a: WeekReading, b: WeekReading) => valueKey(a) === valueKey(b);
 const isCurrent = (j: Job) => j.epoch === epoch && !j.canceled && j.t === cur && j.key === curKey;
 
-/** 지금 일꾼에 있는(대기 중·실행 중) 모든 메모 쓰기가 성공이든 실패든 끝날 때까지 기다린다. reject 없음, 새 쓰기를 시작하지 않음. */
+/**
+ * 부른 순간 이미 시작·대기 중인 메모 쓰기만 성공이든 실패든 끝날 때까지 기다린다. reject 없음, 새 쓰기를 시작하지 않음.
+ * 부른 뒤 새로 등록된 쓰기는 기다리지 않는다(새 요청이 계속 와도 대기가 늘어나지 않게). 쓰기가 없으면 바로 끝난다.
+ */
 export function awaitWeekMemoIdle(): Promise<void> {
-  if (!working) return Promise.resolve();
-  return new Promise((resolve) => { idleWaiters.push(resolve); });
+  const snap = [...live].map((j) => j.promise);
+  if (!snap.length) return Promise.resolve();
+  return Promise.all(snap).then(() => undefined);
+}
+
+function settle(job: Job, outcome: WeekMemoSyncOutcome): void {
+  live.delete(job);
+  job.resolve(outcome);
 }
 
 function finish(job: Job, outcome: WeekMemoSyncOutcome): void {
   job.state = "finished";
   if (running === job) running = null;
-  job.resolve(outcome);
+  settle(job, outcome);
 }
 
-/** 대기 칸의 작업을 취소: 쓰지 않고, 이미 줄에 있던 쓰기가 끝난 뒤 'stale'. */
+/** 대기 칸의 작업을 취소: 쓰지 않고, 취소하는 순간 이미 시작·대기 중이던 쓰기가 끝난 뒤 'stale'. */
 function cancelPending(): void {
   const job = pending;
   if (!job) return;
   pending = null;
   job.canceled = true;
   job.state = "finished";
-  void awaitWeekMemoIdle().then(() => job.resolve("stale"));
+  live.delete(job); // 자기 자신은 기다리지 않는다
+  const wait = awaitWeekMemoIdle();
+  live.add(job);
+  void wait.then(() => settle(job, "stale"));
 }
 
 /** 새 등록으로 최신이 아니게 된 작업을 정리한다. 바깥 호출을 이미 보낸 실행 중 작업은 끝까지 간다(취소 불가). */
@@ -150,6 +164,9 @@ function kick(): void {
   working = true;
   const my = epoch;
   void (async () => {
+    // 첫 작업도 비동기로 시작한다(앞서 이어진 일 뒤에 실행되는 것과 같다): 같은 박자에 더 새 값이 이어 등록되면
+    // 실행 직전 검사(runJob 의 isCurrent)로 낡은 값은 쓰지 않는다.
+    await Promise.resolve();
     while (my === epoch && pending) {
       const job = pending;
       pending = null;
@@ -158,9 +175,6 @@ function kick(): void {
     }
     if (my !== epoch) return;
     working = false;
-    const ws = idleWaiters;
-    idleWaiters = [];
-    for (const w of ws) w();
   })();
 }
 
@@ -216,6 +230,7 @@ export async function syncWeekMemo(
   const promise = new Promise<WeekMemoSyncOutcome>((res) => { resolve = res; });
   const job: Job = { epoch, r, t, key, slot, write, state: "pending", canceled: false, refunded: false, issued: null, prevLast: null, clearedDone: [], promise, resolve };
   cancelPending(); // supersede 뒤라 보통 비어 있다
+  live.add(job);
   pending = job;
   kick();
   return promise;
@@ -242,7 +257,8 @@ export function resetWeekMemoSyncForTest(): void {
   running = null;
   working = false;
   last = null;
-  const ws = idleWaiters;
-  idleWaiters = [];
-  for (const w of ws) w();
+  // 이전 상태의 작업(끝나지 않는 가짜 쓰기 포함)을 기다리는 쪽이 멈추지 않게 모두 'stale' 로 끝낸다.
+  const old = [...live];
+  live = new Set();
+  for (const j of old) j.resolve("stale");
 }

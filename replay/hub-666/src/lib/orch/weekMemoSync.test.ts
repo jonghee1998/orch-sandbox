@@ -102,6 +102,7 @@ test("순서: 낡은 A 쓰기가 지연된 채 새 B가 오면 A→B 순서로 �
   const w = writer([d, true]);
   const a = R(61, 0), b = R(62, 1);
   const pa = syncWeekMemo(a, w.write);
+  await tick(); // A 의 write 가 시작되어 지연 중
   const pb = syncWeekMemo(b, w.write);
   await tick();
   assert.deepEqual(w.s.calls, [a], "B는 A가 끝날 때까지 시작하지 않음");
@@ -130,6 +131,7 @@ test("낡은 값 배제: B 뒤 A는 stale, 대기 중 A는 B가 오면 write 없
     const w = writer([d, true]);
     const z = R(60, -1), a = R(61, 0), b = R(62, 1);
     const pz = syncWeekMemo(z, w.write);
+    await tick(); // z 의 write 가 시작되어 지연 중
     const pa = track(syncWeekMemo(a, w.write)); // z 뒤에서 대기(아직 write 전)
     const pb = syncWeekMemo(b, w.write);
     await tick();
@@ -176,20 +178,221 @@ test("awaitWeekMemoIdle: 지연 중엔 기다리고 성공·실패 뒤 settle, �
   assert.equal(idle0.settled, true, "쓰기가 없으면 바로");
   for (const ok of [true, false]) {
     resetWeekMemoSyncForTest();
-    const d1 = deferred<boolean>(), d2 = deferred<boolean>();
-    const w = writer([d1, d2]);
+    const d1 = deferred<boolean>();
+    const w = writer([d1]);
     void syncWeekMemo(R(61, 0), w.write);
-    const idle = track(awaitWeekMemoIdle());
+    const idle = track(awaitWeekMemoIdle()); // 예약만 된(아직 시작 전) 쓰기도 기다린다
     await tick();
     assert.equal(idle.settled, false);
-    void syncWeekMemo(R(62, 1), w.write); // 기다리는 동안 들어온 쓰기까지 끝나야 settle
     d1.resolve(ok);
-    await tick();
-    assert.equal(idle.settled, false, "기다리는 사이 들어온 쓰기가 남아 있음");
-    d2.resolve(ok);
     await idle.p;
     assert.equal(idle.settled, true);
+    assert.equal(w.s.calls.length, 1);
+  }
+});
+
+test("awaitWeekMemoIdle: 호출 시점의 쓰기만 기다림 — 뒤에 들어온 B 가 지연돼도 A 가 끝나면 settle(성공·실패)", async () => {
+  for (const ok of [true, false]) {
+    // (1) A 진행 중 대기 → 더 새 B 등록·지연 → A 만 끝나도 대기는 끝난다
+    resetWeekMemoSyncForTest();
+    {
+      const dA = deferred<boolean>(), dB = deferred<boolean>();
+      const w = writer([dA, dB]);
+      const a = R(61, 0), b = R(62, 1);
+      const pa = syncWeekMemo(a, w.write);
+      await tick();
+      const idle = track(awaitWeekMemoIdle());
+      const pb = track(syncWeekMemo(b, w.write));
+      await tick();
+      assert.equal(idle.settled, false, `ok=${ok}: A 가 끝나기 전`);
+      dA.resolve(ok);
+      assert.equal(await pa, ok ? "written" : "failed");
+      await tick();
+      assert.equal(idle.settled, true, `ok=${ok}: 뒤에 들어온 B 를 기다리지 않음`);
+      assert.equal(pb.settled, false, "B 는 아직 지연 중");
+      assert.deepEqual(w.s.calls, [a, b]);
+      const idle2 = track(awaitWeekMemoIdle()); // 이제 부르면 B 를 기다린다
+      await tick();
+      assert.equal(idle2.settled, false);
+      dB.resolve(true);
+      assert.equal(await pb.p, "written");
+      await idle2.p;
+      assert.deepEqual(w.s.stored, b);
+    }
+    // (2) X 실행 중 + A 대기 칸에서 대기 → 더 새 B 가 A 를 취소하고 대기 칸에 → X 가 끝나면 대기는 끝난다(B 지연과 무관)
+    resetWeekMemoSyncForTest();
+    {
+      const dX = deferred<boolean>(), dB = deferred<boolean>();
+      const w = writer([dX, dB]);
+      const x = R(50, -1), a = R(61, 0), b = R(62, 1);
+      const px = syncWeekMemo(x, w.write);
+      await tick();
+      const pa = track(syncWeekMemo(a, w.write));
+      const idle = track(awaitWeekMemoIdle());
+      const pb = track(syncWeekMemo(b, w.write));
+      await tick();
+      assert.equal(idle.settled, false);
+      dX.resolve(ok);
+      await px;
+      await tick();
+      assert.equal(pa.value, "stale");
+      assert.equal(idle.settled, true, `ok=${ok}: 대신 들어온 B 를 기다리지 않음`);
+      assert.equal(pb.settled, false);
+      dB.resolve(true);
+      assert.equal(await pb.p, "written");
+      assert.deepEqual(w.s.calls, [x, b]);
+    }
+  }
+  // (3) 기다림이 끝난 뒤 부른 쪽이 다음 일을 하기 전(await 0·1·2) 새 쓰기가 들어오면 그건 다음 대기가 기다린다
+  for (const k of [0, 1, 2]) {
+    resetWeekMemoSyncForTest();
+    const dA = deferred<boolean>(), dC = deferred<boolean>();
+    const w = writer([dA, dC]);
+    void syncWeekMemo(R(61, 0), w.write);
+    const idle = awaitWeekMemoIdle();
+    await tick();
+    dA.resolve(true);
+    await idle;
+    for (let i = 0; i < k; i++) await Promise.resolve();
+    const pc = syncWeekMemo(R(62, 1), w.write);
+    const idle2 = track(awaitWeekMemoIdle());
+    await tick();
+    assert.equal(idle2.settled, false, `k=${k}: 새 쓰기를 기다림`);
+    dC.resolve(true);
+    assert.equal(await pc, "written");
+    await idle2.p;
     assert.equal(w.s.calls.length, 2);
+  }
+});
+
+test("stale·skip 대기도 부른 때의 쓰기까지만: 뒤에 들어온 더 새 쓰기가 지연돼도 settle", async () => {
+  for (const ok of [true, false]) {
+    // (a) 낡은 값 stale: B 실행 중 낡은 A → 더 새 C 등록·지연 → B 가 끝나면 A 는 stale
+    resetWeekMemoSyncForTest();
+    {
+      const dB = deferred<boolean>(), dC = deferred<boolean>();
+      const w = writer([dB, dC]);
+      const a = R(61, 0), b = R(62, 1), c = R(63, 2);
+      const pb = syncWeekMemo(b, w.write);
+      await tick();
+      const pa = track(syncWeekMemo(a, w.write));
+      const pc = track(syncWeekMemo(c, w.write));
+      await tick();
+      assert.equal(pa.settled, false);
+      dB.resolve(ok);
+      await pb;
+      await tick();
+      assert.equal(pa.value, "stale", `ok=${ok}: C 지연과 무관하게 settle`);
+      assert.equal(pc.settled, false);
+      dC.resolve(true);
+      assert.equal(await pc.p, "written");
+      assert.deepEqual(w.s.calls, [b, c]);
+    }
+    // (b) skip="newer": B 실행 중 N(newer) → 더 새 C 등록·지연 → B 가 끝나면 N 은 skipped
+    resetWeekMemoSyncForTest();
+    {
+      const dB = deferred<boolean>(), dC = deferred<boolean>();
+      const w = writer([dB, dC]);
+      const b = R(62, 1), n = R(64, 2), c = R(63, 3);
+      const pb = syncWeekMemo(b, w.write);
+      await tick();
+      const pn = track(syncWeekMemo(n, w.write, { skip: "newer" }));
+      const pc = track(syncWeekMemo(c, w.write));
+      await tick();
+      assert.equal(pn.settled, false);
+      dB.resolve(ok);
+      await pb;
+      await tick();
+      assert.equal(pn.value, "skipped", `ok=${ok}`);
+      assert.equal(pc.settled, false);
+      dC.resolve(true);
+      assert.equal(await pc.p, "written");
+      assert.deepEqual(w.s.calls, [b, c], "newer 는 쓰지 않음");
+    }
+    // (c) skip="same"(쓴 적 없음): A 가 다시 읽는 중 S(same) → 더 새 C 등록·지연 → A 가 끝나면 S 는 skipped
+    resetWeekMemoSyncForTest();
+    {
+      const gate = deferred<void>(), dC = deferred<boolean>();
+      const calls: WeekReading[] = [];
+      const write = async (r: WeekReading, ctx: { proceed: () => boolean }) => {
+        if (calls.length === 0) await gate.p; // 첫 작업은 다시 읽는 중
+        if (!ctx.proceed()) return "skipped" as const;
+        calls.push(r);
+        return r.pct === 63 ? dC.p : ok;
+      };
+      const a = R(61, 0), s = R(60, 1), c = R(63, 2);
+      const pa = track(syncWeekMemo(a, write));
+      await tick();
+      const ps = track(syncWeekMemo(s, write, { skip: "same" }));
+      const pc = track(syncWeekMemo(c, write));
+      await tick();
+      assert.equal(ps.settled, false);
+      gate.resolve();
+      await tick();
+      assert.equal(pa.value, "stale");
+      assert.equal(ps.value, "skipped", `ok=${ok}: C 지연과 무관하게 settle`);
+      assert.equal(pc.settled, false);
+      dC.resolve(true);
+      assert.equal(await pc.p, "written");
+      assert.deepEqual(calls, [c]);
+    }
+  }
+});
+
+test("빈 일꾼에 낡은 A·새 B 를 await 없이 연속 등록 → A stale, B 만 씀(값 같음·다름, 인자 1·2개, 같은 시각 다른 값도)", async () => {
+  const pairs: [string, WeekReading, WeekReading][] = [
+    ["값 다름", R(61, 0), R(62, 1)],
+    ["값 같음", R(61, 0), R(61, 1)],
+    ["같은 시각 다른 값", R(61, 0), R(62, 0)],
+  ];
+  for (const [name, a, b] of pairs) {
+    for (const arity of [1, 2]) {
+      for (const k of [0, 1, 2]) {
+        resetWeekMemoSyncForTest();
+        const label = `${name} 인자${arity} await×${k}`;
+        const s = { calls: [] as WeekReading[], stored: null as WeekReading | null, running: 0, max: 0 };
+        const body = async (r: WeekReading) => {
+          s.calls.push(r);
+          s.running++;
+          s.max = Math.max(s.max, s.running);
+          await Promise.resolve();
+          s.stored = r;
+          s.running--;
+          return true;
+        };
+        const w1 = (r: WeekReading) => body(r);
+        const w2 = async (r: WeekReading, ctx: { proceed: () => boolean }) => (ctx.proceed() ? body(r) : ("skipped" as const));
+        const write = arity === 1 ? w1 : w2;
+        const pa = syncWeekMemo(a, write);
+        for (let i = 0; i < k; i++) await Promise.resolve();
+        const pb = syncWeekMemo(b, write);
+        const [oa, ob] = await Promise.all([pa, pb]);
+        assert.equal(ob, "written", label);
+        assert.deepEqual(s.stored, b, `${label}: 마지막 기록 = B`);
+        assert.deepEqual(s.calls[s.calls.length - 1], b, `${label}: B 뒤에 A 쓰기 없음`);
+        assert.equal(s.max, 1, `${label}: 동시 실행 없음`);
+        if (k === 0) {
+          assert.equal(oa, "stale", `${label}: 실행 직전 최신 검사`);
+          assert.deepEqual(s.calls, [b], `${label}: A write 0회`);
+        } else {
+          assert.ok(oa === "stale" || oa === "written", `${label}: ${oa}`);
+          assert.equal(s.calls.length, oa === "written" ? 2 : 1, label);
+        }
+      }
+    }
+  }
+  // 역순: 새 B 다음 낡은 A → A 는 stale, B 만
+  for (const arity of [1, 2]) {
+    resetWeekMemoSyncForTest();
+    const calls: WeekReading[] = [];
+    const w1 = async (r: WeekReading) => { calls.push(r); return true; };
+    const w2 = async (r: WeekReading, ctx: { proceed: () => boolean }) => (ctx.proceed() ? w1(r) : ("skipped" as const));
+    const a = R(61, 0), b = R(62, 1);
+    const write = arity === 1 ? w1 : w2;
+    const pb = syncWeekMemo(b, write);
+    const pa = syncWeekMemo(a, write);
+    assert.deepEqual(await Promise.all([pb, pa]), ["written", "stale"], `역순 인자${arity}`);
+    assert.deepEqual(calls, [b]);
   }
 });
 
@@ -282,6 +485,7 @@ test("A 진행 → B 대기 → C 등록: A 성공·실패 각각 B 취소, 최�
     const w = writer([d, true]);
     const a = R(61, 0), b = R(62, 1), c = R(63, 2);
     const pa = syncWeekMemo(a, w.write);
+    await tick(); // A 진행 중
     const pb = syncWeekMemo(b, w.write);
     const pc = syncWeekMemo(c, w.write);
     await tick();
