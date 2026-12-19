@@ -16,6 +16,8 @@
 //                          { action: "claude-cap", value: 10|20|…|100 } Claude 주간 사용량 잠금 %를 허브에 저장하고 엔진을 깨움(2.103.0).
 //                          그 주 초기화 시각까지만 유효 — 지나면 엔진·화면 모두 기본 50%. 10단위가 아니면 400 bad_cap.
 // GET also carries weeklyLock: { cap, stored, reading, locked, capUntil } — 엔진과 같은 규칙(weeklyLock.ts ↔ core.mjs).
+// 2.104.6 GET은 실시간 값을 허브 메모(orch:claude-week)에 맞춘다(weekMemoSync.ts): 실패하면 다음 GET이 같은 값을 최대 3번까지 다시 쓰고,
+// 한 줄씩 순서대로 써 낡은 값이 새 값을 덮지 않으며, 쓰기 직전 다시 읽어 엔진이 쓴 더 새 메모는 덮지 않는다.
 // GET reads each repo through a 60-second per-repo cache (repoCache.ts); every repos[i] carries readAt (ms, when the read
 // that produced it started). GET ?fresh=1 bypasses that cache and the Codex live cache. Every POST past auth and body
 // checks clears this instance's repo cache before answering. 보장 범위: 같은 인스턴스는 쓰기 뒤 모든 GET 이 새로 읽고,
@@ -34,6 +36,7 @@ import { GitHubError, approvePlan, checkIdea, createIdea, describeGitHubError, r
 import { pickWeekReading, validCap, weeklyLockView, type WeekReading, type WeeklyLockView } from "@/lib/orch/weeklyLock";
 import type { ClaudeLiveView } from "@/lib/orch/model";
 import { clearRepoCache, readRepoCached, readWeeklyLockCached } from "@/lib/orch/repoCache";
+import { syncWeekMemo } from "@/lib/orch/weekMemoSync";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -67,15 +70,28 @@ function liveWeekReading(live: ClaudeLiveView | null): WeekReading | null {
   return live?.ok && s && typeof s.pct === "number" && s.resetsAt ? { pct: s.pct, resetsAt: s.resetsAt, checkedAt: live.checkedAt } : null;
 }
 
-let lastMemoWrite = "";
+/**
+ * 2.104.6 실시간 값을 허브 메모에 맞춰야 하는지. null = 유효한 실시간 값 없음.
+ * skip 없음 = 써야 함(메모 없음, 또는 실시간이 더 새롭고 값이 다름) · "same" = 확인 시각이 같거나 실시간이 더 새롭고 값이 같음 ·
+ * "newer" = 메모의 확인 시각이 더 새로움(값이 같아도) 또는 같은 시각에 값이 다름 — 엔진 등 다른 쪽이 쓴 값을 덮지 않는다.
+ */
+function liveMemoDecision(liveReading: WeekReading | null, readings: readonly WeekReading[]): { reading: WeekReading; skip?: "same" | "newer" } | null {
+  if (!liveReading || !pickWeekReading([liveReading])) return null;
+  const best = pickWeekReading(readings);
+  if (!best) return { reading: liveReading };
+  const lt = Date.parse(liveReading.checkedAt), bt = Date.parse(best.checkedAt);
+  if (bt > lt) return { reading: liveReading, skip: "newer" };
+  const same = liveReading.pct === best.pct && Date.parse(liveReading.resetsAt) === Date.parse(best.resetsAt);
+  if (same) return { reading: liveReading, skip: "same" };
+  return lt > bt ? { reading: liveReading } : { reading: liveReading, skip: "newer" };
+}
+
 /** 실시간 Claude 값(있으면)을 메모들에 더해 잠금 상태를 만든다. 실시간 값이 메모보다 새롭고 다르면 허브 메모도 고쳐 엔진이 같은 값으로 판정하게. */
 async function weeklyLockWithLive(week: { capRaw: string; readings: WeekReading[] }, live: ClaudeLiveView | null): Promise<WeeklyLockView> {
   const liveReading = liveWeekReading(live);
-  const best = pickWeekReading(week.readings);
-  if (liveReading && liveReading.checkedAt !== lastMemoWrite && pickWeekReading([liveReading]) && (!best || (liveReading.checkedAt > best.checkedAt && (liveReading.pct !== best.pct || liveReading.resetsAt !== best.resetsAt)))) {
-    lastMemoWrite = liveReading.checkedAt; // 같은 실시간 값(60초 캐시)으로 폴링마다 다시 쓰지 않게
-    await writeWeekMemo(liveReading, process.env);
-  }
+  const d = liveMemoDecision(liveReading, week.readings);
+  // skip이 있어도 부른다(최신 확인 시각 등록·낡은 쓰기 뒤처리). 실패해도 화면 값·200은 그대로 — 다음 GET이 상한 안에서 다시 쓴다.
+  if (d) await syncWeekMemo(d.reading, (x, gate) => writeWeekMemo(x, process.env, undefined, { gate }), { skip: d.skip });
   return weeklyLockView(week.capRaw, liveReading ? [...week.readings, liveReading] : week.readings);
 }
 
