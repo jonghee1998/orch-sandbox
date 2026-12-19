@@ -13,6 +13,12 @@ export function charCount(text, { ignoreSpaces = false } = {}) {
   return Array.from(s).length;
 }
 
+/** Trim ends and collapse inner whitespace runs to one space. Non-strings return null. */
+export function squashSpaces(s) {
+  if (typeof s !== "string") return null;
+  return s.trim().replace(/\s+/g, " ");
+}
+
 /** Top n most frequent words (lowercased, punctuation stripped). Ties sorted alphabetically. */
 export function topWords(text, n = 3) {
   if (!Number.isInteger(n) || n <= 0) return [];
