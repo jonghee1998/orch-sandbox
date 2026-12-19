@@ -1,6 +1,36 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { wordCount, charCount, topWords, squashSpaces, truncateText } from "../src/text.mjs";
+import { wordCount, charCount, topWords, squashSpaces, truncateText, reverseText } from "../src/text.mjs";
+
+test("reverseText non-string", () => {
+  assert.equal(reverseText(null), null);
+  assert.equal(reverseText(undefined), null);
+  assert.equal(reverseText(123), null);
+  assert.equal(reverseText(["a"]), null);
+});
+
+test("reverseText empty and whitespace-only", () => {
+  assert.equal(reverseText(""), "");
+  assert.equal(reverseText("  "), "  ");
+  assert.equal(reverseText(" a"), "a ");
+});
+
+test("reverseText single char", () => {
+  assert.equal(reverseText("a"), "a");
+});
+
+test("reverseText korean", () => {
+  assert.equal(reverseText("안녕하세요"), "요세하녕안");
+});
+
+test("reverseText emoji", () => {
+  assert.equal(reverseText("a😀b"), "b😀a");
+  assert.equal(reverseText("😀😎"), "😎😀");
+});
+
+test("reverseText twice restores", () => {
+  assert.equal(reverseText(reverseText("한글😀abc")), "한글😀abc");
+});
 
 test("truncateText non-string", () => {
   assert.equal(truncateText(null, 3), null);
