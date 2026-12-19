@@ -93,6 +93,11 @@ export function awaitWeekMemoIdle(): Promise<void> {
   return new Promise((res) => idleWaiters.push(res));
 }
 
+/** 지금 진행 중이거나 대기 중인 메모 쓰기가 있는지(동기 확인). 기다린 뒤 다음 일 바로 앞에서 다시 확인하는 데 쓴다. */
+export function isWeekMemoBusy(): boolean {
+  return running || pending !== null;
+}
+
 function cancelPending(): void {
   const p = pending;
   if (!p) return;
