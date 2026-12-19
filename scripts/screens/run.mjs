@@ -11,7 +11,7 @@ const { chromium, webkit } = await import("@playwright/test");
 const server = http.createServer((req, res) => {
   if (req.url !== "/") { res.writeHead(404); return res.end(); }
   res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
-  res.end(renderPage());
+  res.end(renderPage({ updatedAt: "2026-12-19 10:00" }));
 });
 await new Promise((r) => server.listen(0, "127.0.0.1", r));
 const BASE = `http://127.0.0.1:${server.address().port}`;
