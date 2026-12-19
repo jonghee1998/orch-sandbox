@@ -36,7 +36,7 @@ import { GitHubError, approvePlan, checkIdea, createIdea, describeGitHubError, r
 import { pickWeekReading, validCap, weeklyLockView, type WeekReading, type WeeklyLockView } from "@/lib/orch/weeklyLock";
 import type { ClaudeLiveView } from "@/lib/orch/model";
 import { clearRepoCache, readRepoCached, readWeeklyLockCached } from "@/lib/orch/repoCache";
-import { syncWeekMemo } from "@/lib/orch/weekMemoSync";
+import { awaitWeekMemoIdle, syncWeekMemo, weekMemoBusy } from "@/lib/orch/weekMemoSync";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -148,9 +148,19 @@ async function handleAction(b: Record<string, unknown>): Promise<Response> {
     const pick = pickWeekReading(liveReading ? [...week.readings, liveReading] : week.readings);
     if (!pick) return NextResponse.json({ error: "week_unknown" }, { status: 503, headers: NOSTORE });
     const stored = `${pct}@${new Date(Date.parse(pick.resetsAt)).toISOString()}`;
+    // 2.104.6 엔진을 깨우기 전에 실시간 값부터 허브 메모에 맞춘다. 실패해도 잠금 % 저장·깨우기는 한다.
+    const d = liveMemoDecision(liveReading, week.readings);
+    let memo: "written" | "already" | "skipped" | "failed" = "skipped";
+    if (d) {
+      let o: Awaited<ReturnType<typeof syncWeekMemo>>;
+      try { o = await syncWeekMemo(d.reading, (x, ctx) => writeWeekMemo(x, process.env, undefined, { ctx }), { skip: d.skip }); } catch { o = "failed"; }
+      memo = o === "written" ? "written" : o === "reused" ? "already" : o === "failed" ? "failed" : "skipped";
+    }
+    // 진행 중인 (더 새) 메모 쓰기가 끝날 때까지 기다린다. 기다리는 사이 새 쓰기가 들어올 수 있으니 cap 저장 바로 앞에서 다시 확인한다.
+    do { await awaitWeekMemoIdle(); } while (weekMemoBusy());
     try {
       const r = await writeWeeklyCap(stored, repos, process.env);
-      return NextResponse.json({ ok: true, cap: pct, stored, woke: r.woke }, { headers: NOSTORE });
+      return NextResponse.json({ ok: true, cap: pct, stored, woke: r.woke, memo }, { headers: NOSTORE });
     } catch (e) {
       return NextResponse.json({ error: "github_error", detail: describeGitHubError(e) }, { status: 502, headers: NOSTORE });
     }
