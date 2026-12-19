@@ -34,7 +34,7 @@ import { GitHubError, approvePlan, checkIdea, createIdea, describeGitHubError, r
 import { pickWeekReading, validCap, weeklyLockView, type WeekReading, type WeeklyLockView } from "@/lib/orch/weeklyLock";
 import type { ClaudeLiveView } from "@/lib/orch/model";
 import { clearRepoCache, readRepoCached, readWeeklyLockCached } from "@/lib/orch/repoCache";
-import { syncWeekMemo } from "@/lib/orch/weekMemoSync";
+import { awaitWeekMemoIdle, syncWeekMemo, weekMemoBusy } from "@/lib/orch/weekMemoSync";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -145,9 +145,19 @@ async function handleAction(b: Record<string, unknown>): Promise<Response> {
     const pick = pickWeekReading(liveReading ? [...week.readings, liveReading] : week.readings);
     if (!pick) return NextResponse.json({ error: "week_unknown" }, { status: 503, headers: NOSTORE });
     const stored = `${pct}@${new Date(Date.parse(pick.resetsAt)).toISOString()}`;
+    // 엔진을 깨우기 전에 실시간 값을 메모에 맞춘다(2.104.6). 실패해도 cap 저장·깨우기는 한다.
+    let memo: "written" | "already" | "skipped" | "failed" = "skipped";
+    const d = liveMemoDecision(liveReading, week.readings);
+    if (d) {
+      const o = await syncWeekMemo(d.reading, (x, begin) => writeWeekMemo(x, process.env, undefined, { begin }), { skip: d.skip });
+      memo = o === "written" ? "written" : o === "reused" ? "already" : o === "failed" ? "failed" : "skipped";
+    }
+    // 이 프로세스에서 진행 중이거나 그 사이 새로 등록된 쓰기가 모두 끝날 때까지 반복해 기다린다.
+    // 기다림이 끝난 뒤 이 await가 돌아오기 전 한 박자에 새 쓰기가 들어올 수 있으므로 cap 저장 바로 앞(await 없음)에서 다시 확인한다.
+    do { await awaitWeekMemoIdle(); } while (weekMemoBusy());
     try {
       const r = await writeWeeklyCap(stored, repos, process.env);
-      return NextResponse.json({ ok: true, cap: pct, stored, woke: r.woke }, { headers: NOSTORE });
+      return NextResponse.json({ ok: true, cap: pct, stored, woke: r.woke, memo }, { headers: NOSTORE });
     } catch (e) {
       return NextResponse.json({ error: "github_error", detail: describeGitHubError(e) }, { status: 502, headers: NOSTORE });
     }

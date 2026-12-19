@@ -175,6 +175,11 @@ export function awaitWeekMemoIdle(): Promise<void> {
   return new Promise<void>((res) => { idleWaiters.push(res); });
 }
 
+/** 지금 시작했거나 대기 중인 메모 쓰기가 있는가(동기 확인 — awaitWeekMemoIdle이 돌아온 뒤 부른 쪽 await 사이에 새 쓰기가 들어왔는지 보는 용도). */
+export function weekMemoBusy(): boolean {
+  return running !== null || slot !== null;
+}
+
 /** 테스트용: 지금 상태(값은 `${pct}@${resetsAt}` 키). */
 export function weekMemoSyncStateForTest() {
   return {
@@ -187,6 +192,11 @@ export function weekMemoSyncStateForTest() {
     running: running?.key ?? null,
     queued: slot?.key ?? null,
   };
+}
+
+/** 테스트용: awaitWeekMemoIdle로 기다리는 호출 수(POST가 동기화 지점에 닿았다는 신호). */
+export function weekMemoIdleWaitersForTest(): number {
+  return idleWaiters.length;
 }
 
 export function resetWeekMemoSyncForTest(): void {
