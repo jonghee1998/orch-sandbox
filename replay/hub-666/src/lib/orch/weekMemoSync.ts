@@ -68,6 +68,14 @@ export function awaitWeekMemoIdle(): Promise<void> {
   return Promise.all(snap).then(() => undefined);
 }
 
+/**
+ * 이 프로세스에 아직 끝나지 않은 메모 쓰기가 있는지(동기 확인). awaitWeekMemoIdle 이 돌려준 뒤 호출자의 await 가 돌아오기 전
+ * 한 박자에 새 쓰기가 들어올 수 있으니, 다음 일(cap 저장) 바로 앞에서 다시 확인하는 데 쓴다.
+ */
+export function weekMemoWriteInFlight(): boolean {
+  return live.size > 0;
+}
+
 function settle(job: Job, outcome: WeekMemoSyncOutcome): void {
   live.delete(job);
   job.resolve(outcome);
