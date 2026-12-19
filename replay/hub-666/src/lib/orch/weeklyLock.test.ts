@@ -9,7 +9,8 @@ import { WEEKLY_CAP_LABEL, WEEKLY_MEMO_LABEL, HUB_REPO, SANDBOX_REPO, capFor, ca
 import { resetRepoCacheForTest } from "./repoCache";
 import { resetCodexCacheForTest } from "./codexLive";
 import { claudeLive, resetLiveCacheForTest } from "./liveUsage";
-import { resetWeekMemoSyncForTest } from "./weekMemoSync";
+import { resetWeekMemoSyncForTest, syncWeekMemo } from "./weekMemoSync";
+import { writeWeekMemo } from "./github";
 
 type Core = {
   validCap: (v: unknown) => number | null;
@@ -94,11 +95,19 @@ type Call = { host: string; method: string; path: string; body?: string };
 type LiveOpt = { live?: { pct: number; resetsAt: string }; fail?: boolean };
 /** 2.104.6 허브 메모 라벨 실패 흉내(테스트가 중간에 값을 바꿀 수 있게 객체를 참조로 넘김).
  *  failMemoWrites=N: 허브 WEEKLY_MEMO_LABEL 라벨 PATCH·POST 처음 N번 500 · failMemoReads: 어느 저장소든 그 라벨 GET 500 */
-type GhOpt = { failMemoWrites?: number; failMemoReads?: boolean };
+type GhOpt = {
+  failMemoWrites?: number;
+  failMemoReads?: boolean;
+  /** 처음 N번의 메모 라벨 GET만 500(그 뒤는 정상) — POST의 첫 조회만 실패시키고 쓰기 직전 재조회는 성공시키는 데 씀 */
+  failMemoReadCount?: number;
+  /** 허브 메모 라벨 PATCH·POST가 gate가 풀릴 때까지 응답을 미루고, 풀리면 status(200/500)로 응답. 호출 기록은 응답 전에 남음 */
+  holdMemoWrites?: { gate: Promise<void>; status: number };
+};
 
 function fakeGitHub(labels: Record<string, Record<string, string>>, liveOpt: LiveOpt = {}, ghOpt: GhOpt = {}) {
   const failMemoWrite = (repo: string, name: string) => {
-    if (repo !== HUB_REPO || name !== WEEKLY_MEMO_LABEL || !(Number(ghOpt.failMemoWrites) > 0)) return false;
+    if (repo !== HUB_REPO || name !== WEEKLY_MEMO_LABEL) return false;
+    if (!(Number(ghOpt.failMemoWrites) > 0)) return false;
     ghOpt.failMemoWrites = Number(ghOpt.failMemoWrites) - 1;
     return true;
   };
@@ -108,6 +117,12 @@ function fakeGitHub(labels: Record<string, Record<string, string>>, liveOpt: Liv
     const method = init?.method ?? "GET";
     calls.push({ host: u.hostname, method, path: u.pathname, body: init?.body ? String(init.body) : undefined });
     const json = (status: number, j: unknown) => new Response(JSON.stringify(j), { status, headers: { "content-type": "application/json" } });
+    // 허브 메모 쓰기: 지연 옵션이 있으면 gate가 풀릴 때까지 기다린 뒤(500이면 실패 응답, 200이면 null=정상 처리), 없으면 failMemoWrites 규칙
+    const memoWriteGate = async (r: string, name: string): Promise<Response | null> => {
+      const h = ghOpt.holdMemoWrites;
+      if (h && r === HUB_REPO && name === WEEKLY_MEMO_LABEL) { await h.gate; return h.status === 200 ? null : json(500, {}); }
+      return failMemoWrite(r, name) ? json(500, {}) : null;
+    };
     if (u.hostname === "api.anthropic.com") {
       if (u.pathname === "/api/oauth/usage" && method === "GET" && liveOpt.live && !liveOpt.fail) return json(200, { seven_day: { utilization: liveOpt.live.pct, resets_at: liveOpt.live.resetsAt } });
       if (u.pathname === "/api/oauth/usage") return json(500, {});
@@ -119,8 +134,11 @@ function fakeGitHub(labels: Record<string, Record<string, string>>, liveOpt: Liv
     const lm = /^\/labels\/(.+)$/.exec(rest);
     if (lm) {
       const name = decodeURIComponent(lm[1]);
-      if (method === "GET" && ghOpt.failMemoReads && name === WEEKLY_MEMO_LABEL) return json(500, {});
-      if (method === "PATCH" && failMemoWrite(repo, name)) return json(500, {});
+      if (method === "GET" && name === WEEKLY_MEMO_LABEL && (ghOpt.failMemoReads || Number(ghOpt.failMemoReadCount) > 0)) {
+        if (!ghOpt.failMemoReads) ghOpt.failMemoReadCount = Number(ghOpt.failMemoReadCount) - 1;
+        return json(500, {});
+      }
+      if (method === "PATCH") { const g = await memoWriteGate(repo, name); if (g) return g; }
       if (method === "GET") return labels[repo]?.[name] == null ? json(404, { message: "Not Found" }) : json(200, { name, description: labels[repo][name] });
       if (method === "PATCH") {
         if (labels[repo]?.[name] == null) return json(404, { message: "Not Found" });
@@ -128,7 +146,7 @@ function fakeGitHub(labels: Record<string, Record<string, string>>, liveOpt: Liv
         return json(200, {});
       }
     }
-    if (rest === "/labels" && method === "POST") { const b = JSON.parse(String(init!.body)); if (failMemoWrite(repo, b.name)) return json(500, {}); (labels[repo] ??= {})[b.name] = b.description; return json(201, {}); }
+    if (rest === "/labels" && method === "POST") { const b = JSON.parse(String(init!.body)); const g = await memoWriteGate(repo, b.name); if (g) return g; (labels[repo] ??= {})[b.name] = b.description; return json(201, {}); }
     if (rest === "/actions/workflows/orchestrator.yml/dispatches" && method === "POST") return new Response(null, { status: 204 });
     if (method !== "GET") return json(404, {});
     if (rest === "") return json(200, { homepage: null });
@@ -474,4 +492,278 @@ test("2.104.6 GET: 실시간 값이 있다가 조회 실패로 비면 메모를 
     assert.equal(labels[HUB_REPO][WEEKLY_MEMO_LABEL], weekMemo(live), "앞 메모 그대로");
     assert.equal(r.weeklyLock.reading?.pct, 63, "화면은 허브 메모 기록");
   }, liveOpt);
+});
+
+// 2.104.6 재발 방지(스텝 2): POST claude-cap은 엔진을 깨우기 전에 실시간 값부터 허브 메모에 맞추고, 진행 중인 최신 메모 쓰기가 끝나길 기다린다.
+type PostBody = { ok: boolean; cap: number; stored: string; woke: string[]; memo: string };
+const isHubLabelWrite = (c: Call, label: string) =>
+  c.host === "api.github.com" &&
+  ((c.method === "PATCH" && decodeURIComponent(c.path) === `/repos/${HUB_REPO}/labels/${label}`) || (c.method === "POST" && c.path === `/repos/${HUB_REPO}/labels` && JSON.parse(c.body ?? "{}").name === label));
+const memoWriteIdx = (calls: Call[]) => calls.findIndex((c) => isHubLabelWrite(c, WEEKLY_MEMO_LABEL));
+const capWriteIdx = (calls: Call[]) => calls.findIndex((c) => isHubLabelWrite(c, WEEKLY_CAP_LABEL));
+const dispatchIdx = (calls: Call[]) => calls.findIndex((c) => c.method === "POST" && c.path.endsWith("/actions/workflows/orchestrator.yml/dispatches"));
+const memoLabelWrites = (calls: Call[]) => calls.filter((c) => isHubLabelWrite(c, WEEKLY_MEMO_LABEL)).length;
+const flush = async (n = 10) => { for (let i = 0; i < n; i++) await new Promise((r) => setImmediate(r)); };
+const deferred = () => { let release!: () => void; const gate = new Promise<void>((r) => { release = r; }); return { gate, release }; };
+/** POST가 본문 파싱·메모 조회를 끝냈다는 신호: 시작한 뒤 허브·시험장·저장소 메모 GET 3개가 모두 호출 기록에 남을 때까지 기다린 뒤 이벤트 루프를 더 돌린다. */
+async function untilPostRead(calls: Call[], since: number) {
+  for (let i = 0; i < 200; i++) {
+    if (calls.slice(since).filter((c) => c.method === "GET" && decodeURIComponent(c.path).endsWith(`/labels/${WEEKLY_MEMO_LABEL}`)).length >= 3) break;
+    await new Promise((r) => setImmediate(r));
+  }
+  await flush();
+}
+const bodyOf = async (r: Response) => (await r.json()) as PostBody;
+const callMemoSync = (r: WeekReading) => syncWeekMemo(r, (x, ctx) => writeWeekMemo(x, process.env, fetch, { claim: ctx.claim }));
+const later = (r: WeekReading, ms: number): WeekReading => ({ ...r, checkedAt: new Date(Date.parse(r.checkedAt) + ms).toISOString() });
+
+test("2.104.6 POST (a) 실시간만 유효 → 메모 쓰기가 cap 저장·dispatches보다 먼저, memo written", async () => {
+  await withRoute({}, ENV_LIVE, async ({ post, calls, labels }) => {
+    const live = await primeLive();
+    const r = await post({ action: "claude-cap", value: 70 });
+    assert.equal(r.status, 200);
+    const j = await bodyOf(r);
+    assert.equal(j.memo, "written");
+    assert.equal(labels[HUB_REPO][WEEKLY_MEMO_LABEL], weekMemo(live));
+    const m = memoWriteIdx(calls), cap = capWriteIdx(calls), d = dispatchIdx(calls);
+    assert.ok(m >= 0 && cap >= 0 && d >= 0);
+    assert.ok(m < d, "메모 쓰기 < 첫 dispatches");
+    assert.ok(m < cap, "메모 쓰기 < orch:claude-cap 저장");
+    assert.equal(labels[HUB_REPO][WEEKLY_CAP_LABEL], j.stored);
+  }, { live: { pct: 63, resetsAt: inMs(2 * DAY) } });
+});
+
+test("2.104.6 POST (b) 메모가 실시간보다 새로움 → memo skipped, 허브 메모 쓰기 0회, 저장소 메모 그대로", async () => {
+  const memo = weekMemo({ pct: 63, resetsAt: inMs(3 * DAY), checkedAt: inMs(60_000) });
+  await withRoute({ [REPO]: { [WEEKLY_MEMO_LABEL]: memo } }, ENV_LIVE, async ({ post, calls, labels }) => {
+    await primeLive();
+    const r = await post({ action: "claude-cap", value: 70 });
+    assert.equal(r.status, 200);
+    assert.equal((await bodyOf(r)).memo, "skipped");
+    assert.equal(memoLabelWrites(calls), 0);
+    assert.equal(labels[REPO][WEEKLY_MEMO_LABEL], memo);
+    assert.ok(capWriteIdx(calls) >= 0 && dispatchIdx(calls) >= 0);
+  }, { live: { pct: 10, resetsAt: inMs(2 * DAY) } });
+});
+
+test("2.104.6 POST (c) 실시간 resetsAt 지남 + 유효 메모 → memo skipped, 메모 쓰기 0회", async () => {
+  const memo = weekMemo({ pct: 63, resetsAt: inMs(3 * DAY), checkedAt: inMs(-60_000) });
+  await withRoute({ [REPO]: { [WEEKLY_MEMO_LABEL]: memo } }, ENV_LIVE, async ({ post, calls }) => {
+    await claudeLive(process.env);
+    const r = await post({ action: "claude-cap", value: 70 });
+    assert.equal(r.status, 200);
+    assert.equal((await bodyOf(r)).memo, "skipped");
+    assert.equal(memoLabelWrites(calls), 0);
+  }, { live: { pct: 10, resetsAt: inMs(-3600_000) } });
+});
+
+test("2.104.6 POST (d) 메모 쓰기 실패 → 200·memo failed, cap 저장·dispatches", async () => {
+  await withRoute({}, ENV_LIVE, async ({ post, calls, labels }) => {
+    await primeLive();
+    const r = await post({ action: "claude-cap", value: 70 });
+    assert.equal(r.status, 200);
+    const j = await bodyOf(r);
+    assert.equal(j.memo, "failed");
+    assert.equal(labels[HUB_REPO][WEEKLY_CAP_LABEL], j.stored);
+    assert.ok(dispatchIdx(calls) >= 0);
+    assert.equal(labels[HUB_REPO]?.[WEEKLY_MEMO_LABEL], undefined);
+  }, { live: { pct: 63, resetsAt: inMs(2 * DAY) } }, { failMemoWrites: 99 });
+});
+
+test("2.104.6 POST (e) GET이 메모를 쓴 뒤 메모 읽기 실패 → memo already, 허브 메모 쓰기 0회", async () => {
+  await withRoute({}, ENV_LIVE, async ({ post, get, calls, labels, opts }) => {
+    const live = await primeLive();
+    await get();
+    assert.equal(labels[HUB_REPO][WEEKLY_MEMO_LABEL], weekMemo(live), "GET이 씀");
+    const before = memoLabelWrites(calls);
+    assert.ok(before >= 1);
+    opts.failMemoReads = true;
+    const r = await post({ action: "claude-cap", value: 70 });
+    assert.equal(r.status, 200);
+    const j = await bodyOf(r);
+    assert.equal(j.memo, "already");
+    assert.equal(memoLabelWrites(calls), before, "이 POST 동안 허브 메모 PATCH·POST 0회");
+    assert.equal(labels[HUB_REPO][WEEKLY_CAP_LABEL], j.stored);
+    assert.ok(dispatchIdx(calls) >= 0);
+  }, { live: { pct: 63, resetsAt: inMs(2 * DAY) } });
+});
+
+type Outcome = "성공" | "실패";
+const postf = (outcome: Outcome) => async () => {
+    await withRoute({}, ENV_LIVE, async ({ post, calls, labels, opts }) => {
+      const A = await primeLive();
+      const B = later(A, 1000);
+      const h = deferred();
+      opts.holdMemoWrites = { gate: h.gate, status: outcome === "성공" ? 200 : 500 };
+      const pB = callMemoSync(B);
+      await flush();
+      assert.ok(memoLabelWrites(calls) >= 1, "B의 쓰기가 시작돼 지연 중");
+      const since = calls.length;
+      let done = false;
+      const pPost = post({ action: "claude-cap", value: 70 }).then((r) => { done = true; return r; });
+      await untilPostRead(calls, since);
+      assert.equal(capWriteIdx(calls), -1, "지연 중 cap 쓰기 0회");
+      assert.equal(dispatchIdx(calls), -1, "지연 중 dispatches 0회");
+      assert.equal(done, false);
+      h.release();
+      const r = await pPost;
+      assert.equal(await pB, outcome === "성공" ? "written" : "failed");
+      assert.equal(r.status, 200);
+      const j = await bodyOf(r);
+      assert.equal(j.memo, "skipped", "낡은 A는 stale");
+      assert.equal(labels[HUB_REPO][WEEKLY_CAP_LABEL], j.stored);
+      assert.ok(dispatchIdx(calls) >= 0);
+      if (outcome === "성공") assert.equal(labels[HUB_REPO][WEEKLY_MEMO_LABEL], weekMemo(B));
+    }, { live: { pct: 63, resetsAt: inMs(2 * DAY) } });
+};
+
+const postg = (outcome: Outcome) => async () => {
+    const memo = weekMemo({ pct: 63, resetsAt: inMs(3 * DAY), checkedAt: inMs(-60_000) });
+    // 토큰 없음(ENV)과 실시간 조회 500(ENV_LIVE + fail) 두 모양 모두 liveReading null
+    for (const [env, liveOpt] of [[ENV, {}], [ENV_LIVE, { fail: true }]] as const) {
+      await withRoute({ [REPO]: { [WEEKLY_MEMO_LABEL]: memo } }, env, async ({ post, calls, labels, opts }) => {
+        if (env === ENV_LIVE) assert.equal((await claudeLive(process.env))?.ok, false);
+        const B: WeekReading = { pct: 64, resetsAt: inMs(3 * DAY), checkedAt: inMs(-1000) };
+        const h = deferred();
+        opts.holdMemoWrites = { gate: h.gate, status: outcome === "성공" ? 200 : 500 };
+        const pB = callMemoSync(B);
+        await flush();
+        assert.ok(memoLabelWrites(calls) >= 1, "B의 쓰기가 시작돼 지연 중");
+        const since = calls.length;
+        let done = false;
+        const pPost = post({ action: "claude-cap", value: 70 }).then((r) => { done = true; return r; });
+        await untilPostRead(calls, since);
+        assert.equal(capWriteIdx(calls), -1);
+        assert.equal(dispatchIdx(calls), -1);
+        assert.equal(done, false);
+        h.release();
+        const r = await pPost;
+        await pB;
+        assert.equal(r.status, 200);
+        const j = await bodyOf(r);
+        assert.equal(j.memo, "skipped");
+        assert.equal(labels[HUB_REPO][WEEKLY_CAP_LABEL], j.stored);
+        assert.ok(dispatchIdx(calls) >= 0);
+      }, liveOpt);
+    }
+};
+
+const posth = (outcome: Outcome) => async () => {
+    // 라벨이 이미 있어야 A의 PATCH 한 번으로 끝난다(없으면 PATCH 404 뒤 POST가 B의 지연에 걸림)
+    await withRoute({ [HUB_REPO]: { [WEEKLY_MEMO_LABEL]: "" } }, ENV_LIVE, async ({ post, calls, labels, opts }) => {
+      const A = await primeLive();
+      const B = later(A, 1000);
+      const hA = deferred(), hB = deferred();
+      opts.holdMemoWrites = { gate: hA.gate, status: 200 };
+      const pPost = post({ action: "claude-cap", value: 70 });
+      for (let i = 0; i < 200 && memoLabelWrites(calls) < 1; i++) await new Promise((r) => setImmediate(r));
+      assert.ok(memoLabelWrites(calls) >= 1, "POST 자신의 A 쓰기가 지연 중");
+      const pB = callMemoSync(B); // A가 쓰는 동안 줄에 선 더 새 B
+      opts.holdMemoWrites = { gate: hB.gate, status: outcome === "성공" ? 200 : 500 };
+      hA.release();
+      await flush();
+      assert.equal(capWriteIdx(calls), -1, "A가 끝나도 B가 끝나기 전엔 cap 쓰기 0회");
+      assert.equal(dispatchIdx(calls), -1);
+      hB.release();
+      const r = await pPost;
+      assert.equal(await pB, outcome === "성공" ? "written" : "failed");
+      assert.equal(r.status, 200);
+      assert.equal((await bodyOf(r)).memo, "written");
+      assert.ok(capWriteIdx(calls) >= 0 && dispatchIdx(calls) >= 0);
+      assert.ok(labels[HUB_REPO][WEEKLY_CAP_LABEL]);
+    }, { live: { pct: 63, resetsAt: inMs(2 * DAY) } });
+};
+
+test("2.104.6 POST (f) 더 새 값 B의 메모 쓰기가 지연되면 낡은 값 POST는 끝날 때까지 cap 저장·dispatches 0회(B 성공)", postf("성공"));
+test("2.104.6 POST (f) 더 새 값 B의 메모 쓰기가 지연되면 낡은 값 POST는 끝날 때까지 cap 저장·dispatches 0회(B 실패)", postf("실패"));
+test("2.104.6 POST (g) 실시간 값 없는 POST도 진행 중 메모 쓰기가 끝나길 기다림(B 성공)", postg("성공"));
+test("2.104.6 POST (g) 실시간 값 없는 POST도 진행 중 메모 쓰기가 끝나길 기다림(B 실패)", postg("실패"));
+test("2.104.6 POST (h) A 쓰기 중 B 등록 → A가 끝나도 B가 끝날 때까지 cap 저장 0회(B 성공)", posth("성공"));
+test("2.104.6 POST (h) A 쓰기 중 B 등록 → A가 끝나도 B가 끝날 때까지 cap 저장 0회(B 실패)", posth("실패"));
+
+test("2.104.6 POST (j) 앞서 GET이 실시간 값을 쓴 뒤 실시간 조회가 실패(값→null)하면 memo skipped, 쓰기 0회, 앞 메모 그대로", async () => {
+  const liveOpt: LiveOpt = { live: { pct: 63, resetsAt: inMs(2 * DAY) } };
+  await withRoute({}, ENV_LIVE, async ({ post, get, calls, labels }) => {
+    const live = await primeLive();
+    await get();
+    assert.equal(labels[HUB_REPO][WEEKLY_MEMO_LABEL], weekMemo(live));
+    liveOpt.fail = true;
+    assert.equal((await claudeLive(process.env, true))?.ok, false);
+    const before = memoLabelWrites(calls);
+    const r = await post({ action: "claude-cap", value: 70 });
+    assert.equal(r.status, 200);
+    const j = await bodyOf(r);
+    assert.equal(j.memo, "skipped");
+    assert.equal(memoLabelWrites(calls), before);
+    assert.equal(labels[HUB_REPO][WEEKLY_MEMO_LABEL], weekMemo(live));
+    assert.equal(j.stored, `70@${live.resetsAt}`);
+  }, liveOpt);
+});
+
+test("2.104.6 POST (k) 같은 실시간 값으로 POST 두 개가 동시에 와도 허브 메모 쓰기는 한 번", async () => {
+  await withRoute({ [HUB_REPO]: { [WEEKLY_MEMO_LABEL]: "" } }, ENV_LIVE, async ({ post, calls, labels }) => {
+    const live = await primeLive();
+    const [r1, r2] = await Promise.all([post({ action: "claude-cap", value: 70 }), post({ action: "claude-cap", value: 80 })]);
+    assert.equal(r1.status, 200);
+    assert.equal(r2.status, 200);
+    assert.equal(memoLabelWrites(calls), 1);
+    assert.equal(labels[HUB_REPO][WEEKLY_MEMO_LABEL], weekMemo(live));
+    assert.deepEqual([(await bodyOf(r1)).memo, (await bodyOf(r2)).memo].sort(), ["written", "written"]);
+  }, { live: { pct: 63, resetsAt: inMs(2 * DAY) } });
+});
+
+test("2.104.6 POST (i)기다림이 끝난 직후 한 박자(await 0~60번) 사이에 새 쓰기가 들어와도 cap 저장은 그 쓰기가 끝난 뒤", async () => {
+  let registeredBeforeCap = 0;
+  for (let k = 0; k <= 60; k++) {
+    await withRoute({ [HUB_REPO]: { [WEEKLY_MEMO_LABEL]: "" } }, ENV_LIVE, async ({ post, calls, opts }) => {
+      const A = await primeLive();
+      const hA = deferred(), hB = deferred();
+      opts.holdMemoWrites = { gate: hA.gate, status: 200 };
+      const pPost = post({ action: "claude-cap", value: 70 });
+      for (let i = 0; i < 200 && memoLabelWrites(calls) < 1; i++) await new Promise((r) => setImmediate(r));
+      opts.holdMemoWrites = { gate: hB.gate, status: 200 };
+      hA.release();
+      // A 해제 직후 k번째 마이크로태스크에서 B를 등록(setImmediate 없이 촘촘하게 — 기다림이 돌아오기 전 한 박자도 지나가게)
+      for (let i = 0; i < k; i++) await Promise.resolve();
+      const capStartedAtRegister = capWriteIdx(calls) !== -1;
+      const pB = callMemoSync(later(A, 1000));
+      if (!capStartedAtRegister) registeredBeforeCap++;
+      await flush();
+      const releaseLen = calls.length;
+      hB.release();
+      const r = await pPost;
+      await pB;
+      assert.equal(r.status, 200);
+      if (!capStartedAtRegister) assert.ok(capWriteIdx(calls) >= releaseLen, `k=${k}: B 등록 때 cap 저장 전이었으면 cap 쓰기는 B 해제(호출 ${releaseLen}) 뒤, 실제 ${capWriteIdx(calls)}`);
+    }, { live: { pct: 63, resetsAt: inMs(2 * DAY) } });
+  }
+  assert.ok(registeredBeforeCap > 0);
+});
+
+test("2.104.6 POST 쓰기 직전 재조회에서 더 새 엔진 메모 발견 → memo skipped, 쓰기 0회, 문자열 보존, cap·dispatch 진행", async () => {
+  const C = weekMemo({ pct: 80, resetsAt: inMs(2 * DAY), checkedAt: inMs(60_000) });
+  await withRoute({ [HUB_REPO]: { [WEEKLY_MEMO_LABEL]: C } }, ENV_LIVE, async ({ post, calls, labels }) => {
+    await primeLive();
+    const r = await post({ action: "claude-cap", value: 70 });
+    assert.equal(r.status, 200);
+    const j = await bodyOf(r);
+    assert.equal(j.memo, "skipped");
+    assert.equal(memoLabelWrites(calls), 0);
+    assert.equal(labels[HUB_REPO][WEEKLY_MEMO_LABEL], C);
+    assert.equal(labels[HUB_REPO][WEEKLY_CAP_LABEL], j.stored);
+    assert.ok(dispatchIdx(calls) >= 0);
+  }, { live: { pct: 60, resetsAt: inMs(2 * DAY) } }, { failMemoReadCount: 3 }); // 최초 조회(허브·시험장·저장소 3곳)만 실패
+});
+
+test("2.104.6 POST 쓰기 직전 재조회 실패 → memo failed, 메모 쓰기 0회, cap·dispatch 진행", async () => {
+  await withRoute({}, ENV_LIVE, async ({ post, calls, labels }) => {
+    await primeLive();
+    const r = await post({ action: "claude-cap", value: 70 });
+    assert.equal(r.status, 200);
+    const j = await bodyOf(r);
+    assert.equal(j.memo, "failed");
+    assert.equal(memoLabelWrites(calls), 0);
+    assert.equal(labels[HUB_REPO][WEEKLY_CAP_LABEL], j.stored);
+    assert.ok(dispatchIdx(calls) >= 0);
+  }, { live: { pct: 60, resetsAt: inMs(2 * DAY) } }, { failMemoReads: true });
 });

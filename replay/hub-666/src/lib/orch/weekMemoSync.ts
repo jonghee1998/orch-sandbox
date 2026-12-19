@@ -96,6 +96,11 @@ export function awaitWeekMemoIdle(): Promise<void> {
   return settle(chain);
 }
 
+/** 지금 줄(chain)의 식별값. 새 쓰기가 줄에 서면 바뀐다 — 기다린 뒤 '그새 새 쓰기가 들어왔는지' 동기적으로 확인하는 데 쓴다. */
+export function weekMemoChain(): Promise<void> {
+  return chain;
+}
+
 export function resetWeekMemoSyncForTest(): void {
   gen = null;
   lastWrite = null;
