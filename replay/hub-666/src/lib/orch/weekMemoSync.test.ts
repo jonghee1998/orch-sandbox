@@ -2,7 +2,7 @@
 // 가짜 write(가짜 저장소 변수)로 규칙을 보고, 동시성·재조회 경우는 실제 writeWeekMemo를 가짜 fetch(허브 라벨 한 개)에 이어서 돌린다.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { WEEK_MEMO_MAX_ATTEMPTS, awaitWeekMemoIdle, resetWeekMemoSyncForTest, syncWeekMemo, type WeekMemoSyncOutcome, type WeekMemoWrite } from "./weekMemoSync";
+import { WEEK_MEMO_MAX_ATTEMPTS, awaitWeekMemoIdle, isOwnWeekMemo, resetWeekMemoSyncForTest, syncWeekMemo, type WeekMemoSyncOutcome, type WeekMemoWrite } from "./weekMemoSync";
 import { writeWeekMemo } from "./github";
 import { weekMemo, type WeekReading } from "./weeklyLock";
 
@@ -919,4 +919,30 @@ it("같은 확인 시각: 저장된 것이 쓸 내용과 글자까지 같으면 
   assert.equal(await syncWeekMemo(B, realWrite(h)), "skipped");
   assert.equal(h.sends(), 0);
   assert.equal(h.desc, weekMemo(D));
+});
+
+it("isOwnWeekMemo: 보낸 값(성공·실패)만 내 값, 보내기 전 실패·보존·다른 시각·남의 값은 아님", async () => {
+  const A = rd(61, -1), B = rd(62, -1), D = rd(63, -1);
+  const h = fakeHub();
+  assert.equal(isOwnWeekMemo(A), false, "아무것도 안 보냄");
+  assert.equal(await syncWeekMemo(A, realWrite(h)), "written");
+  assert.equal(isOwnWeekMemo(A), true, "성공한 쓰기");
+  assert.equal(isOwnWeekMemo({ ...A, pct: 61.04 }), true, "정규화한 메모 글자로 비교(소수 한 자리 반올림)");
+  assert.equal(isOwnWeekMemo({ ...A, checkedAt: at(-2) }), false, "같은 값이어도 다른 확인 시각은 아님");
+  assert.equal(isOwnWeekMemo({ ...A, resetsAt: new Date(Date.parse(RESET) + 3600_000).toISOString() }), false, "resetsAt만 달라도 아님");
+  assert.equal(isOwnWeekMemo(D), false, "보낸 적 없는 값");
+  h.failPatch = 1;
+  assert.equal(await syncWeekMemo(B, realWrite(h)), "failed");
+  assert.equal(isOwnWeekMemo(B), true, "PATCH를 보냈다가 실패한 값도 허브에 닿았을 수 있어 내 값");
+  assert.equal(isOwnWeekMemo(A), true, "뒤의 실패가 앞 성공 기록을 가리지 않음");
+  h.getOverride.push({ status: 500, text: "{}" });
+  assert.equal(await syncWeekMemo(D, realWrite(h)), "failed");
+  assert.equal(isOwnWeekMemo(D), false, "재조회 실패(보내기 전 실패)는 내 값이 아님");
+  assert.equal(await syncWeekMemo(D, realWrite(h, {})), "failed");
+  assert.equal(isOwnWeekMemo(D), false, "쓰기 토큰 없음(보내기 전 실패)도 아님");
+  const N = rd(64, 0);
+  h.desc = weekMemo(rd(70, 5));
+  assert.equal(await syncWeekMemo(N, realWrite(h)), "skipped");
+  assert.equal(isOwnWeekMemo(N), false, "더 새 허브 값을 보존(skipped)한 값은 보낸 적 없음");
+  assert.equal(isOwnWeekMemo({ ...A, checkedAt: "bad" }), false, "시각이 날짜가 아니면 아님");
 });

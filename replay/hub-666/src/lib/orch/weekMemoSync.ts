@@ -11,7 +11,7 @@
 //     skip="same"은 이 프로세스가 쓴 적이 없거나 마지막 실제 쓰기가 같은 값으로 성공했을 때만 생략한다.
 // 보장 범위: 이 프로세스 안의 순서·중복만 막는다. 엔진(Actions)이나 다른 서버 인스턴스의 쓰기와는 원자적이지 않다 —
 //   쓰기 직전에 허브를 다시 읽어 더 새 값이면 보존하지만, 다시 읽은 뒤 PATCH가 닿기 전 짧은 틈에 엔진이 쓴 값은 덮을 수 있다.
-import type { WeekReading } from "./weeklyLock";
+import { weekMemo, type WeekReading } from "./weeklyLock";
 
 /** 한 checkedAt·한 값에 대해 첫 시도를 포함한 총 쓰기 시도 상한. */
 export const WEEK_MEMO_MAX_ATTEMPTS = 3;
@@ -75,6 +75,19 @@ let idleWaiters: (() => void)[] = [];
 
 const valueKey = (r: WeekReading) => `${Number(r.pct)}|${Date.parse(r.resetsAt)}`;
 const isCurrent = (j: Job) => j.epoch === epoch && !j.cancelled && cur === j.t && curVal !== null && valueKey(curVal) === j.key;
+
+/**
+ * m(읽어 둔 메모)이 이 프로세스가 실제로 보낸 값인가: 마지막으로 성공한 쓰기, 마지막으로 보낸 쓰기, 지금 확인 시각에 보낸 모든 값
+ * (실패·응답 유실이어도 허브에 닿았을 수 있음) 중 pct·resetsAt·checkedAt(숫자)이 모두 같은 것이 있으면 true.
+ * 상태를 바꾸지 않는다. GET의 사전 판단(liveMemoDecision)이 쓰기 직전 재조회(ctx.ownSent)와 같은 기록으로 같은 시각 충돌을 가리게.
+ */
+export function isOwnWeekMemo(m: WeekReading): boolean {
+  if (!Number.isFinite(Date.parse(m.checkedAt))) return false;
+  // 쓰기 직전 재조회(github.ts writeWeekMemo)와 같은 비교: 정규화한 메모 글자(pct 소수 한 자리 반올림·ISO 시각)가 같은가.
+  const want = weekMemo(m);
+  const sent = [lastWritten, lastIssued?.r ?? null, ...sentAtCur.values()];
+  return sent.some((x) => !!x && weekMemo(x) === want);
+}
 
 /** 지금 실행 중인 쓰기와 한 칸에 대기 중인 쓰기가 모두 끝날 때까지(성공·실패 상관없이) 기다린다. reject 없음, 쓰기를 새로 시작하지 않음. */
 export function awaitWeekMemoIdle(): Promise<void> {
