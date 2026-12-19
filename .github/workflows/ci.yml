@@ -86,7 +86,7 @@ jobs:
       - if: steps.need.outputs.run != 'false'
         run: npx playwright install --with-deps chromium webkit
       - if: steps.need.outputs.run != 'false'
-        run: node scripts/screens/run.mjs
+        run: npm run screens
         env:
           SCREENS_DIR: .screens
       - if: steps.need.outputs.run != 'false'
