@@ -704,6 +704,46 @@ test("2.104.6 POST (k) 앞 쓰기가 끝난 뒤 await 0번 사이에 새 쓰기�
 test("2.104.6 POST (k) 앞 쓰기가 끝난 뒤 await 1번 사이에 새 쓰기가 들어와도 cap 저장은 그 뒤", caseK(1));
 test("2.104.6 POST (k) 앞 쓰기가 끝난 뒤 await 2번 사이에 새 쓰기가 들어와도 cap 저장은 그 뒤", caseK(2));
 
+/** POST 가 이미 awaitWeekMemoIdle() 에서 쓰기 X 를 기다리는 중에 새 쓰기 B(·C)가 등록되는 순서. 대기를 1회로 줄이면 실패. */
+const caseM = (mode: "ok" | "fail" | "chain") => async () => {
+    const memo = weekMemo({ pct: 63, resetsAt: inMs(3 * DAY), checkedAt: inMs(-60_000) });
+    const hubOld = weekMemo({ pct: 50, resetsAt: inMs(3 * DAY), checkedAt: inMs(-10 * 60_000) }); // 허브 라벨이 있어야 PATCH 한 번으로 끝남
+    await withRoute({ [REPO]: { [WEEKLY_MEMO_LABEL]: memo }, [HUB_REPO]: { [WEEKLY_MEMO_LABEL]: hubOld } }, ENV, async ({ post, calls, opts }) => {
+      const h1 = holdOf(), h2 = holdOf(), h3 = holdOf();
+      opts.holdMemoWrites = h1.p;
+      const xp = memoSync({ pct: 64, resetsAt: inMs(3 * DAY), checkedAt: inMs(0) }); // X: 진행 중
+      await untilTrue(() => memoWrites(calls).length >= 1);
+      const pp = post({ action: "claude-cap", value: 70 }); // 실시간 없음 → X 만 기다리는 지점에 닿음
+      await settle();
+      assert.equal(capWrites(calls).length + dispatches(calls).length, 0);
+      opts.holdMemoWrites = h2.p;
+      const bp = memoSync({ pct: 65, resetsAt: inMs(3 * DAY), checkedAt: inMs(60_000) }); // 대기 중에 더 새 B 등록
+      h1.release(); // X 끝
+      await settle();
+      assert.equal(await xp, "written");
+      assert.equal(capWrites(calls).length, 0, "X 가 끝나도 B 가 끝나기 전 cap 쓰기 0");
+      assert.equal(dispatches(calls).length, 0, "X 가 끝나도 B 가 끝나기 전 dispatch 0");
+      if (mode === "fail") opts.failMemoWrites = 1; // X 가 끝난 뒤에 켜서 B 의 쓰기만 실패시킴
+      let cp: Promise<unknown> | undefined;
+      if (mode === "chain") {
+        opts.holdMemoWrites = h3.p;
+        cp = memoSync({ pct: 66, resetsAt: inMs(3 * DAY), checkedAt: inMs(120_000) }); // B 진행 중에 C 등록
+        h2.release();
+        await settle();
+        assert.equal(capWrites(calls).length + dispatches(calls).length, 0, "C 가 끝나기 전 0");
+        h3.release();
+      } else h2.release();
+      const r = await pp;
+      assert.equal(r.status, 200);
+      assert.equal(((await r.json()) as CapJson).memo, "skipped");
+      await bp; await cp;
+      assert.ok(capWrites(calls).length >= 1 && dispatches(calls).length >= 1);
+    });
+};
+test("2.104.6 POST (m) 대기 중(X 진행)에 새 쓰기 B 가 등록돼도 B 가 끝날 때까지 cap·dispatch 0 — B 성공", caseM("ok"));
+test("2.104.6 POST (m) 대기 중(X 진행)에 새 쓰기 B 가 등록돼도 B 가 끝날 때까지 cap·dispatch 0 — B 실패", caseM("fail"));
+test("2.104.6 POST (m) 대기 중(X 진행)에 B 와 이어서 C 가 등록돼도 C 가 끝날 때까지 cap·dispatch 0", caseM("chain"));
+
 test("2.104.6 POST (i) 쓰기 직전 재조회가 더 새 메모를 보면 memo skipped·메모 쓰기 0·cap 저장·dispatch", async () => {
   const live = { pct: 60, resetsAt: inMs(2 * DAY) };
   const C = weekMemo({ pct: 80, resetsAt: live.resetsAt, checkedAt: inMs(60_000) });
