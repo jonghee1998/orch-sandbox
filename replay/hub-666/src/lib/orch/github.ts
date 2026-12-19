@@ -12,6 +12,7 @@ import type { PatchNote } from "@/lib/patchnotes";
 import { ARCH_MAX_BYTES, USAGE_RETRY_MS, appFromEnv, parseAppLink, type RoadmapApp, type DeployMode, parseArchitecture, type Architecture, deployEveryFromVars, isSelfRepo, parseRoadmap, parseRun, parseUsage, parseRetro, type RetroView, sortRuns, switchesFromVars, usageStale, type Idea, type OrchRun, type PendingPlan, type RepoView, type Roadmap, type UsageRefresh, type UsageView, parsePatchNotes, parseAiJobs, type AiJob } from "./model";
 import { isPlanCandidate, parsePendingPlan, type PlanComment, type PlanIssue } from "./plans";
 import { HUB_REPO, SANDBOX_REPO, WEEKLY_CAP_LABEL, WEEKLY_MEMO_LABEL, parseWeekMemo, weekMemo, type WeekReading } from "./weeklyLock";
+import type { WeekMemoWriteResult } from "./weekMemoSync";
 import { IDEA_PREFIX, MAX_MINE, isIdeaCandidate, parseIdea, type IdeaComment, type IdeaIssue } from "./ideas";
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -25,7 +26,7 @@ export class GitHubError extends Error {
   constructor(public status: number, message: string) { super(message); }
 }
 
-async function call(f: Fetch, token: string, method: string, path: string, body?: unknown): Promise<unknown> {
+async function call(f: Fetch, token: string, method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<unknown> {
   const r = await f(`${apiBase()}${path}`, {
     method,
     headers: {
@@ -36,6 +37,7 @@ async function call(f: Fetch, token: string, method: string, path: string, body?
     },
     body: body ? JSON.stringify(body) : undefined,
     cache: "no-store",
+    ...(signal ? { signal } : {}),
   });
   if (!r.ok) throw new GitHubError(r.status, `${method} ${path.split("?")[0]} → ${r.status}`);
   return r.status === 204 ? null : r.json();
@@ -482,12 +484,20 @@ export async function readWeeklyLock(repos: readonly string[], env: Env, f: Fetc
   return { capRaw: capRaw.trim(), readings: memos.map(parseWeekMemo).filter((r): r is WeekReading => !!r) };
 }
 
-async function putLabel(f: Fetch, token: string, repo: string, name: string, description: string): Promise<void> {
+/** timeoutMs가 있으면 그 시간 뒤 요청을 중단(AbortController)한다 — 중단은 throw(실패)로 끝난다. */
+async function timedCall(f: Fetch, token: string, method: string, path: string, body: unknown, timeoutMs: number | undefined): Promise<unknown> {
+  if (timeoutMs === undefined) return call(f, token, method, path, body);
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), timeoutMs);
+  try { return await call(f, token, method, path, body, ac.signal); } finally { clearTimeout(timer); }
+}
+
+async function putLabel(f: Fetch, token: string, repo: string, name: string, description: string, timeoutMs?: number): Promise<void> {
   try {
-    await call(f, token, "PATCH", `/repos/${repo}/labels/${encodeURIComponent(name)}`, { description });
+    await timedCall(f, token, "PATCH", `/repos/${repo}/labels/${encodeURIComponent(name)}`, { description }, timeoutMs);
   } catch (e) {
     if (!(e instanceof GitHubError && e.status === 404)) throw e;
-    await call(f, token, "POST", `/repos/${repo}/labels`, { name, color: "ededed", description });
+    await timedCall(f, token, "POST", `/repos/${repo}/labels`, { name, color: "ededed", description }, timeoutMs);
   }
 }
 
@@ -503,9 +513,45 @@ export async function writeWeeklyCap(value: string, repos: readonly string[], en
   return { woke };
 }
 
-/** 상황판 실시간 확인 값을 허브 메모에 남긴다(엔진이 같은 값으로 판정하게). 쓰기 토큰 없으면 안 씀. */
-export async function writeWeekMemo(r: WeekReading, env: Env, f: Fetch = fetch): Promise<boolean> {
+/** 허브 메모 다시 읽기·PATCH·POST 각각의 제한 시간(2.104.6). */
+export const WEEK_MEMO_TIMEOUT_MS = 8_000;
+type HubMemo = { kind: "none" } | { kind: "memo"; reading: WeekReading } | { kind: "unknown" };
+
+/**
+ * 쓰기 직전 허브 메모 다시 읽기. 404·빈 설명("" 또는 GitHub가 설명 없는 라벨에 주는 null) = 메모 없음.
+ * 조회 실패(500·시간 초과·연결)·description 키 없음·타입 틀림·JSON 예외·비어 있지 않은데 형식이 틀린 메모 = 확인 불능.
+ */
+async function readHubMemo(f: Fetch, token: string, timeoutMs: number): Promise<HubMemo> {
+  let j: unknown;
+  try {
+    j = await timedCall(f, token, "GET", `/repos/${HUB_REPO}/labels/${encodeURIComponent(WEEKLY_MEMO_LABEL)}`, undefined, timeoutMs);
+  } catch (e) {
+    return e instanceof GitHubError && e.status === 404 ? { kind: "none" } : { kind: "unknown" };
+  }
+  if (!j || typeof j !== "object" || !("description" in j)) return { kind: "unknown" };
+  const d = (j as { description: unknown }).description;
+  if (d === null || d === "") return { kind: "none" };
+  if (typeof d !== "string") return { kind: "unknown" };
+  const reading = parseWeekMemo(d);
+  return reading ? { kind: "memo", reading } : { kind: "unknown" };
+}
+
+/**
+ * 상황판 실시간 확인 값을 허브 메모에 남긴다(엔진이 같은 값으로 판정하게).
+ *   written: 실제로 썼다(PATCH, 라벨이 없으면 POST로 만듦)
+ *   skipped: 쓰기 직전 다시 읽은 허브 메모가 같은 글이거나 확인 시각이 같거나 더 새로워 보존함, 또는 beginWrite가 거절함
+ *   failed : 쓰기 토큰 없음(호출 0회)·다시 읽기 확인 불능·쓰기 실패·시간 초과
+ * opts.beginWrite는 실제 쓰기 바로 앞에서 부른다(syncWeekMemo가 그새 더 새 값이 등록됐는지 본다).
+ * 다시 읽기와 PATCH 사이에 엔진이 쓰는 것까지 막지는 못한다(GitHub 라벨에 조건부 쓰기가 없음).
+ */
+export async function writeWeekMemo(r: WeekReading, env: Env, f: Fetch = fetch, opts: { timeoutMs?: number; beginWrite?: () => boolean } = {}): Promise<WeekMemoWriteResult> {
   const token = writeToken(env);
-  if (!token) return false;
-  try { await putLabel(f, token, HUB_REPO, WEEKLY_MEMO_LABEL, weekMemo(r)); return true; } catch { return false; }
+  if (!token) return "failed";
+  const timeoutMs = opts.timeoutMs ?? WEEK_MEMO_TIMEOUT_MS;
+  const hub = await readHubMemo(f, token, timeoutMs);
+  if (hub.kind === "unknown") return "failed";
+  // 확인 시각이 같으면(같은 글 포함) '같음', 더 늦으면 '더 새것' — 둘 다 보존. 더 이르면(지난 메모 포함) 덮어쓴다.
+  if (hub.kind === "memo" && Date.parse(hub.reading.checkedAt) >= Date.parse(r.checkedAt)) return "skipped";
+  if (opts.beginWrite && !opts.beginWrite()) return "skipped";
+  try { await putLabel(f, token, HUB_REPO, WEEKLY_MEMO_LABEL, weekMemo(r), timeoutMs); return "written"; } catch { return "failed"; }
 }
