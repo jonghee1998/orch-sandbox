@@ -156,6 +156,11 @@ export async function awaitWeekMemoIdle(): Promise<void> {
   while (worker) await worker;
 }
 
+/** 지금 하던·기다리는 메모 쓰기가 있는가(동기 확인). cap 저장 바로 앞에서 새 쓰기가 끼었는지 다시 볼 때 쓴다. */
+export function weekMemoBusy(): boolean {
+  return !!worker || !!pending;
+}
+
 /**
  * r(호출자가 본 유효한 실시간 값)을 허브 메모에 맞춘다. opts.skip: "same" = 읽어 둔 메모가 r 과 같은 값,
  * "newer" = 읽어 둔 메모가 r 보다 같거나 새 시각이고 값이 다름(덮지 않음). 쓸 필요와 상관없이 r 을 최신으로 등록한다.
