@@ -34,7 +34,7 @@ import { GitHubError, approvePlan, checkIdea, createIdea, describeGitHubError, r
 import { pickWeekReading, validCap, weeklyLockView, type WeekReading, type WeeklyLockView } from "@/lib/orch/weeklyLock";
 import type { ClaudeLiveView } from "@/lib/orch/model";
 import { clearRepoCache, readRepoCached, readWeeklyLockCached } from "@/lib/orch/repoCache";
-import { syncWeekMemo } from "@/lib/orch/weekMemoSync";
+import { awaitWeekMemoIdle, syncWeekMemo, weekMemoBusy } from "@/lib/orch/weekMemoSync";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -146,9 +146,17 @@ async function handleAction(b: Record<string, unknown>): Promise<Response> {
     const pick = pickWeekReading(liveReading ? [...week.readings, liveReading] : week.readings);
     if (!pick) return NextResponse.json({ error: "week_unknown" }, { status: 503, headers: NOSTORE });
     const stored = `${pct}@${new Date(Date.parse(pick.resetsAt)).toISOString()}`;
-    try {
+    // 2.104.6 엔진을 깨우기 전에 실시간 값을 허브 메모에 먼저 맞춘다. 실패해도 저장·깨우기는 한다.
+    const d = liveMemoDecision(liveReading, week.readings);
+    let memo: "written" | "already" | "skipped" | "failed" = "skipped";
+    if (d) {
+      const o = await syncWeekMemo(d.reading, (x, ctx) => writeWeekMemo(x, process.env, undefined, { begin: ctx.begin }), { skip: d.skip, staged: true });
+      memo = o === "written" ? "written" : o === "reused" ? "already" : o === "failed" ? "failed" : "skipped";
+    }
+    // 기다리는 사이 더 새 쓰기가 들어올 수 있어, 비었는지 다시 보며 반복한다. 마지막 확인과 cap 저장 사이에는 await 가 없다.
+    do { await awaitWeekMemoIdle(); } while (weekMemoBusy());    try {
       const r = await writeWeeklyCap(stored, repos, process.env);
-      return NextResponse.json({ ok: true, cap: pct, stored, woke: r.woke }, { headers: NOSTORE });
+      return NextResponse.json({ ok: true, cap: pct, stored, woke: r.woke, memo }, { headers: NOSTORE });
     } catch (e) {
       return NextResponse.json({ error: "github_error", detail: describeGitHubError(e) }, { status: 502, headers: NOSTORE });
     }

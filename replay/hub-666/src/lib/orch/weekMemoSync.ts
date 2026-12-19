@@ -174,6 +174,11 @@ export function awaitWeekMemoIdle(): Promise<void> {
   return idleSnapshot();
 }
 
+/** 지금 시작했거나 대기 중인 메모 쓰기가 있는가. 기다린 뒤 다음 일 바로 앞에서 다시 확인하는 데 쓴다. */
+export function weekMemoBusy(): boolean {
+  return !!(running || queued);
+}
+
 /** 테스트용: 시도 횟수·쓰기 기록 들여다보기. attempts 키는 "pct@resetsAt(ISO)". */
 export function weekMemoSyncSnapshotForTest(): { checkedAt: string | null; attempts: Record<string, number>; lastIssued: WeekReading | null; lastOk: boolean | null; busy: boolean } {
   return {
