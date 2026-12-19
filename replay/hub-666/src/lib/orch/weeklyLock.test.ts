@@ -770,6 +770,20 @@ test("2.104.6 문서: ORCH_MANUAL 의 화면 weeklyLock.test 개수 = 이 파일
   assert.equal(Number(m[1]), n);
 });
 
+test("2.104.6 patchnotes: 재발 방지 줄이 POST claude-cap 테스트를 적고 새 버전을 만들지 않음", async () => {
+  const { readFileSync } = await import("node:fs");
+  const src = readFileSync(path.resolve("src/lib/patchnotes.ts"), "utf8");
+  assert.equal((src.match(/version: "2\.104\.6"/g) ?? []).length, 1);
+  const line = src.split("\n").find((l) => l.includes('version: "2.104.6"')) ?? "";
+  const guards = line.match(/"재발 방지:[^"]*"/g) ?? [];
+  assert.ok(guards.length >= 1);
+  const text = guards.join(" ");
+  assert.match(text, /POST claude-cap/);
+  assert.match(text, /기다/);
+  assert.match(text, /재조회/);
+  assert.match(text, /3번/);
+});
+
 test("2.104.6 POST 쓰기 직전 재조회 실패 → memo failed·메모 쓰기 0·cap 저장", async () => {
   await withRoute({}, ENV_LIVE, async ({ post, calls, labels }) => {
     await fillLive();
