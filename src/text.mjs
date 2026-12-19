@@ -19,6 +19,16 @@ export function squashSpaces(s) {
   return s.trim().replace(/\s+/g, " ");
 }
 
+/** Truncate by code points to at most max chars, ending with "…" when cut. Invalid input returns null. */
+export function truncateText(s, max) {
+  if (typeof s !== "string") return null;
+  if (!Number.isInteger(max) || max < 0) return null;
+  const chars = Array.from(s);
+  if (chars.length <= max) return s;
+  if (max === 0) return "";
+  return chars.slice(0, max - 1).join("") + "…";
+}
+
 /** Top n most frequent words (lowercased, punctuation stripped). Ties sorted alphabetically. */
 export function topWords(text, n = 3) {
   if (!Number.isInteger(n) || n <= 0) return [];
