@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "phases": [
+    {"id": "1", "title": "시간 변환 도구 다듬기", "status": "done", "note": "src/duration.mjs에 '시:분:초' 문자열을 초로 바꾸는 함수 parseHms를 추가하고 테스트를 단다. 이것 하나면 이 단계는 끝."}
+  ]
+}
