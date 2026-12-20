@@ -13,6 +13,8 @@ on:
   # 최종 PR 반영은 아래 push(main)가, 반영 없이 닫힘은 순찰(schedule)이 챙긴다.
   push:
     branches: [main]                # any merge to main wakes the watchdog (GitHub drops schedules for hours)
+  repository_dispatch:
+    types: [orch-patrol]            # 2.26.0: 허브 지킴이(keeper.yml)가 20분마다 깨움 — GitHub cron이 하루 72번 중 1~3번만 돌던 것 보강
   workflow_dispatch:
     inputs:
       pr:
