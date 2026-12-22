@@ -46,3 +46,13 @@ test("groupByMajor: newest major first, every note kept in order", () => {
   assert.deepEqual(g.flatMap((x) => x.notes), PATCH_NOTES);
   assert.deepEqual(groupByMajor([{ version: "2.0.0", date: "2026-01-01", title: "t", items: ["a"] }, { version: "1.2.0", date: "2026-01-01", title: "t", items: ["a"] }, { version: "1.0.0", date: "2026-01-01", title: "t", items: ["a"] }]).map((x) => [x.major, x.notes.length]), [[2, 1], [1, 2]]);
 });
+
+test("2.104.6 entry: 주간 메모 쓰기 실패 시 재시도 설명", () => {
+  assert.ok(cmp(PATCH_NOTES[0].version, "2.104.6") >= 0, PATCH_NOTES[0].version);
+  const n = PATCH_NOTES.find((x) => x.version === "2.104.6");
+  assert.ok(n, "2.104.6 항목");
+  assert.equal(n.date, "2026-12-18");
+  assert.equal(n.title, "주간 잠금: 실시간 사용량 메모 쓰기 실패 시 재시도");
+  const text = n.items.join("\n");
+  for (const w of ["orch:claude-week", "최대 3번", "순서대로", "더 새 값", "weekMemoSync.test"]) assert.ok(text.includes(w), w);
+});
