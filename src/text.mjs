@@ -13,6 +13,34 @@ export function charCount(text, { ignoreSpaces = false } = {}) {
   return Array.from(s).length;
 }
 
+/** Trim ends and collapse inner whitespace runs to one space. Non-strings return null. */
+export function squashSpaces(s) {
+  if (typeof s !== "string") return null;
+  return s.trim().replace(/\s+/g, " ");
+}
+
+/** Truncate by code points to at most max chars, ending with "…" when cut. Invalid input returns null. */
+export function truncateText(s, max) {
+  if (typeof s !== "string") return null;
+  if (!Number.isInteger(max) || max < 0) return null;
+  const chars = Array.from(s);
+  if (chars.length <= max) return s;
+  if (max === 0) return "";
+  return chars.slice(0, max - 1).join("") + "…";
+}
+
+/** Reverse by code points (one emoji stays one char). Non-strings return null. */
+export function reverseText(s) {
+  if (typeof s !== "string") return null;
+  return Array.from(s).reverse().join("");
+}
+
+/** Count non-empty pieces split by space, tab, or newline. Non-strings return null. */
+export function countWords(s) {
+  if (typeof s !== "string") return null;
+  return s.split(/[ \t\r\n]+/).filter((p) => p !== "").length;
+}
+
 /** Top n most frequent words (lowercased, punctuation stripped). Ties sorted alphabetically. */
 export function topWords(text, n = 3) {
   if (!Number.isInteger(n) || n <= 0) return [];

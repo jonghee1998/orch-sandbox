@@ -1,6 +1,129 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { wordCount, charCount, topWords } from "../src/text.mjs";
+import { wordCount, charCount, topWords, squashSpaces, truncateText, reverseText, countWords } from "../src/text.mjs";
+
+test("countWords non-string", () => {
+  assert.equal(countWords(null), null);
+  assert.equal(countWords(undefined), null);
+  assert.equal(countWords(123), null);
+  assert.equal(countWords(["a"]), null);
+});
+
+test("countWords empty and whitespace-only", () => {
+  assert.equal(countWords(""), 0);
+  assert.equal(countWords("   "), 0);
+  assert.equal(countWords(" \t\n "), 0);
+});
+
+test("countWords spaces", () => {
+  assert.equal(countWords("a"), 1);
+  assert.equal(countWords("  a   b  "), 2);
+});
+
+test("countWords tabs and newlines", () => {
+  assert.equal(countWords("a\tb\nc"), 3);
+  assert.equal(countWords("a\n\n\tb\r\n"), 2);
+});
+
+test("countWords korean", () => {
+  assert.equal(countWords("안녕 하세요  세계"), 3);
+  assert.equal(countWords("안녕하세요"), 1);
+});
+
+test("reverseText non-string", () => {
+  assert.equal(reverseText(null), null);
+  assert.equal(reverseText(undefined), null);
+  assert.equal(reverseText(123), null);
+  assert.equal(reverseText(["a"]), null);
+});
+
+test("reverseText empty and whitespace-only", () => {
+  assert.equal(reverseText(""), "");
+  assert.equal(reverseText("  "), "  ");
+  assert.equal(reverseText(" a"), "a ");
+});
+
+test("reverseText single char", () => {
+  assert.equal(reverseText("a"), "a");
+});
+
+test("reverseText korean", () => {
+  assert.equal(reverseText("안녕하세요"), "요세하녕안");
+});
+
+test("reverseText emoji", () => {
+  assert.equal(reverseText("a😀b"), "b😀a");
+  assert.equal(reverseText("😀😎"), "😎😀");
+});
+
+test("reverseText twice restores", () => {
+  assert.equal(reverseText(reverseText("한글😀abc")), "한글😀abc");
+});
+
+test("truncateText non-string", () => {
+  assert.equal(truncateText(null, 3), null);
+  assert.equal(truncateText(undefined, 3), null);
+  assert.equal(truncateText(123, 3), null);
+});
+
+test("truncateText invalid max", () => {
+  assert.equal(truncateText("abc"), null);
+  assert.equal(truncateText("abc", -1), null);
+  assert.equal(truncateText("abc", 1.5), null);
+  assert.equal(truncateText("abc", NaN), null);
+  assert.equal(truncateText("abc", Infinity), null);
+  assert.equal(truncateText("abc", "2"), null);
+});
+
+test("truncateText empty and whitespace-only", () => {
+  assert.equal(truncateText("", 3), "");
+  assert.equal(truncateText("   ", 3), "   ");
+  assert.equal(truncateText("", 0), "");
+});
+
+test("truncateText max 0 and 1", () => {
+  assert.equal(truncateText("abc", 0), "");
+  assert.equal(truncateText("abc", 1), "…");
+  assert.equal(truncateText("a", 1), "a");
+});
+
+test("truncateText exactly max", () => {
+  assert.equal(truncateText("abc", 3), "abc");
+  assert.equal(truncateText("abc", Number.MAX_SAFE_INTEGER), "abc");
+});
+
+test("truncateText over max", () => {
+  assert.equal(truncateText("abcdef", 4), "abc…");
+  assert.equal(truncateText("abcd", 3), "ab…");
+});
+
+test("truncateText emoji", () => {
+  assert.equal(truncateText("😀😀😀", 3), "😀😀😀");
+  assert.equal(truncateText("😀😀😀😀", 3), "😀😀…");
+  assert.equal(truncateText("😀😀", 1), "…");
+});
+
+test("squashSpaces non-string", () => {
+  assert.equal(squashSpaces(null), null);
+  assert.equal(squashSpaces(undefined), null);
+  assert.equal(squashSpaces(123), null);
+});
+
+test("squashSpaces empty and whitespace-only", () => {
+  assert.equal(squashSpaces(""), "");
+  assert.equal(squashSpaces("   "), "");
+  assert.equal(squashSpaces(" \t\n "), "");
+});
+
+test("squashSpaces tabs and newlines", () => {
+  assert.equal(squashSpaces("\ta\t\tb\n\nc \n"), "a b c");
+  assert.equal(squashSpaces("a \t\n b"), "a b");
+});
+
+test("squashSpaces already clean", () => {
+  assert.equal(squashSpaces("a b c"), "a b c");
+  assert.equal(squashSpaces(squashSpaces("  a   b ")), "a b");
+});
 
 test("wordCount", () => {
   assert.equal(wordCount(""), 0);
