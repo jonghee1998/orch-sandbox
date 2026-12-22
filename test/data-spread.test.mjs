@@ -14,6 +14,14 @@ test("숫자 아닌 값은 건너뛰고 원본은 바꾸지 않는다", () => {
   assert.deepEqual(input, [5, "x", NaN, 1, null, Infinity]);
 });
 
+test("차가 넘치면 null", () => {
+  assert.equal(spread([Number.MAX_VALUE, -Number.MAX_VALUE]), null);
+});
+
+test("넘치지 않는 큰 값은 그대로", () => {
+  assert.equal(spread([Number.MAX_VALUE, 0]), Number.MAX_VALUE);
+});
+
 test("빈 목록·없음·숫자 없음은 null", () => {
   assert.equal(spread([]), null);
   assert.equal(spread(undefined), null);
