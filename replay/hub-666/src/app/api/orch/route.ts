@@ -15,6 +15,8 @@
 //                          { action: "idea", repo, title, body } creates one '[idea] title' Issue (title 1~80, body ≤4000)
 //                          { action: "claude-cap", value: 10|20|…|100 } Claude 주간 사용량 잠금 %를 허브에 저장하고 엔진을 깨움(2.103.0).
 //                          그 주 초기화 시각까지만 유효 — 지나면 엔진·화면 모두 기본 50%. 10단위가 아니면 400 bad_cap.
+//                          저장 전에 실시간 사용량을 허브 메모에 맞추고 진행 중인 메모 쓰기가 끝나길 기다린다(2.104.6).
+//                          → { ok, cap, stored, woke, memo: "written" | "already" | "skipped" | "failed" }
 // GET also carries weeklyLock: { cap, stored, reading, locked, capUntil } — 엔진과 같은 규칙(weeklyLock.ts ↔ core.mjs).
 // GET reads each repo through a 60-second per-repo cache (repoCache.ts); every repos[i] carries readAt (ms, when the read
 // that produced it started). GET ?fresh=1 bypasses that cache and the Codex live cache. Every POST past auth and body
@@ -32,7 +34,7 @@ import { claudeLive, claudeToken } from "@/lib/orch/liveUsage";
 import { codexLive, pollDeviceLogin, startDeviceLogin } from "@/lib/orch/codexLive";
 import { GitHubError, approvePlan, checkIdea, createIdea, describeGitHubError, readToken, readWeeklyLock, refreshUsageIfStale, requestUsageRun, writeSwitch, writeToken, writeWeekMemo, writeWeeklyCap } from "@/lib/orch/github";
 import { pickWeekReading, validCap, weeklyLockView, type WeekReading, type WeeklyLockView } from "@/lib/orch/weeklyLock";
-import { syncWeekMemo } from "@/lib/orch/weekMemoSync";
+import { awaitWeekMemoIdle, syncWeekMemo, weekMemoBusy, type WeekMemoSyncOutcome } from "@/lib/orch/weekMemoSync";
 import type { ClaudeLiveView } from "@/lib/orch/model";
 import { clearRepoCache, readRepoCached, readWeeklyLockCached } from "@/lib/orch/repoCache";
 
@@ -90,9 +92,17 @@ function liveMemoDecision(liveReading: WeekReading | null, readings: readonly We
 async function weeklyLockWithLive(week: { capRaw: string; readings: WeekReading[] }, live: ClaudeLiveView | null): Promise<WeeklyLockView> {
   const liveReading = liveWeekReading(live);
   const d = liveMemoDecision(liveReading, week.readings);
-  if (d) await syncWeekMemo(d.reading, (x, gate) => writeWeekMemo(x, process.env, undefined, { gate }), { skip: d.skip });
+  if (d) await syncLiveMemo(d);
   return weeklyLockView(week.capRaw, liveReading ? [...week.readings, liveReading] : week.readings);
 }
+
+/** GET 과 claude-cap 저장이 같은 쓰기 경로를 쓴다. */
+function syncLiveMemo(d: { reading: WeekReading; skip?: "same" | "newer" }): Promise<WeekMemoSyncOutcome> {
+  return syncWeekMemo(d.reading, (x, gate) => writeWeekMemo(x, process.env, undefined, { gate }), { skip: d.skip });
+}
+
+/** claude-cap 응답의 memo: already = 앞서 이 값을 써 둬 이번에는 쓰지 않음 · skipped = 쓰지 않음(실시간 값 없음·더 새 값 있음 등). */
+const MEMO_RESULT = { written: "written", reused: "already", stale: "skipped", skipped: "skipped", failed: "failed" } as const satisfies Record<WeekMemoSyncOutcome, string>;
 
 export async function POST(req: Request): Promise<Response> {
   const auth = authorize(req.method, req.headers, "admin");
@@ -147,9 +157,15 @@ async function handleAction(b: Record<string, unknown>): Promise<Response> {
     const pick = pickWeekReading(liveReading ? [...week.readings, liveReading] : week.readings);
     if (!pick) return NextResponse.json({ error: "week_unknown" }, { status: 503, headers: NOSTORE });
     const stored = `${pct}@${new Date(Date.parse(pick.resetsAt)).toISOString()}`;
+    // 엔진을 깨우기 전에 메모부터 맞춘다. 메모 쓰기가 실패해도 저장·깨우기는 한다.
+    const d = liveMemoDecision(liveReading, week.readings);
+    const memo = d ? MEMO_RESULT[await syncLiveMemo(d)] : "skipped";
+    // 실시간 값이 없어도, 내 쓰기가 끝났어도 진행·대기 중인 쓰기가 모두 끝날 때까지 기다린다. 기다림이 풀리고 돌아오는 사이에도
+    // 새 쓰기가 들어올 수 있어, 저장 바로 앞(사이에 await 없음)에서 다시 확인한다.
+    while (weekMemoBusy()) await awaitWeekMemoIdle();
     try {
       const r = await writeWeeklyCap(stored, repos, process.env);
-      return NextResponse.json({ ok: true, cap: pct, stored, woke: r.woke }, { headers: NOSTORE });
+      return NextResponse.json({ ok: true, cap: pct, stored, woke: r.woke, memo }, { headers: NOSTORE });
     } catch (e) {
       return NextResponse.json({ error: "github_error", detail: describeGitHubError(e) }, { status: 502, headers: NOSTORE });
     }
