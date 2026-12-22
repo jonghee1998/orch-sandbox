@@ -77,5 +77,46 @@ export function makeCalendar({ holidays = [], weekend = [0, 6] } = {}) {
       }
       return formatDay(day);
     },
+    // a 다음 날부터 b까지(b 포함) 영업일 수. a > b면 -(b부터 a 앞날까지 수).
+    businessDaysBetween(a, b) {
+      const da = parseDate(a);
+      const db = parseDate(b);
+      let count = 0;
+      if (da <= db) {
+        for (let x = da + 1; x <= db; x++) if (isBizDay(x)) count++;
+        return count;
+      }
+      for (let x = db; x < da; x++) if (isBizDay(x)) count++;
+      return count === 0 ? 0 : -count;
+    },
+    nextBusinessDay(d) {
+      let day = parseDate(d);
+      const maxDay = parseDate(`${MAX_YEAR}-12-31`);
+      do {
+        day += 1;
+        if (day > maxDay) throw new RangeError('결과가 연도 범위를 벗어났습니다');
+      } while (!isBizDay(day));
+      return formatDay(day);
+    },
+    prevBusinessDay(d) {
+      let day = parseDate(d);
+      const minDay = parseDate(`${MIN_YEAR}-01-01`);
+      do {
+        day -= 1;
+        if (day < minDay) throw new RangeError('결과가 연도 범위를 벗어났습니다');
+      } while (!isBizDay(day));
+      return formatDay(day);
+    },
+    // 그 달 마지막 영업일. 영업일이 없으면 RangeError.
+    monthEnd(d) {
+      const day = parseDate(d);
+      const dt = new Date(day * DAY_MS);
+      const y = dt.getUTCFullYear();
+      const m = dt.getUTCMonth();
+      const first = Math.round(Date.UTC(y, m, 1) / DAY_MS);
+      const last = Math.round(Date.UTC(y, m + 1, 1) / DAY_MS) - 1;
+      for (let x = last; x >= first; x--) if (isBizDay(x)) return formatDay(x);
+      throw new RangeError('그 달에 영업일이 없습니다');
+    },
   };
 }

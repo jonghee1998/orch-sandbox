@@ -100,6 +100,86 @@ test('연말을 넘어간다', () => {
   assert.equal(c.addBusinessDays('2023-12-29', 1), '2024-01-01');
 });
 
+test('확장 함수 날짜 오류', () => {
+  const c = makeCalendar();
+  for (const bad of [undefined, null, '', '   ', '2024-1-05', 20240105]) {
+    assert.throws(() => c.businessDaysBetween(bad, '2024-03-15'), TypeError, String(bad));
+    assert.throws(() => c.businessDaysBetween('2024-03-15', bad), TypeError, String(bad));
+    assert.throws(() => c.nextBusinessDay(bad), TypeError, String(bad));
+    assert.throws(() => c.prevBusinessDay(bad), TypeError, String(bad));
+    assert.throws(() => c.monthEnd(bad), TypeError, String(bad));
+  }
+  assert.throws(() => c.monthEnd('2023-02-29'), TypeError);
+  assert.throws(() => c.nextBusinessDay('2024-02-30'), TypeError);
+  assert.throws(() => c.businessDaysBetween('2024-03-15', '2024-04-31'), TypeError);
+  assert.throws(() => c.businessDaysBetween('1899-12-31', '2024-03-15'), RangeError);
+  assert.throws(() => c.prevBusinessDay('2201-01-01'), RangeError);
+  assert.throws(() => c.monthEnd('2201-01-01'), RangeError);
+});
+
+test('businessDaysBetween 순서와 휴일', () => {
+  const c = makeCalendar({ holidays: ['2024-03-18', '2024-03-25'] });
+  assert.equal(c.businessDaysBetween('2024-03-13', '2024-03-15'), 2); // a<b: 14, 15
+  assert.equal(c.businessDaysBetween('2024-03-15', '2024-03-19'), 1); // 18 휴일
+  assert.equal(c.businessDaysBetween('2024-03-19', '2024-03-15'), -1); // a>b: 15만
+  assert.equal(c.businessDaysBetween('2024-03-15', '2024-03-15'), 0);
+  assert.equal(c.businessDaysBetween('2024-03-18', '2024-03-18'), 0);
+  // 둘 다 휴일
+  assert.equal(c.businessDaysBetween('2024-03-18', '2024-03-25'), 4);
+  assert.equal(c.businessDaysBetween('2024-03-25', '2024-03-18'), -4);
+  // 주말만 사이에 있으면 0 (음의 0 아님)
+  assert.equal(Object.is(c.businessDaysBetween('2024-03-17', '2024-03-16'), 0), true);
+  assert.equal(c.businessDaysBetween('2024-03-16', '2024-03-17'), 0);
+});
+
+test('next/prev 연말·윤년·범위 끝', () => {
+  const c = makeCalendar({ holidays: ['2025-01-01'] });
+  assert.equal(c.nextBusinessDay('2024-12-31'), '2025-01-02');
+  assert.equal(c.prevBusinessDay('2025-01-02'), '2024-12-31');
+  assert.equal(c.nextBusinessDay('2024-02-28'), '2024-02-29');
+  assert.equal(c.nextBusinessDay('2024-02-29'), '2024-03-01');
+  assert.equal(c.prevBusinessDay('2024-03-01'), '2024-02-29');
+  assert.equal(c.nextBusinessDay('2100-02-26'), '2100-03-01');
+  assert.equal(c.prevBusinessDay('2100-03-01'), '2100-02-26');
+  assert.equal(c.nextBusinessDay('2024-03-15'), '2024-03-18'); // 금 → 월
+  assert.equal(c.nextBusinessDay('2024-03-16'), '2024-03-18');
+  assert.equal(c.prevBusinessDay('2024-03-17'), '2024-03-15');
+  // 범위 끝
+  assert.equal(c.nextBusinessDay('1900-01-01'), '1900-01-02');
+  assert.throws(() => c.prevBusinessDay('1900-01-01'), RangeError);
+  assert.equal(c.prevBusinessDay('1900-01-02'), '1900-01-01');
+  assert.equal(c.prevBusinessDay('2200-12-31'), '2200-12-30');
+  assert.equal(c.nextBusinessDay('2200-12-30'), '2200-12-31');
+  assert.throws(() => c.nextBusinessDay('2200-12-31'), RangeError);
+  const h = makeCalendar({ holidays: ['2200-12-31'] });
+  assert.throws(() => h.nextBusinessDay('2200-12-30'), RangeError);
+  const h2 = makeCalendar({ holidays: ['1900-01-01'] });
+  assert.throws(() => h2.prevBusinessDay('1900-01-02'), RangeError);
+});
+
+test('monthEnd 주말·휴일로 끝나는 달', () => {
+  const c = makeCalendar({ holidays: ['2024-05-31'] });
+  assert.equal(c.monthEnd('2024-03-10'), '2024-03-29'); // 31일 일요일
+  assert.equal(c.monthEnd('2024-11-01'), '2024-11-29'); // 30일 토요일
+  assert.equal(c.monthEnd('2024-05-01'), '2024-05-30'); // 31일 휴일(금)
+  assert.equal(c.monthEnd('2024-02-15'), '2024-02-29');
+  assert.equal(c.monthEnd('2024-04-30'), '2024-04-30'); // 마지막 날이 영업일
+  assert.equal(c.monthEnd('2100-02-01'), '2100-02-26'); // 평년, 28일 일요일
+  assert.equal(c.monthEnd('1900-01-01'), '1900-01-31');
+  assert.equal(c.monthEnd('2200-12-01'), '2200-12-31');
+  const h = makeCalendar({ holidays: ['2024-12-31', '2024-12-30', '2024-12-29'] });
+  assert.equal(h.monthEnd('2024-12-05'), '2024-12-27');
+});
+
+test('monthEnd 영업일 없는 달', () => {
+  const c = makeCalendar({
+    weekend: [0, 1, 2, 3, 4, 5],
+    holidays: ['2024-03-02', '2024-03-09', '2024-03-16', '2024-03-23', '2024-03-30'],
+  });
+  assert.throws(() => c.monthEnd('2024-03-10'), RangeError);
+  assert.equal(c.monthEnd('2024-04-10'), '2024-04-27');
+});
+
 test('윤년 처리', () => {
   const c = makeCalendar();
   assert.equal(c.isBusinessDay('2024-02-29'), true); // 목
