@@ -1,6 +1,81 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { wordCount, charCount, topWords, squashSpaces, truncateText, reverseText, countWords } from "../src/text.mjs";
+import { wordCount, charCount, topWords, squashSpaces, truncateText, reverseText, countWords, isPalindrome } from "../src/text.mjs";
+
+test("isPalindrome non-string", () => {
+  assert.equal(isPalindrome(null), null);
+  assert.equal(isPalindrome(undefined), null);
+  assert.equal(isPalindrome(121), null);
+  assert.equal(isPalindrome(["a"]), null);
+  assert.equal(isPalindrome({}), null);
+  assert.equal(isPalindrome(new String("aba")), null);
+});
+
+test("isPalindrome empty string", () => {
+  assert.equal(isPalindrome(""), false);
+});
+
+test("isPalindrome whitespace-only", () => {
+  assert.equal(isPalindrome("   "), false);
+  assert.equal(isPalindrome(" \t\n "), false);
+});
+
+test("isPalindrome nothing left after removal", () => {
+  assert.equal(isPalindrome("!?.,-"), false);
+  assert.equal(isPalindrome("😀"), false);
+  assert.equal(isPalindrome("😀 😀!"), false);
+});
+
+test("isPalindrome single char", () => {
+  assert.equal(isPalindrome("a"), true);
+  assert.equal(isPalindrome("가"), true);
+  assert.equal(isPalindrome("7"), true);
+});
+
+test("isPalindrome even and odd length", () => {
+  assert.equal(isPalindrome("abba"), true);
+  assert.equal(isPalindrome("abcba"), true);
+  assert.equal(isPalindrome("ab"), false);
+  assert.equal(isPalindrome("abca"), false);
+  assert.equal(isPalindrome("abcdba"), false);
+});
+
+test("isPalindrome mixed case", () => {
+  assert.equal(isPalindrome("Level"), true);
+  assert.equal(isPalindrome("AbBa"), true);
+});
+
+test("isPalindrome special case mappings", () => {
+  assert.equal(isPalindrome("ΣΑΣ"), true);
+  assert.equal(isPalindrome("σας"), true);
+  assert.equal(isPalindrome("İaİ"), true);
+  assert.equal(isPalindrome("ẞaß"), true);
+  assert.equal(isPalindrome("sß"), false);
+});
+
+test("isPalindrome punctuation and spaces ignored", () => {
+  assert.equal(isPalindrome("A man, a plan, a canal: Panama"), true);
+  assert.equal(isPalindrome("No 'x' in Nixon."), true);
+  assert.equal(isPalindrome("12-2 1"), true);
+  assert.equal(isPalindrome("1, 2, 3"), false);
+});
+
+test("isPalindrome korean", () => {
+  assert.equal(isPalindrome("토마토"), true);
+  assert.equal(isPalindrome("다시 합창합시다!"), true);
+  assert.equal(isPalindrome("안녕"), false);
+});
+
+test("isPalindrome emoji removed as non-letter", () => {
+  assert.equal(isPalindrome("😀a😎"), true);
+  assert.equal(isPalindrome("a😀b😎a"), true);
+  assert.equal(isPalindrome("ab😀"), false);
+});
+
+test("isPalindrome compares by code point", () => {
+  assert.equal(isPalindrome("𠮷a𠮷"), true);
+  assert.equal(isPalindrome("𠮷𠀋"), false);
+});
 
 test("countWords non-string", () => {
   assert.equal(countWords(null), null);

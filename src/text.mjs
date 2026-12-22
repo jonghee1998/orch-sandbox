@@ -35,6 +35,15 @@ export function reverseText(s) {
   return Array.from(s).reverse().join("");
 }
 
+/** Palindrome check over letters and numbers only, by code point, ignoring case. Non-strings return null. */
+export function isPalindrome(s) {
+  if (typeof s !== "string") return null;
+  const kept = s.replace(/[^\p{L}\p{N}]/gu, "");
+  // Fold one code point at a time so context rules (Greek final sigma) don't apply.
+  const chars = Array.from(kept, (c) => c.toLowerCase().toUpperCase());
+  return chars.length > 0 && chars.every((c, i) => c === chars[chars.length - 1 - i]);
+}
+
 /** Count non-empty pieces split by space, tab, or newline. Non-strings return null. */
 export function countWords(s) {
   if (typeof s !== "string") return null;
