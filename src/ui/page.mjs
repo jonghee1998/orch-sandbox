@@ -32,5 +32,10 @@ export function renderPage({ title = "시험장", sub = "오늘 할 일", todo =
   </section>
   <section class="card"><div class="bar" data-testid="progress">${esc(progressBar(pct))}</div></section>
   <section class="card"><label>보기 <select data-testid="view"><option>오늘</option><option>이번 주</option></select></label></section>
+  <section class="card" data-testid="notice">
+    <h2 class="week-title">알림</h2>
+    <p class="week-line">새 계획 1개</p>
+    <p class="week-line">확인할 사진 1장</p>
+  </section>
 </main></body></html>`;
 }
