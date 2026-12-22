@@ -35,6 +35,17 @@ export function reverseText(s) {
   return Array.from(s).reverse().join("");
 }
 
+/** True if letters/digits (case-insensitive, code points) read the same both ways. Non-strings null; nothing left → false. */
+export function isPalindrome(s) {
+  if (typeof s !== "string") return null;
+  const chars = Array.from(s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ""));
+  if (chars.length === 0) return false;
+  for (let i = 0, j = chars.length - 1; i < j; i++, j--) {
+    if (chars[i] !== chars[j]) return false;
+  }
+  return true;
+}
+
 /** Count non-empty pieces split by space, tab, or newline. Non-strings return null. */
 export function countWords(s) {
   if (typeof s !== "string") return null;
