@@ -69,6 +69,11 @@ export function awaitWeekMemoIdle(): Promise<void> {
   return w.length ? Promise.all(w).then(() => undefined) : Promise.resolve();
 }
 
+/** 지금 시작·대기 중인 메모 쓰기가 있는지(동기). awaitWeekMemoIdle 뒤에 새 쓰기가 들어왔는지 다시 확인할 때 쓴다. */
+export function weekMemoBusy(): boolean {
+  return running !== null || next !== null;
+}
+
 function rollback(job: Job): void {
   if (job.rolledBack) return;
   job.rolledBack = true;
