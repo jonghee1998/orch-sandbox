@@ -65,7 +65,51 @@ export function makeCalendar({ holidays = [], weekend = [0, 6] } = {}) {
     return formatDate(ms);
   }
 
-  return { isBusinessDay, addBusinessDays };
+  // from부터 to까지(양 끝 포함, from <= to) 영업일 수.
+  function countMs(from, to) {
+    let c = 0;
+    for (let ms = from; ms <= to; ms += DAY_MS) if (isBizMs(ms)) c++;
+    return c;
+  }
+
+  function businessDaysBetween(a, b) {
+    const x = parseDate(a);
+    const y = parseDate(b);
+    if (x === y) return 0;
+    if (x < y) return countMs(x + DAY_MS, y);
+    const c = countMs(y, x - DAY_MS);
+    return c === 0 ? 0 : -c; // -0 방지
+  }
+
+  function nextBusinessDay(d) {
+    let ms = parseDate(d);
+    do ms = stepMs(ms, 1);
+    while (!isBizMs(ms));
+    return formatDate(ms);
+  }
+
+  function prevBusinessDay(d) {
+    let ms = parseDate(d);
+    do ms = stepMs(ms, -1);
+    while (!isBizMs(ms));
+    return formatDate(ms);
+  }
+
+  function monthEnd(d) {
+    const start = parseDate(d);
+    const t = new Date(start);
+    const y = t.getUTCFullYear();
+    const mo = t.getUTCMonth();
+    const last = new Date(0);
+    last.setUTCFullYear(y, mo + 1, 0);
+    last.setUTCHours(0, 0, 0, 0);
+    for (let ms = last.getTime(); new Date(ms).getUTCMonth() === mo; ms -= DAY_MS) {
+      if (isBizMs(ms)) return formatDate(ms);
+    }
+    throw new RangeError(`그 달에 영업일이 없습니다: ${d}`);
+  }
+
+  return { isBusinessDay, addBusinessDays, businessDaysBetween, nextBusinessDay, prevBusinessDay, monthEnd };
 }
 
 // 하루씩 이동. 연도 범위를 벗어나면 RangeError.
