@@ -188,3 +188,26 @@ test("같은 호출은 같은 결과", () => {
   hs.push("2024-03-05"); // 만든 뒤 입력을 바꿔도 영향 없음
   assert.equal(c.addBusinessDays("2024-03-01", 1), "2024-03-05");
 });
+
+test("businessDaysBetween a>b 영업일 0개는 -0이 아닌 0", () => {
+  assert.equal(cal.businessDaysBetween("2024-03-03", "2024-03-02"), 0); // 일 > 토
+  assert.equal(cal.businessDaysBetween("2024-03-04", "2024-03-03"), 0); // 월 > 일
+  assert.equal(cal.businessDaysBetween("2024-03-04", "2024-03-02"), 0);
+  const h = makeCalendar({ holidays: ["2024-03-04", "2024-03-05"] });
+  assert.equal(h.businessDaysBetween("2024-03-05", "2024-03-04"), 0);
+  assert.equal(h.businessDaysBetween("2024-03-04", "2024-03-05"), 0);
+  assert.equal(cal.businessDaysBetween("2024-03-04", "2024-03-04"), 0);
+});
+
+test("연도 0000~0099는 RangeError", () => {
+  for (const y of ["0000", "0001", "0050", "0099", "0100", "1000"]) {
+    assert.throws(() => cal.isBusinessDay(`${y}-01-01`), RangeError, y);
+  }
+  assert.throws(() => cal.addBusinessDays("0099-12-31", 1), RangeError);
+  assert.throws(() => cal.monthEnd("0099-12-31"), RangeError);
+  assert.throws(() => makeCalendar({ holidays: ["0050-01-01"] }), RangeError);
+  assert.throws(() => cal.isBusinessDay("0000-02-29"), RangeError); // 0000년은 윤년
+  assert.throws(() => cal.isBusinessDay("0100-02-29"), TypeError); // 0100년은 평년
+  assert.throws(() => cal.isBusinessDay("0001-02-29"), TypeError);
+  assert.throws(() => cal.isBusinessDay("0050-02-30"), TypeError);
+});

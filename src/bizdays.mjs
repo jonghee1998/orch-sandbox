@@ -12,13 +12,12 @@ function toDay(s) {
   const y = Number(m[1]);
   const mo = Number(m[2]);
   const d = Number(m[3]);
-  const t = Date.UTC(y, mo - 1, d);
-  const dt = new Date(t);
-  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== mo - 1 || dt.getUTCDate() !== d) {
-    throw new TypeError(`없는 날짜입니다: ${s}`);
-  }
+  // 존재 여부는 월별 일수로 직접 판정한다(Date.UTC는 0~99년을 1900년대로 바꾼다).
+  const leap = (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
+  const dim = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  if (mo < 1 || mo > 12 || d < 1 || d > dim[mo - 1]) throw new TypeError(`없는 날짜입니다: ${s}`);
   if (y < MIN_YEAR || y > MAX_YEAR) throw new RangeError(`연도는 ${MIN_YEAR}~${MAX_YEAR}만 가능합니다: ${s}`);
-  return t / DAY_MS;
+  return Date.UTC(y, mo - 1, d) / DAY_MS;
 }
 
 const MIN_DAY = Date.UTC(MIN_YEAR, 0, 1) / DAY_MS;
@@ -71,7 +70,7 @@ export function makeCalendar({ holidays = [], weekend = [0, 6] } = {}) {
       return count;
     }
     for (let x = db; x < da; x++) if (bizDay(x)) count++;
-    return -count;
+    return count === 0 ? 0 : -count;
   }
 
   function monthEnd(d) {
