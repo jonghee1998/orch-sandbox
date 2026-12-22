@@ -173,6 +173,11 @@ export function awaitWeekMemoIdle(): Promise<void> {
   return Promise.all(ps).then(() => undefined);
 }
 
+/** 지금 시작·대기 중인 메모 쓰기가 있는지(동기). 기다린 뒤 다음 일 바로 앞에서 새 쓰기가 끼었는지 다시 확인하는 데 쓴다. */
+export function weekMemoBusy(): boolean {
+  return !!running || !!next;
+}
+
 export function resetWeekMemoSyncForTest(): void {
   epoch++;
   state = null;
