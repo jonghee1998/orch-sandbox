@@ -39,5 +39,8 @@ export function spread(values) {
     if (v < min) min = v;
     if (v > max) max = v;
   }
-  return found ? max - min : null;
+  if (!found) return null;
+  const diff = max - min;
+  // 차가 넘쳐 Infinity가 되면 null.
+  return Number.isFinite(diff) ? diff : null;
 }
