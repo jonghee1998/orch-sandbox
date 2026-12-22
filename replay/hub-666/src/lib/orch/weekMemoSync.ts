@@ -111,11 +111,24 @@ export function awaitWeekMemoIdle(): Promise<void> {
   return idle(state);
 }
 
+/** 지금 진행 중이거나 대기 중인 메모 쓰기가 있는지. 기다린 뒤 다음 일 바로 앞에서 다시 확인할 때 쓴다. */
+export function weekMemoBusy(): boolean {
+  return !!(state.running || state.next);
+}
+
 export function resetWeekMemoSyncForTest(): void {
   state = fresh(); // 돌던 일꾼은 옛 상태만 만진다
+  onWait = null;
+}
+
+let onWait: (() => void) | null = null;
+/** 테스트용: 누군가 진행·대기 중인 쓰기를 기다리기 시작할 때마다 부른다. */
+export function onWeekMemoWaitForTest(fn: () => void): void {
+  onWait = fn;
 }
 
 function idle(s: State): Promise<void> {
+  if (s.running || s.next) onWait?.();
   return Promise.all([s.running?.ended, s.next?.ended]).then(() => undefined);
 }
 
