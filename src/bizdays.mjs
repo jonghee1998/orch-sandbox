@@ -75,7 +75,8 @@ export function makeCalendar({ holidays = [], weekend = [0, 6] } = {}) {
       const da = toDay(a);
       const db = toDay(b);
       if (da <= db) return count(da + 1, db);
-      return -count(db, da - 1);
+      const c = count(db, da - 1);
+      return c === 0 ? 0 : -c; // -0 방지
     },
     nextBusinessDay(d) {
       return toStr(step(toDay(d), 1));

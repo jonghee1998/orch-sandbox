@@ -145,6 +145,22 @@ test('businessDaysBetween a<b, a=b, a>b', () => {
   assert.equal(cal.businessDaysBetween('2024-01-01', '2025-01-01'), 262); // 2024 평일 262일(01-01 제외, 2025-01-01 포함)
 });
 
+test('businessDaysBetween a>b 영업일 0개는 -0이 아닌 0', () => {
+  const cal = makeCalendar();
+  assert.equal(cal.businessDaysBetween('2024-01-07', '2024-01-06'), 0); // 일→토
+  assert.equal(cal.businessDaysBetween('2024-01-08', '2024-01-06'), 0); // 월→토
+  const h = makeCalendar({ holidays: ['2024-01-03', '2024-01-04'] });
+  assert.equal(h.businessDaysBetween('2024-01-04', '2024-01-03'), 0);
+  assert.equal(Object.is(h.businessDaysBetween('2024-01-04', '2024-01-03'), 0), true);
+});
+
+test('businessDaysBetween 한쪽 끝만 영업일이면 지시 공식을 따름', () => {
+  const cal = makeCalendar();
+  // 지시: a>b면 -(b부터 a 앞날까지 영업일 수)
+  assert.equal(cal.businessDaysBetween('2024-01-05', '2024-01-06'), 0);
+  assert.equal(cal.businessDaysBetween('2024-01-06', '2024-01-05'), -1);
+});
+
 test('businessDaysBetween 둘이 휴일', () => {
   const cal = makeCalendar({ holidays: ['2024-01-02', '2024-01-04'] });
   // a(휴일) 다음 날부터 b(휴일) 포함: 3일(수)만 센다
