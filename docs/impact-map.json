@@ -13,5 +13,21 @@
   "lightMode": "data-only",
   "heavyTestPaths": [
     "test-data/**"
+  ],
+  "uiPaths": [
+    "src/ui/**"
+  ],
+  "screensSkipPaths": [
+    "canary/**",
+    "replay/**",
+    "switch-test/**",
+    "test/**",
+    "test-data/**",
+    "docs/**",
+    "*.md",
+    "requirements.txt",
+    "src/auth/**",
+    "src/data/**",
+    "src/*.mjs"
   ]
 }
