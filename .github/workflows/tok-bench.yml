@@ -9,16 +9,24 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        v: [none, default, dontAsk]
-        n: [perm]
+        k: [a710-old-1, a710-new-1, a710-new-2, a679-old-1, a679-new-1, a679-new-2]
+        include:
+          - { k: a710-old-1, f: a710-old, sha: 1ff1c854582e35fa890ca91431e12618fd2afcc3 }
+          - { k: a710-new-1, f: a710-new, sha: 1ff1c854582e35fa890ca91431e12618fd2afcc3 }
+          - { k: a710-new-2, f: a710-new, sha: 1ff1c854582e35fa890ca91431e12618fd2afcc3 }
+          - { k: a679-old-1, f: a679-old, sha: 18fe679c3354c28372c8b0186eb2ac56848ab7df }
+          - { k: a679-new-1, f: a679-new, sha: 18fe679c3354c28372c8b0186eb2ac56848ab7df }
+          - { k: a679-new-2, f: a679-new, sha: 18fe679c3354c28372c8b0186eb2ac56848ab7df }
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
       - run: cp -r tokb tok-bench.mjs "$RUNNER_TEMP/"
+      - uses: actions/checkout@v4
+        with: { repository: "jonghee1998/Quant-Auto-Trade", ref: "${{ matrix.sha }}", persist-credentials: false }
       - id: p
         run: |
           mkdir -p .orch
-          { echo "prompt<<TOKEOF"; cat "$RUNNER_TEMP/tokb/perm.md"; echo; echo TOKEOF; } >> "$GITHUB_OUTPUT"
+          { echo "prompt<<TOKEOF"; cat "$RUNNER_TEMP/tokb/${{ matrix.f }}.md"; echo; echo TOKEOF; } >> "$GITHUB_OUTPUT"
       - uses: anthropics/claude-code-action@v1
         env:
           CLAUDE_CODE_PROMPT_CACHE_TTL: 5m
@@ -29,9 +37,8 @@ jobs:
           prompt: ${{ steps.p.outputs.prompt }}
           claude_args: >-
             --max-turns 80
-            --model claude-sonnet-5-5
-            ${{ matrix.v != 'none' && format('--permission-mode {0}', matrix.v) || '' }}
+            --model claude-opus-5-6
             --tools "Read,Write,Glob,Grep,Bash,Agent"
-            --allowedTools "Read,Glob,Grep,Write,Task,Agent,Bash(ls:*),Bash(git log:*),Bash(mkdir:*),Bash(gh issue view:*)"
+            --allowedTools "Read,Glob,Grep,Write,Task,Agent,Bash(ls:*),Bash(git log:*),Bash(mkdir:*)"
       - if: always()
-        run: node "$RUNNER_TEMP/tok-bench.mjs" "$RUNNER_TEMP/claude-execution-output.json"; for f in .orch/perm.txt; do [ -f $f ] && sed "s/^/[out] /" $f; done; true
+        run: node "$RUNNER_TEMP/tok-bench.mjs" "$RUNNER_TEMP/claude-execution-output.json"; for f in .orch/PLAN_REVIEW.json; do [ -f $f ] && { echo "[out] $f"; head -c 60000 $f | sed 's/^/[out] /'; echo; }; done; true
