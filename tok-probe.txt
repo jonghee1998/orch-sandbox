@@ -1,41 +1,10 @@
-cat README.md
-head -5 README.md
-tail -5 README.md
-grep -n a README.md
-find . -name package.json -not -path "./node_modules/*"
-wc -l README.md
-sed -n 1,5p README.md
-awk 'NR<3' README.md
-rg -n a README.md
-cd docs
-cd docs && ls
-ls | head -3
-ls docs; ls src
 git status
-git log -3 | head -5
-git log --oneline -3 && ls
 git show --stat HEAD
-git show HEAD:README.md | head -5
-git diff HEAD
-git grep -n a README.md
-git ls-files | head -5
-git blame -L 1,3 README.md
-git branch -a
-git rev-parse HEAD
-sort README.md | uniq -c | head -3
-echo hi
-printf 'x\n'
-jq . package.json
+git log -3 | head -5
+npm --version
 python3 -c "print(1)"
 node -e "console.log(1)"
-node -e "console.log(1)" | head -1
-npm test
-for f in README.md; do wc -l $f; done
-grep -n a README.md | cut -c1-20
-ls > /tmp/x.txt
-ls 2>&1 | tail -2
-ls 2>/dev/null
-cat <<'EOF' > .orch/y.md
-test -f README.md && echo yes
-gh pr view 1
 curl -sI https://example.com
+gh --version
+npx --version
+touch /tmp/a.txt
