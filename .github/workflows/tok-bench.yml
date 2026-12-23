@@ -5,28 +5,38 @@ jobs:
   b:
     if: github.head_ref == 'tok/bench'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
+        v: [old, new]
+        n: [auditH, auditQ, nextQ]
         include:
-          - { v: none, ttl: "", skills: "" }
-          - { v: ttl, ttl: "5m", skills: "" }
-          - { v: skills, ttl: "", skills: "1" }
+          - { n: auditH, repo: jonghee1998/ai-orchestrator, sha: 58258598b53730976eaf198562dff03627687083 }
+          - { n: auditQ, repo: jonghee1998/Quant-Auto-Trade, sha: eba8b9be25e2786cbaf9ede5cd0d2c7d2d67ea5a }
+          - { n: nextQ, repo: jonghee1998/Quant-Auto-Trade, sha: eba8b9be25e2786cbaf9ede5cd0d2c7d2d67ea5a }
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
-      - run: |
-          [ -z "${{ matrix.ttl }}" ] || echo "CLAUDE_CODE_PROMPT_CACHE_TTL=${{ matrix.ttl }}" >> "$GITHUB_ENV"
-          [ -z "${{ matrix.skills }}" ] || echo "CLAUDE_CODE_DISABLE_BUNDLED_SKILLS=${{ matrix.skills }}" >> "$GITHUB_ENV"
+      - run: cp -r tokb tok-bench.mjs "$RUNNER_TEMP/"
+      - uses: actions/checkout@v4
+        with: { repository: "${{ matrix.repo }}", ref: "${{ matrix.sha }}", persist-credentials: false }
+      - id: p
+        run: |
+          mkdir -p .orch
+          { echo "prompt<<TOKEOF"; cat "$RUNNER_TEMP/tokb/${{ matrix.n }}-${{ matrix.v }}.md"; echo; echo TOKEOF; } >> "$GITHUB_OUTPUT"
       - uses: anthropics/claude-code-action@v1
+        env:
+          CLAUDE_CODE_PROMPT_CACHE_TTL: 5m
+          CLAUDE_CODE_DISABLE_BUNDLED_SKILLS: '1'
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           github_token: ${{ github.token }}
-          prompt: "권한 시험이다. tok-probe.txt 를 Read 로 읽고, 한 줄에 하나씩 적힌 셸 명령을 Bash 도구로 글자 그대로 하나씩 실행해라(한 번에 같이 불러도 된다). 거부되면 다시 하지 말고 다음으로 넘어간다. 끝나면 '끝'이라고만 답한다."
+          prompt: ${{ steps.p.outputs.prompt }}
           claude_args: >-
-            --max-turns 60
+            --max-turns 80
             --model claude-opus-5-6
+            --tools "Read,Write,Glob,Grep,Bash,Agent"
             --allowedTools "Read,Glob,Grep,Write,Task,Agent,Bash(ls:*),Bash(git log:*),Bash(mkdir:*)"
       - if: always()
-        run: node tok-bench.mjs "$RUNNER_TEMP/claude-execution-output.json"
+        run: node "$RUNNER_TEMP/tok-bench.mjs" "$RUNNER_TEMP/claude-execution-output.json"; for f in .orch/PLAN_REVIEW.json .orch/NEXT_PLAN.md .orch/NEXT_NONE.md; do [ -f $f ] && { echo "[out] $f"; head -c 9000 $f | sed 's/^/[out] /'; echo; }; done; true
