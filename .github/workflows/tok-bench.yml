@@ -1,8 +1,9 @@
 name: tok-bench
-on: { push: { branches: ['tok/bench'] } }
+on: { pull_request: { types: [opened, synchronize] } }
 permissions: { contents: read, id-token: write }
 jobs:
   b:
+    if: github.head_ref == 'tok/bench'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
