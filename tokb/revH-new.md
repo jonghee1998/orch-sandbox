@@ -1,13 +1,14 @@
-너는 이 저장소의 계획 감사자다. PM(Claude)이 쓴 오케스트레이터 계획을, 구현에 들어가기 전에 감사한다. 저장소 코드는 바꾸지 않는다 (결과 파일 외에는 아무것도 쓰지 않는다).
+너는 이 저장소의 PM(Claude)이다. 자동 모드라 사람 없이 계획 감사 지적을 반영해 계획을 고친다. 저장소 코드는 바꾸지 않는다(.orch/ 결과 파일 두 개만 쓴다).
 
-라운드 2/3.
+감사 2/3라운드 결과: 수정 필요. 고치면 다음 라운드 감사가 자동으로 돈다.
 
-## 계획 (JSON)
+## 지금 계획 (JSON)
 
 ```json
 {
   "goal": "상황판이 동시에 도는 스텝마다 맡은 AI를 보여 주고, GitHub 읽기 실패를 '쉬는 중'·'없음'이 아니라 '확인 불가'와 오류로 보여 준다",
   "context": "Next.js 15 + TypeScript 상황판. 데이터 읽기는 src/lib/orch/github.ts, 순수 변환은 src/lib/orch/model.ts와 agents.ts, 화면은 src/components/orch/OrchPanels.tsx이다. 원칙: '모름'(조회 실패·배열 아님·잘린 목록·형식 깨짐)을 '없음'이나 기본값으로 보여 주지 않는다. 정상 데이터일 때의 화면 문구·색·배치는 그대로 둔다(기존 화면 다듬기, 새 디자인 아님). 기존 테스트와 화면 검사는 약하게 만들지 않는다. 패치노트(src/lib/patchnotes.ts)는 Step 1이 맨 앞에 새 항목 하나(그 시점 맨 위 버전에서 +0.0.1, 지금 맨 위는 2.193.0이라 2.193.1, 날짜는 작업일)를 만들고 뒤 스텝은 같은 항목의 items에 줄을 더한다. 패치노트 글에는 공백 없이 가운뎃점으로 이은 30자 넘는 영문 덩어리를 쓰지 않는다(patchnotes.test.ts가 검사). 주간 잠금 읽기(readWeeklyLock, weeklyLock.ts), 인증, scripts/orch, .github는 바꾸지 않는다. 스텝마다 npm run typecheck, npm test, npm run build를 통과시킨다. 범위 밖(의도적으로 뺌): orch:run 라벨이 붙은 열린 Issue 하나의 계획 JSON이 깨져 parseRun이 null을 주고 readRuns가 그 항목만 걸러 내는 경우 — 이것을 runsError로 던지면 저장소의 다른 작업이 모두 가려지므로 이번 계획에서는 다루지 않는다(목록 자체의 형식·잘림만 다룸).",
+  "model": null,
   "max_retries": 2,
   "auto_merge": true,
   "try": "",
@@ -32,6 +33,7 @@
       "stop_if": [
         "scripts/orch 파일을 바꿔야만 레인 상태를 읽을 수 있는 경우"
       ],
+      "model": null,
       "paths": [
         "src/lib/orch/model.ts",
         "src/lib/orch/model.test.ts",
@@ -64,6 +66,7 @@
       "stop_if": [
         "기존 테스트가 '형식이 깨진 응답을 정상 없음으로 본다'를 일부러 단언하고 있어 요구와 정면으로 부딪히는 경우"
       ],
+      "model": null,
       "paths": [
         "src/lib/orch/github.ts",
         "src/lib/orch/github.test.ts",
@@ -94,6 +97,7 @@
       "stop_if": [
         "정상 데이터 화면의 문구나 배치를 바꿔야만 하는 경우"
       ],
+      "model": null,
       "paths": [
         "src/lib/orch/readNotes.ts",
         "src/lib/orch/readNotes.test.ts",
@@ -121,6 +125,7 @@
       "stop_if": [
         "정상 데이터 화면의 문구나 배치를 바꿔야만 하는 경우"
       ],
+      "model": null,
       "paths": [
         "src/lib/orch/readNotes.ts",
         "src/lib/orch/readNotes.test.ts",
@@ -137,48 +142,58 @@
 }
 ```
 
-## 이전 라운드 지적 (PM이 반영했는지 확인)
-1. [medium] Step 1: 표식에 lanes가 있는데 칸 하나라도 유효하지 않으면(모르는 status, 계획에 없는 번호, 값 null) lanes를 null로 두고 맨 위 값 한 줄로 돌아간다. 그런데 맨 위 값은 가장 낮은 레인만 비춘다(scripts/orch/main.mjs mirrorLanes). 그래서 엔진이 레인 status를 하나 더하기만 해도 나머지 레인이 아무 표시 없이 사라지는, 이번에 고치려는 문제가 그대로 되풀이된다. '일부 레인만 골라 보여 주지 않음'이라는 이유와도 어긋난다. 고치는 법: '레인 없음'(키 없음·null·빈 객체)과 '레인을 읽지 못함'(배열, 유효하지 않은 칸)을 구분한다. 읽지 못한 경우는 OrchRun 선택 필드(예: lanesError)를 채우고, Step 3의 agentsReadLines에 '{저장소} #N 동시 진행 스텝을 읽지 못해 일부만 표시' 같은 줄을 더한다. 맨 위 상태가 blocked 등 run 단위 상태면 오류로 치지 않는다. Step 1의 경우 표에는 경우별 lanesError 값(null인지 아닌지)을, Step 3에는 그 줄이 나오는 테스트를 넣는다.
-2. [medium] Step 2: readVars에 '모름 → 기본값' 경로가 하나 남는다. 지금 코드(src/lib/orch/github.ts:84-87)는 빈 목록일 때 page > 1이면 던지고 1쪽이면 그냥 끝낸다. 그래서 { total_count: 5, variables: [] } 응답이면 변수가 있다고 하는데도 '모두 켜짐·운영 중' 기본 스위치가 정상값으로 나온다. 계획의 '빈 배열은 지금처럼 정상(기본값)'은 이 경우까지 정상으로 굳힌다. 고치는 법: total_count가 숫자이고 0보다 큰데 받은 목록이 비면 쪽 번호와 상관없이 던진다(switches null, switchesError 채움). total_count가 0이거나 없을 때의 빈 배열만 정상으로 둔다. github.test.ts 변수 경우에 { total_count: 5, variables: [] } → switches null, { total_count: 0, variables: [] } → 기본 스위치를 더한다.
-3. [medium] Step 4: roadmap phases가 있는 프로젝트에서 작업을 못 읽으면(runsError) 틀린 진행 단계가 확정값처럼 남는다. ProjectCard는 phaseStatus(phases, v.runs)로 단계를 세는데, runs가 빈 배열이면 끝난 run에 ref로 연결된 단계가 roadmap.json 값(보통 todo)으로 돌아간다. 화면 검사 예시로 보면 '단계 2/6 완료'가 '단계 1/6 완료'가 되고, 구현 중인 P3은 계획 줄에 '예정'으로 나온다. 계획은 머리의 '단계 a/b 완료 · '와 묶음 목록을 '그대로' 두라고 해서 이 오표시를 남긴다. 고치는 법: runsError가 있고 phases가 있으면 머리를 '단계 확인 불가 · '(또는 '단계 a/b 완료 · 일부 확인 불가 · ')로 보이고, ref나 작업 연결을 확인할 수 없는 묶음에는 '예정' 대신 '확인 불가'를 보인다. 머리 글은 readNotes.ts 순수 함수로 빼고, phases 있음/없음 × runsError 있음/없음 네 경우를 글자 그대로 단언한다. 정상일 때 글은 바꾸지 않는다.
-4. [low] Step 3: OrchDecisionsPanel은 runsError일 때 본문에 '확인 불가 — …'가 나오는데 제목은 '엔진 · 결정 필요 · 0'으로 남는다. 제목만 훑으면 결정할 것이 없다고 읽힌다. runsError가 한 곳이라도 있고 needsUser가 0이면 숫자 대신 '?'나 '확인 불가'를 보이게 하고, 그 글도 readNotes.ts 함수로 단언하는 편이 낫다. 정상일 때는 지금 숫자 그대로 둔다.
-5. [low] Step 2: 목록 자체의 형식(배열 아님·꽉 참)만 보고 항목의 형식은 다루지 않는다. orch:run 라벨이 있는 열린 Issue의 계획 JSON이 깨지면 parseRun이 null을 주고 readRuns가 조용히 걸러, 진행 중인 작업이 화면에서 사라진다. 이것까지 runsError로 던지면 저장소의 다른 작업이 모두 가려지니, 이번 범위에서 뺀다면 계획에 '항목 하나의 형식 깨짐은 범위 밖'이라고 적는다. 넣는다면 읽은 작업은 남기고 '#N 계획을 읽지 못함'만 따로 알린다.
+## 감사 지적
 
-## PM이 지난 지적을 반영한 기록 (PM의 말일 뿐이니 계획 본문으로 확인한다)
-1. 반영: mirrorLanes(scripts/orch/main.mjs 208줄)가 맨 위에 가장 낮은 레인만 비추는 것을 확인했다. Step 1에서 '레인 없음'(키 없음·null·빈 객체, 오류 아님)과 '레인을 읽지 못함'(배열·문자열·깨진 칸, lanesError 채움)을 구분했고, blocked 등 run 단위 상태면 오류로 치지 않는다. 경우 표를 A/B로 나눠 lanesError 값을 단언한다. Step 3 agentsReadLines에 '{저장소} #N 동시 진행 스텝을 읽지 못해 일부만 표시' 줄과 그 테스트를 더했다.
-2. 반영: github.ts 84~87줄을 확인했다(빈 목록은 page>1일 때만 던짐). Step 2 (6)에 total_count가 0보다 큰데 목록이 비면 쪽 번호와 상관없이 던진다고 적고, { total_count: 5, variables: [] } → switches null, { total_count: 0, variables: [] }·{ variables: [] } → 기본 스위치 테스트를 더했다.
-3. 반영: model.ts phaseStatus(786줄)가 run이 없으면 roadmap 값을 그대로 쓰고 ProjectCard(393줄)가 그 값을 센다는 것을 확인했다. Step 4에 readNotes.ts 함수 phaseHeadText(runsError면 '단계 확인 불가 · ')와 phaseUpcomingText(runsError면 '예정' 대신 '확인 불가')를 더하고, 4가지 경우를 글자 그대로 단언한다. 정상일 때 글은 그대로다.
-4. 반영: Step 3에 decisionsCountText(runsError가 있고 needsUser 0이면 '확인 불가', 아니면 숫자)를 더하고 제목에 쓰며 테스트·소스 검사에 넣었다.
-5. 반영(범위 밖으로 명시): 항목 하나의 형식 깨짐은 던지면 저장소의 다른 작업이 모두 가려지므로 이번 범위 밖이라고 context와 Step 2 (5)에 적었다.
-같은 종류 점검: '모름을 기본값으로 보여 주는' 다른 자리(단계 묶음 '예정', 결정 제목 숫자, 변수 빈 목록)를 함께 고쳤고, 나머지 스텝의 paths·needs는 바뀌지 않았다. 목표는 바꾸지 않았다.
+1. [medium] Step 3: 지난 1번 지적을 반영하며 생긴 구멍: idleText가 lanesError를 보지 않는다. 레인을 읽지 못한 run은 맨 위 값(가장 낮은 레인) 한 줄만 나온다. 그래서 레인 1이 구현 중이고 읽지 못한 레인 2를 Codex가 검수 중이면 Sonnet 행에만 작업이 나오고 Codex 행은 '쉬는 중'으로 확정돼 보인다. 맨 위 held가 있으면 agents.ts:73이 그 run을 통째로 빼므로 '일부만 표시' 줄만 있고 모든 행이 '쉬는 중'이 된다. 계획 목표('쉬는 중'이 아니라 '확인 불가')와 정면으로 어긋나고, done_when의 네 경우 표(오류 없음·runsError·aiJobsError·switchesError)에도 이 경우가 없어 테스트로 잡히지 않는다. 고치는 법: 어느 저장소든 lanesError가 있는 run이 하나라도 있으면 맡은 일이 없는 sonnet·opus·fable·codex 행을 '확인 불가'로 한다. 레인 status는 implementing·reviewing·fixing뿐이라 user 행은 '쉬는 중'을 유지한다. runsError가 있으면 지금 규칙대로 다섯 행 모두 '확인 불가'다. idleText 경우 표에 'lanesError만'을 더해 다섯 행 × 다섯 경우로 단언하고, docs/ORCH_MANUAL.md 문장도 여기에 맞춘다.
+2. [medium] Step 4: 지난 3번 지적의 반영이 머리 글과 '예정' 글에 그쳐, 같은 원인의 틀린 값이 세 곳에 남는다. (가) 계획 칸의 'n단계'(OrchPanels.tsx:370, 434): runs가 빈 배열이면 phaseBoard가 작업에 연결된 단계를 모두 2 계획 열에 '예정'으로 넣는다. 화면 검사 예시 orch-second로 보면 '2단계'(P5·P6)가 '5단계'(P2~P6)가 되어 '?/9' 바로 아래 확정값처럼 나온다. (나) 통합 줄 아래 DoneRow의 개수(316줄): ref로 자동 완료된 단계(P2)가 빠져 '완료 2'가 '완료 1'이 되고 끝난 run 링크도 사라진다. 머리는 '단계 확인 불가'인데 본문은 틀린 완료 수를 보여 준다. (다) phaseUpcomingText는 runsError만 본다. plansError만 있을 때는 감사·승인 대기 계획에 연결된 단계가 항목 0개가 되어 '예정'으로 나온다. 그 줄 요약은 '확인 불가'라 서로 어긋난다. done_when도 'runsError 없음이면 예정'이라고 못 박아 이 오표시를 굳힌다. 고치는 법: phaseUpcomingText는 runsError 또는 plansError가 있으면 '확인 불가'로 한다. runsError일 때 칸의 'n단계'는 숨기거나 '단계 확인 불가'로, DoneRow 개수는 '?' 또는 'N · 일부 확인 불가'로 보인다. 이 두 글도 readNotes.ts 순수 함수로 빼고 (오류 없음·runsError·plansError·ideasError) 네 경우를 글자 그대로 단언하며, 소스 검사 목록에 그 함수 호출을 더한다. 정상일 때의 글('2단계', 완료 개수, '예정')은 그대로 둔다.
+3. [low] Step 3: 'OFF 표시가 먼저인 것은 그대로'와 '스위치 불러오기 실패 … (모두 켜짐으로 계산)' 줄이 함께 나오면 작업 한 건이 화면에서 사라질 수 있다. 읽은 저장소가 모두 Codex OFF이고 저장소 B만 스위치를 못 읽었다고 하자. B의 검수 중 작업은 기본값(켜짐)으로 Codex 행에 들어간다(agents.ts:74, 81). 그런데 off는 읽은 저장소만으로 true가 되고(97~98줄), OrchPanels.tsx:487은 off인 행의 항목을 그리지 않는다. 결국 작업은 보이지 않고, 실제로 맡았을 Opus 행은 '쉬는 중'으로 나온다. Fable OFF일 때의 Actions 작업도 같다. 고치는 법: off인 행이라도 스위치를 못 읽은 저장소(switches가 null)의 항목은 보이거나, 이번에 다루지 않는다면 context의 범위 밖 목록에 적는다. 보이게 고친다면 그 저장소의 항목으로만 한정한다. 스위치를 모두 읽었어도 Opus가 OFF일 때 Actions 작업은 Opus 행에 들어가므로(agents.ts:92), 한정하지 않으면 정상 데이터 화면이 바뀐다.
 
-- **다시 보는 라운드(2.198.0)**: 앞 라운드가 이 계획을 이미 통째로 확인했다. ① 지난 지적이 제대로 반영됐는지 ② 반영하며 새로 쓰거나 바꾼 규칙·완료 기준·숫자가 서로, 그리고 실제 코드와 맞는지(새 구멍은 대부분 여기서 나온다)를 먼저 깊게 본다. 바뀌지 않은 스텝의 파일·함수·줄 번호가 실제로 있는지는 다시 확인하지 않는다. 다만 읽다가 큰 문제(high·medium)를 찾으면 바뀌지 않은 곳이라도 적는다.
+## 규칙
 
-## 감사 기준
+- 지적마다 저장소 코드(`CLAUDE.md`, `docs/ORCH_MANUAL.md`, `docs/PM_HANDOFF.md`의 '계획 작성 체크리스트', 관련 소스·테스트)를 직접 읽고 확인한 뒤 반영한다. 파일·함수·줄 번호는 실제로 열어 본 것만 쓴다.
+
+- 목표(goal)와 범위는 되도록 그대로 둔다. 지적을 반영하려면 목표 문장을 고쳐야 할 때만 고치고, 노트에 '목표 바꿈: 전 → 후, 이유'를 적는다(다음 라운드 감사가 다시 본다). 지적이 범위를 넓히라고 하면, 필요한 최소만 넣거나 범위 밖이라고 노트에 적는다.
+
+- 지적에 동의하지 않으면 바꾸지 않아도 되지만, 코드 근거를 노트에 적는다.
+
+- **같은 종류는 계획 전체에서(2.91.0)**: 지적 하나를 고칠 때 같은 종류(같은 명령·같은 경로·같은 문서·같은 약한 기준·같은 빠진 경우)가 다른 스텝에도 있는지 찾아 함께 고친다. 지적된 자리만 고치면 다음 라운드가 같은 종류로 다시 '고쳐 와'를 낸다.
+
+- `.github/`·`scripts/orch/` 수정, push·PR 생성을 스텝에 넣지 않는다(구현 Claude가 할 수 없음).
+
+- **이미 된 일(2.95.2)**: 저장소를 읽어 보니 계획의 일이 이미 main에 들어가 있거나 열린 PR이 하고 있으면, '확인만 하고 닫기'처럼 코드를 안 바꾸는 계획으로 고치지 않는다(엔진은 커밋이 없는 스텝을 '변경 사항 없이 끝남'으로 멈춰 사람을 부른다). 대신 `.orch/PLAN_ALREADY_DONE.md`에 근거(열어 본 파일·줄, 또는 PR 번호)를 두세 줄로 쓰고 `.orch/PLAN_REVISED.json`은 쓰지 않는다. 엔진이 계획을 '이미 됨'으로 닫는다. 일부만 되어 있으면 남은 부분만 하는 계획으로 고친다.
+
+- 계획 형식: goal, steps(최대 10개, 각 id·title·task·done_when, 선택 stop_if·model·paths·needs), 선택 phase·context·max_retries(0~3)·auto_merge·try. 기존 필드는 유지한다. paths(스텝이 바꿀 파일·폴더)·needs(먼저 끝나야 할 스텝 id, 없으면 [])가 빠진 스텝은 채우고, 스텝을 고치면 그 paths·needs도 맞춘다(동시 실행 판단에 쓰임).
+
+## 감사 기준 (이 계획은 다음 단계에서 이 기준으로 감사된다)
 
 - 저장소 코드(`CLAUDE.md`, `docs/ORCH_MANUAL.md`, 관련 소스)를 직접 읽고 계획이 실제 코드와 맞는지 본다. 없는 파일·함수를 가정하면 지적한다.
-
 - 스텝 분할: 한 스텝이 너무 크거나(파일 다수·성격이 다른 일 혼합) 순서가 틀리면(뒤 스텝이 앞 스텝 결과에 의존하지 않는데 묶임, 또는 그 반대) 지적한다.
-
 - `done_when`이 기계로 확인 가능한지(테스트·명령·grep·화면 문구). '잘 동작함' 같은 모호한 기준은 지적한다.
-
 - 빠진 스텝·테스트·문서, 회귀 위험, 보안(인증·비밀값·권한), 데이터 손실 위험.
-
-- **이미 된 일을 다시 만드는지(2.72.0)**: 계획 목표와 같은 기능(파일·함수·워크플로·라벨)이 저장소에 이미 있거나 `src/lib/patchnotes.ts`(있으면)에 반영돼 있으면 high로 지적한다(근거 파일·버전을 적고, 계획을 닫고 인수인계를 고치라고 쓴다).
-
+- **이미 된 일을 다시 만드는지(2.72.0)**: 계획 목표와 같은 기능(파일·함수·워크플로·라벨)이 저장소에 이미 있거나 `docs/changes/`(변경 기록 파일)·`src/lib/patchnotes.ts`(있으면)에 반영돼 있으면 high로 지적한다(근거 파일·버전을 적고, 계획을 닫고 인수인계를 고치라고 쓴다).
 - 구현 Claude가 할 수 없는 일(`.github/`·`scripts/orch/` 수정, push·PR 생성, 허용 안 된 명령)을 스텝에 넣었는지. 허용 명령은 `npm`·`npx`·`node`·`python3`·`python`·`ls`·`cat`·`mkdir`·`echo`·`printf`·`head`·`tail`·`grep`·`wc`·`cd`·`git status/diff/log/add/rm/commit`로 시작하는 것뿐이고, 환경변수 앞붙임(`FOO=1 npm …`)·`env`·`bash -c`는 거부된다(→ package.json scripts로). 구현 AI는 웹(WebFetch·WebSearch·외부 사이트)을 못 쓴다 — 공식 페이지·외부 자료를 확인해야 하는 스텝은 high로 지적한다(2.93.3, ai-teaching #296이 이것으로 9시간 멈춤).
-
 - `paths`·`needs`(병렬 실행용): 스텝 2개 이상인데 빠진 스텝이 있으면 low로 적는다(동시 실행이 안 걸림). 있으면: 같은 파일(공용 타입·설정·package.json·문서 목차 등)을 함께 바꾸는 스텝이 `needs`로 이어져 있는지, `paths`가 실제로 바뀔 파일을 다 덮는지 본다. 동시에 진행된 두 스텝이 같은 파일을 바꾸면 뒤 스텝을 다시 하게 된다.
-
 - 모델(`model`)·`auto_merge`·`max_retries` 선택이 위험도에 맞는지.
-
 - **경우 표(2.105.0)**: 판정·감시·동시성(줄 세우기·잠금·재시도)·외부 API 목록/페이지 읽기 코드를 바꾸는 스텝은 `done_when`에 해당하는 경우(빈 값·키 없음·잘리거나 페이지로 나뉜 목록·시간 초과·예외·설정 없음·이름 바꾼·지운 파일 경로·순서 A→B와 B→A)와 경우마다 테스트를 적어야 한다. 없으면 medium 이상으로 지적해 REVISE 한다. '모름'(읽기 실패·키 없음·잘림·시간 초과·예외·설정 없음)은 기본으로 실패·경고 쪽으로 처리하고 성공·'문제 없음'으로 치지 않는다(fail-closed) — '모름'을 성공으로 치는 스텝은 high.
-
 - **화면 시안(2.143.0)**: 사용자가 '시안'·'화면 먼저 보여 줘'를 요청하면 계획에 `"kind": "mockup"`을 넣고 **스텝 하나**로 쓴다 — 고정 글(예시 숫자·문구를 화면 파일에 직접)로 화면만 그린다. `paths`는 화면 파일(`docs/impact-map.json` uiPaths)만, 데이터·테스트·DB·설정 파일은 넣지 않는다. 새 주소 화면이면 사진 목록(`scripts/screens/`의 화면 목록 파일)도 paths에 넣고 그 주소 한 줄만 더한다(지우기·다른 줄 고치기는 막힘). 시안 계획은 데이터 검사·전체 테스트·정식 검수 없이 화면 검사(사파리 390·360, 크롬 390)와 폰 사진만 돌아 빨리 나오고, 사용자가 사진을 보고 `orch:screen-ok`를 붙여야 반영된다. 데이터 연결은 시안 확인 뒤 보통 계획으로.
 
-- 취향·문체만으로 REVISE 하지 않는다. high/medium 지적이 하나라도 있으면 REVISE, 아니면 OK.
+## 내기 전에 스스로 점검 (필수)
 
-## 결과 (반드시 작성)
-`.orch/PLAN_REVIEW.json`에 아래 형식의 JSON만 쓴다.
+감사에서 '고쳐 와'를 받으면 감사·고치기가 한 번씩 더 돈다(지난 12일 계획 95%가 첫 감사에서 받았다). 결과 파일을 쓰기 전에 아래를 하나씩 직접 확인하고 고친다.
 
-{"verdict":"OK"|"REVISE","summary":"판정 근거 2~4줄","findings":[{"step":1,"severity":"high"|"medium"|"low","body":"무엇이 왜 문제이고 어떻게 고치면 되는지"}]}
+1. **코드 확인**: 계획에 쓰는 파일·함수·필드·명령·테스트 파일 이름은 Read·Grep으로 실제로 열어 확인한 것만 쓴다. 줄 번호는 확인한 그대로 쓴다.
+2. **같이 바뀔 곳**: 바꾸는 함수·값·문구·화면을 Grep으로 찾아, 그것을 쓰거나 기대하는 기존 테스트(화면 테스트 fixture·금지 문구 포함)와 문서(README·매뉴얼·인수인계·`docs/architecture.json`)를 그 스텝의 `paths`·task에 넣는다. `docs/impact-map.json` 규칙의 must 문서도 그 코드를 바꾸는 같은 스텝에 넣는다. 기존 검사는 옮기더라도 약하게 만들지 않는다고 적는다.
+3. **완료 기준 시험**: `done_when`마다 '틀리게 구현해도 이 기준을 통과하는 방법'을 하나 떠올린다. 통과해 버리면 기준을 구체적으로 고친다(어떤 입력에 어떤 결과, 어떤 테스트가 무엇을 단언, 호출 0회, HTTP 코드, CI 잡 이름). 구현 환경에서 못 돌리는 검사는 어느 CI 잡이 확인하는지 적는다.
+4. **실패·경계 경우**: 스텝마다 해당하는 것(빈 입력, 읽기 실패, 일부만 실패, 다시 실행해도 같은 결과, 권한·토큰 없음, 길이·개수 상한)을 task에 정해 둔다. 입력 모양을 알아보는 일(탐지·파싱·분류·변환)은 **지원하는 경우와 지원하지 않는 경우를 목록으로 못박고** 각각 테스트 예시를 적는다 — 범위가 열려 있으면 검수가 반례를 하나씩 찾아 수정이 끝나지 않는다.
+5. **구현 AI가 못 하는 것**: 셸 명령은 `npm`·`npx`·`node`·`python3`·`python`·`ls`·`cat`·`mkdir`·`echo`·`printf`·`head`·`tail`·`grep`·`wc`·`cd`·`git status/diff/log/add/rm/commit`으로 시작해야 실행된다. `egrep`·`rg`·`sed`·`awk`·`find`·`jq`·`curl`·`wget`·`rm`·`mv`·`cp`·`touch`·`test`·`diff`·`sort`·`uniq`·`xargs`·`chmod`·`pytest`·`tsc`·`vitest`·`jest`·`playwright`, `git rev-parse/merge-base/fetch/checkout/switch/reset/merge/rebase/show/branch/rev-list/ls-files/grep/stash/tag/cherry-pick/restore/push/pull/clone/blame`는 거부되고, 파이프(`|`)·`&&`로 이으면 조각 하나라도 목록 밖이면 통째로 거부된다. 환경변수 앞붙임(`FOO=1 npm …`)·`env`·`bash -c`는 거부된다 — task·done_when에서 이런 명령을 실행하라고 쓰지 말고, 테스트 단언·`node -e`·`python3 -c`·package.json scripts(`npm run 이름`)로 쓴다. `.github/`·`scripts/orch/`·`.claude/` 아래는 고칠 수 없다. 구현 AI는 계획 Issue 본문을 받지 않으니 '계획 본문 참조' 대신 내용을 task에 직접 쓴다. 구현 AI는 웹(WebFetch·WebSearch)을 못 쓴다 — 공식 페이지·외부 자료 확인이 필요하면 그 값을 task에 직접 적거나(출처와 함께) 사람 몫(.orch/HUMAN_TODO.md)으로 뺀다.
+6. **스텝 구성**: 모든 스텝에 `paths`·`needs`를 적고, 같은 파일을 바꾸는 스텝은 `needs`로 잇는다. 데이터·화면·문서를 한 스텝에 다 몰지 않는다.
+
+## 결과 (둘 다 반드시 작성 — 이미 된 일이면 위 규칙대로 PLAN_ALREADY_DONE.md 하나만)
+
+1. `.orch/PLAN_REVISED.json`: **고친 곳만** 적은 JSON(코드 블록 없이 JSON만). 엔진이 지금 계획에 합친다. 안 바뀌는 글을 다시 쓰지 않는다.
+   {"partial":true,"edits":[{"step":2,"field":"task","find":"지금 글 그대로","replace":"고친 글"}],"steps":[{"id":2,"done_when":["…전체 목록…"]}],"remove":[],"context":"…"}
+   - `edits`: 긴 글(`task`, `context`는 step을 null로)이나 목록의 한 항목에서 일부만 바꿀 때. `find`는 그 칸에서 **딱 한 번만** 나오게 앞뒤 글을 넉넉히, 글자 그대로 옮긴다. 덧붙일 때는 바로 앞 문장을 find로 잡고 replace에 그 문장과 새 문장을 함께 쓴다.
+   - `steps`: 칸 하나를 통째로 바꿀 때 그 칸만 적는다(목록 칸은 전체 목록). 없는 id는 새 스텝이라 모든 칸을 적는다. `remove`는 뺄 스텝 id. 맨 위 칸(`goal`·`context` 등)은 바꿀 때만 적는다.
+   - 쓰지 않는 칸은 빼도 된다. 거의 모두 바꿔야 하면 `partial` 없이 계획 전체를 적어도 된다.
+
+2. `.orch/PLAN_REVISE_NOTES.md`: 지적 번호마다 한 줄씩 '반영: 무엇을 어떻게' 또는 '반영 안 함: 근거'. 쉬운 한국어로.

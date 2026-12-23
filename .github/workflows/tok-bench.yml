@@ -10,11 +10,11 @@ jobs:
       fail-fast: false
       matrix:
         v: [old, new]
-        n: [r2H, r2Q]
+        n: [revH, revQ]
         rep: [1, 2]
         include:
-          - { n: r2H, repo: jonghee1998/ai-orchestrator, sha: 58258598b53730976eaf198562dff03627687083 }
-          - { n: r2Q, repo: jonghee1998/Quant-Auto-Trade, sha: eba8b9be25e2786cbaf9ede5cd0d2c7d2d67ea5a }
+          - { n: revH, repo: jonghee1998/ai-orchestrator, sha: 58258598b53730976eaf198562dff03627687083 }
+          - { n: revQ, repo: jonghee1998/Quant-Auto-Trade, sha: eba8b9be25e2786cbaf9ede5cd0d2c7d2d67ea5a }
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
@@ -35,8 +35,8 @@ jobs:
           prompt: ${{ steps.p.outputs.prompt }}
           claude_args: >-
             --max-turns 80
-            --model claude-opus-5-6
+            --model claude-sonnet-5-5
             --tools "Read,Write,Glob,Grep,Bash,Agent"
             --allowedTools "Read,Glob,Grep,Write,Task,Agent,Bash(ls:*),Bash(git log:*),Bash(mkdir:*)"
       - if: always()
-        run: node "$RUNNER_TEMP/tok-bench.mjs" "$RUNNER_TEMP/claude-execution-output.json"; for f in .orch/PLAN_REVIEW.json .orch/NEXT_PLAN.md .orch/NEXT_NONE.md; do [ -f $f ] && { echo "[out] $f"; head -c 9000 $f | sed 's/^/[out] /'; echo; }; done; true
+        run: node "$RUNNER_TEMP/tok-bench.mjs" "$RUNNER_TEMP/claude-execution-output.json"; for f in .orch/PLAN_REVISED.json .orch/PLAN_REVISE_NOTES.md; do [ -f $f ] && { echo "[out] $f"; head -c 60000 $f | sed 's/^/[out] /'; echo; }; done; true
