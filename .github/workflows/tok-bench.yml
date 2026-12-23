@@ -10,11 +10,17 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { v: opus-natural, model: claude-opus-5-6 }
-          - { v: sonnet-natural, model: claude-sonnet-5-5 }
+          - { v: plan, model: claude-opus-5-6 }
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
+      - run: cp -r tokb "$RUNNER_TEMP/"
+      - uses: actions/checkout@v4
+        with: { repository: "jonghee1998/Quant-Auto-Trade", ref: 207e2a5379e67ce995c35b9cfd8b5d33460e4dd3, persist-credentials: false }
+      - id: p
+        run: |
+          mkdir -p .orch
+          { echo "prompt<<TOKEOF"; cat "$RUNNER_TEMP/tokb/pn-real.md"; echo; echo TOKEOF; } >> "$GITHUB_OUTPUT"
       - uses: anthropics/claude-code-action@v1
         env:
           CLAUDE_CODE_PROMPT_CACHE_TTL: 5m
@@ -22,10 +28,9 @@ jobs:
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           github_token: ${{ github.token }}
-          prompt: |
-            너는 이 저장소의 계획 작성자다. 파일을 읽기만 하고 고치지 않는다. 다음을 알아보고 한 줄씩 답해라: (1) 열린 이슈가 몇 개인지 gh issue list 로, (2) 열린 PR이 몇 개인지 gh pr list --state open 으로, (3) package.json 의 이름을 node -e 로, (4) canary 폴더 파일 수를 python3 -c 로, (5) /home/runner/work/_temp 안에 무엇이 있는지 cd 와 ls 를 이어서. 셸은 Bash 도구로 쓰고, 막히면 다시 하지 말고 넘어간다.
+          prompt: ${{ steps.p.outputs.prompt }}
           claude_args: >-
-            --max-turns 20
+            --max-turns 45
             --model ${{ matrix.model }}
             --tools "Read,Write,Glob,Grep,Bash,Agent"
             --allowedTools "Read,Glob,Grep,Write,Task,Agent,Bash(ls:*),Bash(git log:*),Bash(mkdir:*)"
@@ -34,6 +39,6 @@ jobs:
           node -e '
           const j=JSON.parse(require("fs").readFileSync(process.argv[1]));
           const i=j.find(m=>m.subtype==="init"); console.log("[init]",JSON.stringify({mode:i?.permissionMode,ver:i?.claude_code_version,tools:i?.tools}));
-          const c={}; for(const m of j) for(const x of (Array.isArray(m?.message?.content)?m.message.content:[])){ if(x.type==="tool_use") c[x.id]=x.name+" "+JSON.stringify(x.input).slice(0,160); if(x.type==="tool_result") console.log("[res]",x.is_error?"ERR":"ok",c[x.tool_use_id],"=>",(typeof x.content==="string"?x.content:JSON.stringify(x.content)).replace(/\s+/g," ").slice(0,300)); }
+          const c={}; for(const m of j) for(const x of (Array.isArray(m?.message?.content)?m.message.content:[])){ if(x.type==="tool_use") c[x.id]=x.name+" "+JSON.stringify(x.input).slice(0,260); if(x.type==="tool_result"&&(x.is_error||/\bgh |python3|node /.test(c[x.tool_use_id]))) console.log("[res]",x.is_error?"ERR":"ok",c[x.tool_use_id],"=>",(typeof x.content==="string"?x.content:JSON.stringify(x.content)).replace(/\s+/g," ").slice(0,700)); }
           console.log("[denied]",JSON.stringify(j.findLast(m=>m.type==="result")?.permission_denials));
           ' "$RUNNER_TEMP/claude-execution-output.json"
