@@ -10,11 +10,11 @@ jobs:
       fail-fast: false
       matrix:
         v: [old, new]
-        n: [auditH, auditQ, nextQ]
+        n: [r2H, r2Q]
+        rep: [1, 2]
         include:
-          - { n: auditH, repo: jonghee1998/ai-orchestrator, sha: 58258598b53730976eaf198562dff03627687083 }
-          - { n: auditQ, repo: jonghee1998/Quant-Auto-Trade, sha: eba8b9be25e2786cbaf9ede5cd0d2c7d2d67ea5a }
-          - { n: nextQ, repo: jonghee1998/Quant-Auto-Trade, sha: eba8b9be25e2786cbaf9ede5cd0d2c7d2d67ea5a }
+          - { n: r2H, repo: jonghee1998/ai-orchestrator, sha: 58258598b53730976eaf198562dff03627687083 }
+          - { n: r2Q, repo: jonghee1998/Quant-Auto-Trade, sha: eba8b9be25e2786cbaf9ede5cd0d2c7d2d67ea5a }
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }

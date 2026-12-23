@@ -1,6 +1,6 @@
 너는 이 저장소의 계획 감사자다. PM(Claude)이 쓴 오케스트레이터 계획을, 구현에 들어가기 전에 감사한다. 저장소 코드는 바꾸지 않는다 (결과 파일 외에는 아무것도 쓰지 않는다).
 
-라운드 1/3.
+라운드 2/3.
 
 ## 계획 (JSON)
 
@@ -136,6 +136,13 @@
   ]
 }
 ```
+
+## 이전 라운드 지적 (PM이 반영했는지 확인)
+1. [medium] Step 1: 표식에 lanes가 있는데 칸 하나라도 유효하지 않으면(모르는 status, 계획에 없는 번호, 값 null) lanes를 null로 두고 맨 위 값 한 줄로 돌아간다. 그런데 맨 위 값은 가장 낮은 레인만 비춘다(scripts/orch/main.mjs mirrorLanes). 그래서 엔진이 레인 status를 하나 더하기만 해도 나머지 레인이 아무 표시 없이 사라지는, 이번에 고치려는 문제가 그대로 되풀이된다. '일부 레인만 골라 보여 주지 않음'이라는 이유와도 어긋난다. 고치는 법: '레인 없음'(키 없음·null·빈 객체)과 '레인을 읽지 못함'(배열, 유효하지 않은 칸)을 구분한다. 읽지 못한 경우는 OrchRun 선택 필드(예: lanesError)를 채우고, Step 3의 agentsReadLines에 '{저장소} #N 동시 진행 스텝을 읽지 못해 일부만 표시' 같은 줄을 더한다. 맨 위 상태가 blocked 등 run 단위 상태면 오류로 치지 않는다. Step 1의 경우 표에는 경우별 lanesError 값(null인지 아닌지)을, Step 3에는 그 줄이 나오는 테스트를 넣는다.
+2. [medium] Step 2: readVars에 '모름 → 기본값' 경로가 하나 남는다. 지금 코드(src/lib/orch/github.ts:84-87)는 빈 목록일 때 page > 1이면 던지고 1쪽이면 그냥 끝낸다. 그래서 { total_count: 5, variables: [] } 응답이면 변수가 있다고 하는데도 '모두 켜짐·운영 중' 기본 스위치가 정상값으로 나온다. 계획의 '빈 배열은 지금처럼 정상(기본값)'은 이 경우까지 정상으로 굳힌다. 고치는 법: total_count가 숫자이고 0보다 큰데 받은 목록이 비면 쪽 번호와 상관없이 던진다(switches null, switchesError 채움). total_count가 0이거나 없을 때의 빈 배열만 정상으로 둔다. github.test.ts 변수 경우에 { total_count: 5, variables: [] } → switches null, { total_count: 0, variables: [] } → 기본 스위치를 더한다.
+3. [medium] Step 4: roadmap phases가 있는 프로젝트에서 작업을 못 읽으면(runsError) 틀린 진행 단계가 확정값처럼 남는다. ProjectCard는 phaseStatus(phases, v.runs)로 단계를 세는데, runs가 빈 배열이면 끝난 run에 ref로 연결된 단계가 roadmap.json 값(보통 todo)으로 돌아간다. 화면 검사 예시로 보면 '단계 2/6 완료'가 '단계 1/6 완료'가 되고, 구현 중인 P3은 계획 줄에 '예정'으로 나온다. 계획은 머리의 '단계 a/b 완료 · '와 묶음 목록을 '그대로' 두라고 해서 이 오표시를 남긴다. 고치는 법: runsError가 있고 phases가 있으면 머리를 '단계 확인 불가 · '(또는 '단계 a/b 완료 · 일부 확인 불가 · ')로 보이고, ref나 작업 연결을 확인할 수 없는 묶음에는 '예정' 대신 '확인 불가'를 보인다. 머리 글은 readNotes.ts 순수 함수로 빼고, phases 있음/없음 × runsError 있음/없음 네 경우를 글자 그대로 단언한다. 정상일 때 글은 바꾸지 않는다.
+4. [low] Step 3: OrchDecisionsPanel은 runsError일 때 본문에 '확인 불가 — …'가 나오는데 제목은 '엔진 · 결정 필요 · 0'으로 남는다. 제목만 훑으면 결정할 것이 없다고 읽힌다. runsError가 한 곳이라도 있고 needsUser가 0이면 숫자 대신 '?'나 '확인 불가'를 보이게 하고, 그 글도 readNotes.ts 함수로 단언하는 편이 낫다. 정상일 때는 지금 숫자 그대로 둔다.
+5. [low] Step 2: 목록 자체의 형식(배열 아님·꽉 참)만 보고 항목의 형식은 다루지 않는다. orch:run 라벨이 있는 열린 Issue의 계획 JSON이 깨지면 parseRun이 null을 주고 readRuns가 조용히 걸러, 진행 중인 작업이 화면에서 사라진다. 이것까지 runsError로 던지면 저장소의 다른 작업이 모두 가려지니, 이번 범위에서 뺀다면 계획에 '항목 하나의 형식 깨짐은 범위 밖'이라고 적는다. 넣는다면 읽은 작업은 남기고 '#N 계획을 읽지 못함'만 따로 알린다.
 
 ## 감사 기준
 
