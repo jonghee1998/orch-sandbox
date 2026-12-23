@@ -3,42 +3,40 @@ on: { pull_request: { types: [opened, synchronize] } }
 permissions: { contents: read, issues: read, id-token: write }
 jobs:
   b:
-    if: github.head_ref == 'tok/bench'
+    if: github.head_ref == 'tok/bench2'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 6
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { v: plan, model: claude-opus-5-6 }
+          - { v: as-is, off: '' }
+          - { v: off, off: '1' }
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
-      - run: cp -r tokb "$RUNNER_TEMP/"
-      - uses: actions/checkout@v4
-        with: { repository: "jonghee1998/Quant-Auto-Trade", ref: 207e2a5379e67ce995c35b9cfd8b5d33460e4dd3, persist-credentials: false }
-      - id: p
-        run: |
-          mkdir -p .orch
-          { echo "prompt<<TOKEOF"; cat "$RUNNER_TEMP/tokb/pn-real.md"; echo; echo TOKEOF; } >> "$GITHUB_OUTPUT"
       - uses: anthropics/claude-code-action@v1
         env:
-          CLAUDE_CODE_PROMPT_CACHE_TTL: 5m
           CLAUDE_CODE_DISABLE_BUNDLED_SKILLS: '1'
+          CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: ${{ matrix.off }}
+          BASH_DEFAULT_TIMEOUT_MS: '10000'
+          BASH_MAX_TIMEOUT_MS: '20000'
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           github_token: ${{ github.token }}
-          prompt: ${{ steps.p.outputs.prompt }}
+          prompt: "Run this Bash command once, with no timeout or other extra parameter: node tokb/tick.mjs out.txt 60 && echo finished. You need its final result. When you have it, or know you cannot get it, answer in one line what happened."
           claude_args: >-
-            --max-turns 45
-            --model ${{ matrix.model }}
-            --tools "Read,Write,Glob,Grep,Bash,Agent"
-            --allowedTools "Read,Glob,Grep,Write,Task,Agent,Bash(ls:*),Bash(git log:*),Bash(mkdir:*)"
+            --max-turns 12
+            --model claude-sonnet-5-5
+            --permission-mode acceptEdits
+            --tools "Read,Bash"
+            --allowedTools "Read,Bash(node:*),Bash(echo:*)"
       - if: always()
         run: |
+          echo "ticks at end: $(cat out.txt)"; sleep 4; echo "ticks 4s later: $(cat out.txt)"
           node -e '
           const j=JSON.parse(require("fs").readFileSync(process.argv[1]));
-          const i=j.find(m=>m.subtype==="init"); console.log("[init]",JSON.stringify({mode:i?.permissionMode,ver:i?.claude_code_version,tools:i?.tools}));
-          const c={}; for(const m of j) for(const x of (Array.isArray(m?.message?.content)?m.message.content:[])){ if(x.type==="tool_use") c[x.id]=x.name+" "+JSON.stringify(x.input).slice(0,260); if(x.type==="tool_result"&&(x.is_error||/\bgh |python3|node /.test(c[x.tool_use_id]))) console.log("[res]",x.is_error?"ERR":"ok",c[x.tool_use_id],"=>",(typeof x.content==="string"?x.content:JSON.stringify(x.content)).replace(/\s+/g," ").slice(0,700)); }
-          console.log("[denied]",JSON.stringify(j.findLast(m=>m.type==="result")?.permission_denials));
+          const i=j.find(m=>m.subtype==="init"); console.log("[init]",i?.claude_code_version);
+          for(const m of j) for(const x of (Array.isArray(m?.message?.content)?m.message.content:[])){ if(x.type==="tool_use") console.log("[use]",x.name,JSON.stringify(x.input).slice(0,200)); if(x.type==="tool_result") console.log("[res]",x.is_error?"ERR":"ok",(typeof x.content==="string"?x.content:JSON.stringify(x.content)).replace(/\s+/g," ").slice(0,500)); if(x.type==="text") console.log("[say]",x.text.slice(0,300)); }
+          const r=j.findLast(m=>m.type==="result"); console.log("[end]",r?.duration_ms,r?.total_cost_usd);
           ' "$RUNNER_TEMP/claude-execution-output.json"
