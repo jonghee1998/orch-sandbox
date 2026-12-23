@@ -1,0 +1,19 @@
+name: tok-bench
+on: { push: { branches: ['tok/bench'] } }
+permissions: { contents: read }
+jobs:
+  b:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix: { v: [base, ttl5, tools, slim] }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - run: curl -fsSL https://claude.ai/install.sh | bash -s -- 2.1.345 >/dev/null 2>&1; ~/.local/bin/claude --version
+      - env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          V: ${{ matrix.v }}
+        run: node tok-bench.mjs
