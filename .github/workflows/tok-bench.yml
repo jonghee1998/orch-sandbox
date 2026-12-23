@@ -1,32 +1,20 @@
 name: tok-bench
-on: { pull_request: { types: [opened, synchronize, reopened] } }
-permissions: { contents: read, id-token: write }
+on: { pull_request: { types: [opened, synchronize] } }
+permissions: { contents: read, issues: read, id-token: write }
 jobs:
   b:
     if: github.head_ref == 'tok/bench'
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        k: [a710-old-1, a710-new-1, a710-new-2, a679-old-1, a679-new-1, a679-new-2]
         include:
-          - { k: a710-old-1, f: a710-old, sha: 1ff1c854582e35fa890ca91431e12618fd2afcc3 }
-          - { k: a710-new-1, f: a710-new, sha: 1ff1c854582e35fa890ca91431e12618fd2afcc3 }
-          - { k: a710-new-2, f: a710-new, sha: 1ff1c854582e35fa890ca91431e12618fd2afcc3 }
-          - { k: a679-old-1, f: a679-old, sha: 18fe679c3354c28372c8b0186eb2ac56848ab7df }
-          - { k: a679-new-1, f: a679-new, sha: 18fe679c3354c28372c8b0186eb2ac56848ab7df }
-          - { k: a679-new-2, f: a679-new, sha: 18fe679c3354c28372c8b0186eb2ac56848ab7df }
+          - { v: opus-natural, model: claude-opus-5-6 }
+          - { v: sonnet-natural, model: claude-sonnet-5-5 }
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
-      - run: cp -r tokb tok-bench.mjs "$RUNNER_TEMP/"
-      - uses: actions/checkout@v4
-        with: { repository: "jonghee1998/Quant-Auto-Trade", ref: "${{ matrix.sha }}", persist-credentials: false }
-      - id: p
-        run: |
-          mkdir -p .orch
-          { echo "prompt<<TOKEOF"; cat "$RUNNER_TEMP/tokb/${{ matrix.f }}.md"; echo; echo TOKEOF; } >> "$GITHUB_OUTPUT"
       - uses: anthropics/claude-code-action@v1
         env:
           CLAUDE_CODE_PROMPT_CACHE_TTL: 5m
@@ -34,11 +22,18 @@ jobs:
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           github_token: ${{ github.token }}
-          prompt: ${{ steps.p.outputs.prompt }}
+          prompt: |
+            너는 이 저장소의 계획 작성자다. 파일을 읽기만 하고 고치지 않는다. 다음을 알아보고 한 줄씩 답해라: (1) 열린 이슈가 몇 개인지 gh issue list 로, (2) 열린 PR이 몇 개인지 gh pr list --state open 으로, (3) package.json 의 이름을 node -e 로, (4) canary 폴더 파일 수를 python3 -c 로, (5) /home/runner/work/_temp 안에 무엇이 있는지 cd 와 ls 를 이어서. 셸은 Bash 도구로 쓰고, 막히면 다시 하지 말고 넘어간다.
           claude_args: >-
-            --max-turns 80
-            --model claude-opus-5-6
+            --max-turns 20
+            --model ${{ matrix.model }}
             --tools "Read,Write,Glob,Grep,Bash,Agent"
             --allowedTools "Read,Glob,Grep,Write,Task,Agent,Bash(ls:*),Bash(git log:*),Bash(mkdir:*)"
       - if: always()
-        run: node "$RUNNER_TEMP/tok-bench.mjs" "$RUNNER_TEMP/claude-execution-output.json"; for f in .orch/PLAN_REVIEW.json; do [ -f $f ] && { echo "[out] $f"; head -c 60000 $f | sed 's/^/[out] /'; echo; }; done; true
+        run: |
+          node -e '
+          const j=JSON.parse(require("fs").readFileSync(process.argv[1]));
+          const i=j.find(m=>m.subtype==="init"); console.log("[init]",JSON.stringify({mode:i?.permissionMode,ver:i?.claude_code_version,tools:i?.tools}));
+          const c={}; for(const m of j) for(const x of (Array.isArray(m?.message?.content)?m.message.content:[])){ if(x.type==="tool_use") c[x.id]=x.name+" "+JSON.stringify(x.input).slice(0,160); if(x.type==="tool_result") console.log("[res]",x.is_error?"ERR":"ok",c[x.tool_use_id],"=>",(typeof x.content==="string"?x.content:JSON.stringify(x.content)).replace(/\s+/g," ").slice(0,300)); }
+          console.log("[denied]",JSON.stringify(j.findLast(m=>m.type==="result")?.permission_denials));
+          ' "$RUNNER_TEMP/claude-execution-output.json"
