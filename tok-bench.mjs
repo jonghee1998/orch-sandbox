@@ -7,4 +7,5 @@ for (const m of j) for (const c of (Array.isArray(m?.message?.content) ? m.messa
 }
 const last = j.find((m) => m.type === "result");
 const den = new Set((last?.permission_denials ?? []).map((d) => d.tool_use_id));
-for (const [id, cmd] of Object.entries(uses)) console.log(`[probe] ${den.has(id) ? "DENY" : "ok  "} ${JSON.stringify(cmd)}${den.has(id) ? " <- " + res[id]?.[1] : ""}`);
+console.log("[probe] denials " + JSON.stringify((last?.permission_denials ?? []).map((d) => d.tool_input?.command ?? d.tool_name)).slice(0, 3000));
+for (const [id, cmd] of Object.entries(uses)) console.log(`[probe] ${res[id]?.[0] ? "ERR " : "ok  "} ${JSON.stringify(cmd)}${res[id]?.[0] ? " <- " + res[id][1] : ""}`);
