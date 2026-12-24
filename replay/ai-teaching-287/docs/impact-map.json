@@ -1,0 +1,115 @@
+{
+  "version": 1,
+  "envDoc": "docs/ORCH_MANUAL.md",
+  "codeDirs": [
+    "app",
+    "lib",
+    "components",
+    "content"
+  ],
+  "envExternal": [],
+  "rules": [
+    {
+      "id": "워크플로·운영",
+      "when": [
+        ".github/workflows/**"
+      ],
+      "must": [
+        "docs/ORCH_MANUAL.md",
+        "docs/PM_HANDOFF.md"
+      ],
+      "why": "운영 매뉴얼·인수인계"
+    },
+    {
+      "id": "커리큘럼 구조",
+      "when": [
+        "content/curriculum.*",
+        "lib/curriculum*.ts"
+      ],
+      "must": [
+        "docs/PROJECT_PLAN.md",
+        "docs/architecture.json"
+      ],
+      "why": "모듈 목록·구조 탭"
+    },
+    {
+      "id": "지원 AI",
+      "when": [
+        "lib/ai-providers*.ts",
+        "content/providers/**"
+      ],
+      "must": [
+        "docs/PROJECT_PLAN.md",
+        "CLAUDE.md"
+      ],
+      "why": "지원 AI 목록·작성 규칙"
+    },
+    {
+      "id": "인증·환경변수",
+      "when": [
+        ".env.example",
+        "next.config.ts",
+        "app/login/**",
+        "lib/auth*.ts"
+      ],
+      "must": [
+        "docs/ORCH_MANUAL.md",
+        "docs/architecture.json"
+      ],
+      "why": "설정표·구조 탭"
+    },
+    {
+      "id": "디자인 토큰",
+      "when": [
+        "app/globals.css"
+      ],
+      "must": [
+        "DESIGN.md"
+      ],
+      "why": "디자인 규격 문서"
+    },
+    {
+      "id": "DB·인증",
+      "when": [
+        "db/**",
+        "lib/auth*.ts",
+        "lib/session*.ts",
+        "lib/db*.ts",
+        "app/api/auth/**"
+      ],
+      "must": [
+        "docs/architecture.json",
+        "docs/PM_HANDOFF.md",
+        "docs/ORCH_MANUAL.md"
+      ],
+      "why": "구조 탭·인수인계·설정표"
+    }
+  ],
+  "uiPaths": [
+    "app/**/*.tsx",
+    "app/**/*.css",
+    "components/**"
+  ],
+  "screensSkipPaths": [
+    "docs/**",
+    "*.md",
+    ".claude/**",
+    "db/**",
+    "tests/**",
+    ".github/workflows/claude-*.yml",
+    ".github/workflows/plan-*.yml",
+    ".github/workflows/orchestrator.yml",
+    ".github/workflows/pm-*.yml",
+    ".github/workflows/codex-*.yml",
+    ".github/workflows/final-sync.yml",
+    ".github/workflows/wait.yml",
+    ".github/workflows/cleanup-branches.yml"
+  ],
+  "structureRoots": [
+    "app/*/",
+    "app/api/*/",
+    "lib/*/",
+    "content/*/",
+    "db/*/"
+  ]
+}
