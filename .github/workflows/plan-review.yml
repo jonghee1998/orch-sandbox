@@ -13,7 +13,7 @@ permissions: {}
 
 jobs:
   engine:
-    uses: jonghee1998/ai-orchestrator/.github/workflows/engine-plan-review.yml@engine-canary
+    uses: jonghee1998/ai-orchestrator/.github/workflows/engine-plan-review.yml@tok/cmd-lock
     permissions:
       actions: write
       contents: read
@@ -24,5 +24,5 @@ jobs:
       CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
       CODEX_AUTH_KEY: ${{ secrets.CODEX_AUTH_KEY }}
     with:
-      engine_ref: engine-canary
+      engine_ref: tok/cmd-lock
       issue: ${{ inputs.issue }}

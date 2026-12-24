@@ -17,7 +17,7 @@ permissions: {}
 
 jobs:
   engine:
-    uses: jonghee1998/ai-orchestrator/.github/workflows/engine-pm-merge.yml@engine-canary
+    uses: jonghee1998/ai-orchestrator/.github/workflows/engine-pm-merge.yml@tok/cmd-lock
     permissions:
       actions: write
       checks: read
@@ -29,6 +29,6 @@ jobs:
       BOT_PAT: ${{ secrets.BOT_PAT }}
       CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
     with:
-      engine_ref: engine-canary
+      engine_ref: tok/cmd-lock
       review_pr: ${{ inputs.review_pr }}
       sha: ${{ inputs.sha }}
