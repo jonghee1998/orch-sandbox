@@ -172,3 +172,9 @@ test('padCenter falls back to space for invalid ch', () => {
   assert.equal(padCenter('a', 3, null), ' a ');
   assert.equal(padCenter('a', 3, 5), ' a ');
 });
+
+test("slugify: 한글과 숫자를 남긴다", () => {
+  assert.equal(slugify("2026 계획"), "2026-계획");
+  assert.equal(slugify("안녕하세요"), "안녕하세요");
+  assert.equal(slugify("!!!"), "");
+});
