@@ -1,0 +1,11 @@
+{
+  "name": "orch-sandbox",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test \"test/**/*.test.mjs\" && node replay/run-tests.mjs hub-686 hub-666",
+    "test:replay": "node replay/run-tests.mjs",
+    "test:data": "node --test \"test-data/**/*.test.mjs\"",
+    "screens": "node scripts/screens/run.mjs"
+  }
+}
