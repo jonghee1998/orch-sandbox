@@ -1,6 +1,31 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseDuration, parseHms, formatMinutes, formatHms } from '../src/duration.mjs';
+import { readFileSync } from 'node:fs';
+import { parseDuration, parseHms, formatMinutes, formatHms, addHms } from '../src/duration.mjs';
+
+test('addHms: 올림 경계', () => {
+  assert.equal(addHms('0:59:59', '0:00:02'), '1:00:01');
+  assert.equal(addHms('23:59:59', '0:00:01'), '24:00:00');
+  assert.equal(addHms('9999:59:59', '9999:59:59'), '19999:59:58');
+});
+
+test('addHms: 잘못된 앞·뒤는 null', () => {
+  for (const bad of [null, undefined, '', '   ', 'abc', '00:60:00', 3600]) {
+    assert.equal(addHms(bad, '0:00:01'), null, `앞 ${String(bad)}`);
+    assert.equal(addHms('0:00:01', bad), null, `뒤 ${String(bad)}`);
+  }
+  assert.equal(addHms('x', 'y'), null);
+});
+
+test('addHms: 같은 입력은 같은 결과', () => {
+  assert.equal(addHms('0:00:01', '0:00:02'), '0:00:03');
+  assert.equal(addHms('0:00:01', '0:00:02'), '0:00:03');
+});
+
+test('roadmap: 단계 2는 done', () => {
+  const road = JSON.parse(readFileSync(new URL('../docs/roadmap.json', import.meta.url), 'utf8'));
+  assert.equal(road.phases.find((p) => p.id === '2').status, 'done');
+});
 
 const supported = [
   ['1시간 30분', 90], ['1시간30분', 90], ['1 시간 30 분', 90], ['2시간', 120],
