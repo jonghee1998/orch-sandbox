@@ -1,6 +1,17 @@
 {
   "version": 1,
   "phases": [
-    {"id": "1", "title": "시간 변환 도구 다듬기", "status": "done", "note": "src/duration.mjs에 '시:분:초' 문자열을 초로 바꾸는 함수 parseHms를 추가하고 테스트를 단다. 이것 하나면 이 단계는 끝."}
+    {
+      "id": "1",
+      "title": "시간 변환 도구 다듬기",
+      "status": "done",
+      "note": "src/duration.mjs에 '시:분:초' 문자열을 초로 바꾸는 함수 parseHms를 추가하고 테스트를 단다. 이것 하나면 이 단계는 끝."
+    },
+    {
+      "id": "2",
+      "title": "글자 도구 다듬기",
+      "status": "todo",
+      "note": "src/strings.mjs에 글자의 가운데를 별표로 가리는 함수 maskMiddle(text, keep)를 추가하고 테스트와 README 설명을 단다. 이것 하나면 이 단계는 끝."
+    }
   ]
 }
