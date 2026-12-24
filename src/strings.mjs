@@ -35,7 +35,8 @@ export function initials(text) {
 export function slugify(text) {
   if (typeof text !== 'string') return '';
   return text
+    .normalize('NFC')
     .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/[^a-z0-9가-힣]+/g, '-')
     .replace(/^-+|-+$/g, '');
 }
