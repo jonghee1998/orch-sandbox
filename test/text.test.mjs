@@ -210,3 +210,11 @@ test("topWords", () => {
   assert.deepEqual(topWords("a b", 1.5), []);
   assert.deepEqual(topWords(null), []);
 });
+
+test("topWords apostrophes", () => {
+  assert.deepEqual(topWords("don't Don't"), [{ word: "don't", count: 2 }]);
+  assert.deepEqual(topWords("'hello' hello"), [{ word: "hello", count: 2 }]);
+  assert.deepEqual(topWords("dogs' dogs"), [{ word: "dogs", count: 2 }]);
+  assert.deepEqual(topWords("' ' a"), [{ word: "a", count: 1 }]);
+  assert.deepEqual(topWords("don’t don't"), [{ word: "don't", count: 2 }]);
+});
