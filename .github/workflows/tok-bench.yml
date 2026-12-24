@@ -1,0 +1,63 @@
+name: tok-bench
+on: { pull_request: { types: [opened, synchronize] } }
+permissions: { contents: read, issues: read, id-token: write }
+jobs:
+  b:
+    if: github.head_ref == 'tok/ask'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { n: 775, sha: d3ca52389587ae6a65a2e462c99e51be58c819fd }
+          - { n: 774, sha: b6525aec6fa5eacc1be8686741f78673923af057 }
+    env: { CLAUDE_CODE_PROMPT_CACHE_TTL: 5m, CLAUDE_CODE_DISABLE_BUNDLED_SKILLS: '1' }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - run: cp -r tokb "$RUNNER_TEMP/"
+      - uses: actions/checkout@v4
+        with: { repository: "jonghee1998/Quant-Auto-Trade", ref: "${{ matrix.sha }}", persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - id: p
+        run: |
+          mkdir -p .orch
+          { echo "prompt<<TOKEOF"; cat "$RUNNER_TEMP/tokb/ask-${{ matrix.n }}.md"; echo; echo TOKEOF; } >> "$GITHUB_OUTPUT"
+      - name: write
+        uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ github.token }}
+          prompt: ${{ steps.p.outputs.prompt }}
+          claude_args: >-
+            --max-turns 80
+            --model claude-opus-5-6
+            --permission-mode dontAsk
+            --tools "Read,Write,Glob,Grep,Bash,Agent"
+            --allowedTools "Read,Glob,Grep,Write,Task,Agent,Bash(ls:*),Bash(git log:*),Bash(mkdir:*)"
+      - id: a
+        run: |
+          node "$RUNNER_TEMP/tokb/orch/tokens.mjs" ask-write "$RUNNER_TEMP/claude-execution-output.json"
+          echo "=====PLAN"; cat .orch/NEXT_PLAN.md .orch/NEXT_NONE.md 2>/dev/null || true; echo "=====END"
+          cp .orch/NEXT_PLAN.md "$RUNNER_TEMP/plan.md"; rm -rf .orch; mkdir -p .orch
+          node -e '
+          const T=process.env.RUNNER_TEMP;Promise.all([import(T+"/tokb/orch/plan-next.mjs"),import(T+"/tokb/orch/plan-review.mjs")]).then(([N,R])=>{const fs=require("fs");const p=N.parseNextPlan(fs.readFileSync(T+"/plan.md","utf8"));console.log("parse",p.ok,p.error,p.plan?.steps?.length);
+          fs.appendFileSync(process.env.GITHUB_OUTPUT,"prompt<<TOKEOF\n"+R.reviewPrompt({plan:p.plan,round:1,previous:null,reviewer:"claude"})+"\nTOKEOF\n")})'
+      - name: audit
+        uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ github.token }}
+          prompt: ${{ steps.a.outputs.prompt }}
+          claude_args: >-
+            --max-turns 40
+            --model claude-opus-5-6
+            --permission-mode dontAsk
+            --tools "Read,Write,Glob,Grep,Bash,Agent"
+            --allowedTools "Read,Glob,Grep,Write,Task,Agent,Bash(ls:*),Bash(git log:*),Bash(mkdir:*)"
+      - if: always()
+        run: |
+          node "$RUNNER_TEMP/tokb/orch/tokens.mjs" ask-audit "$RUNNER_TEMP/claude-execution-output.json"
+          echo "=====REVIEW"; cat .orch/PLAN_REVIEW.json || true; echo "=====END"
