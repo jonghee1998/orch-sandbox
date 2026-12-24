@@ -1,0 +1,39 @@
+name: tok-bench
+on: { pull_request: { types: [opened, synchronize, reopened] } }
+permissions: { contents: read, id-token: write }
+jobs:
+  b:
+    if: github.head_ref == 'tok/bench2'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { v: plan, list: "Bash(ls:*),Bash(git log:*),Bash(mkdir:*)" }
+          - { v: pm, list: "Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(node:*),Bash(ls:*),Bash(mkdir:*)" }
+          - { v: step, list: "Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(npm test:*),Bash(npm run:*),Bash(npx tsc:*),Bash(node:*),Bash(pytest:*),Bash(python -m pytest:*),Bash(python3:*),Bash(ls:*),Bash(mkdir:*)" }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - run: cp -r tokb tok-bench.mjs "$RUNNER_TEMP/"
+      - id: p
+        run: |
+          mkdir -p .orch
+          { echo "prompt<<TOKEOF"; cat "$RUNNER_TEMP/tokb/perm.md"; echo; echo TOKEOF; } >> "$GITHUB_OUTPUT"
+      - uses: anthropics/claude-code-action@v1
+        env:
+          CLAUDE_CODE_PROMPT_CACHE_TTL: 5m
+          CLAUDE_CODE_DISABLE_BUNDLED_SKILLS: '1'
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ github.token }}
+          prompt: ${{ steps.p.outputs.prompt }}
+          claude_args: >-
+            --max-turns 90
+            --model claude-sonnet-5-5
+            --permission-mode dontAsk
+            --tools "Read,Write,Glob,Grep,Bash,Agent"
+            --allowedTools "Read,Glob,Grep,Write,Task,Agent,${{ matrix.list }}"
+      - if: always()
+        run: node "$RUNNER_TEMP/tok-bench.mjs" "$RUNNER_TEMP/claude-execution-output.json"; for f in .orch/perm.txt; do [ -f $f ] && sed "s/^/[out] /" $f; done; true
