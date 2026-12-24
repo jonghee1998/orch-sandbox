@@ -27,6 +27,13 @@ export function formatHms(seconds) {
   return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
 
+export function addHms(a, b) {
+  const x = parseHms(a);
+  const y = parseHms(b);
+  if (x === null || y === null) return null;
+  return formatHms(x + y);
+}
+
 export function parseHms(text) {
   if (typeof text !== 'string') return null;
   if (text.length > 50) return null;
