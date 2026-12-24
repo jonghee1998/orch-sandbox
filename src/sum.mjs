@@ -1,7 +1,11 @@
-/** 숫자 배열의 합 */
+/** 유한한 숫자만 더한 합. 배열이 아니면 0, 숫자 글자·NaN·무한대·null 등은 건너뜀 */
 export function sumOf(xs) {
+  if (!Array.isArray(xs)) return 0;
   let t = 0;
-  for (let i = 0; i < xs.length; i++) t += xs[i];
+  for (let i = 0; i < xs.length; i++) {
+    const x = xs[i];
+    if (typeof x === "number" && Number.isFinite(x)) t += x;
+  }
   return t;
 }
 
