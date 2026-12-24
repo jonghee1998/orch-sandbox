@@ -218,3 +218,28 @@ test("topWords apostrophes", () => {
   assert.deepEqual(topWords("' ' a"), [{ word: "a", count: 1 }]);
   assert.deepEqual(topWords("don’t don't"), [{ word: "don't", count: 2 }]);
 });
+
+test("topWords combining marks", () => {
+  assert.deepEqual(topWords("CAFÉ café"), [{ word: "café", count: 2 }]);
+  assert.deepEqual(topWords("résumé"), [{ word: "résumé", count: 1 }]);
+  assert.deepEqual(topWords("ậb"), [{ word: "ậb", count: 1 }]);
+  assert.deepEqual(topWords("हिन्दी"), [
+    { word: "हिन्दी", count: 1 },
+  ]);
+  assert.deepEqual(topWords("İstanbul"), [{ word: "i̇stanbul", count: 1 }]);
+  assert.deepEqual(topWords("l'été l’été"), [{ word: "l'été", count: 2 }]);
+  assert.deepEqual(topWords("café's"), [{ word: "café's", count: 1 }]);
+  assert.deepEqual(topWords("'café' café"), [{ word: "café", count: 2 }]);
+  assert.deepEqual(topWords("́"), []);
+  assert.deepEqual(topWords("́a"), [{ word: "a", count: 1 }]);
+  assert.deepEqual(topWords("❤️ a"), [{ word: "a", count: 1 }]);
+  assert.deepEqual(topWords("a'́b"), [
+    { word: "a", count: 1 },
+    { word: "b", count: 1 },
+  ]);
+  // precomposed é and e + U+0301 stay different words (no normalization)
+  assert.deepEqual(topWords("é é"), [
+    { word: "é", count: 1 },
+    { word: "é", count: 1 },
+  ]);
+});
