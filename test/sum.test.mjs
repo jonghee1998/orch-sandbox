@@ -3,6 +3,26 @@ import assert from "node:assert/strict";
 import { sumOf, averageOf, medianOf, summaryOf } from "../src/sum.mjs";
 test("sumOf는 모든 원소를 더한다", () => { assert.equal(sumOf([1, 2, 3]), 6); assert.equal(sumOf([]), 0); });
 
+test("sumOf는 배열이 아니거나 빈 배열이면 0", () => {
+  for (const v of [[], null, undefined, "", " ", "123", { length: 2 }, 5]) assert.equal(sumOf(v), 0);
+});
+
+test("sumOf는 숫자 글자를 이어 붙이지 않고 건너뛴다", () => {
+  assert.equal(sumOf([1, "2"]), 1);
+  assert.equal(sumOf(["1", "2"]), 0);
+  assert.equal(sumOf(["2", 1, "3", 4]), 5);
+});
+
+test("sumOf는 유한하지 않은 값과 null을 건너뛴다", () => {
+  assert.equal(sumOf([1, NaN, Infinity, null, 2]), 3);
+  assert.equal(sumOf([-Infinity, undefined, 5]), 5);
+});
+
+test("sumOf는 음수와 0을 더한다", () => {
+  assert.equal(sumOf([-1, 0, 4]), 3);
+  assert.equal(sumOf([-2, -3]), -5);
+});
+
 test("averageOf는 배열이 아니거나 빈 배열이면 null", () => {
   assert.equal(averageOf(null), null);
   assert.equal(averageOf(undefined), null);
