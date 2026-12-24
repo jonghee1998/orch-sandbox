@@ -124,6 +124,38 @@ test('slugify returns empty string for non-strings', () => {
   assert.equal(slugify(undefined), '');
 });
 
+test('slugify keeps Korean: Hangul title', () => {
+  assert.equal(slugify('한글 제목'), '한글-제목');
+});
+
+test('slugify keeps Korean: mixed', () => {
+  assert.equal(slugify('2026년 Hello, 세계!'), '2026년-hello-세계');
+});
+
+test('slugify keeps Korean: symbols only and lone jamo give empty', () => {
+  assert.equal(slugify('!!!'), '');
+  assert.equal(slugify('ㅋㅋ'), '');
+  assert.equal(slugify(''), '');
+  assert.equal(slugify('   '), '');
+});
+
+test('slugify keeps Korean: NFD input', () => {
+  assert.equal(slugify('한글'.normalize('NFD')), '한글');
+});
+
+test('slugify keeps Korean: apostrophe and newline', () => {
+  assert.equal(slugify("Don't\nStop"), 'don-t-stop');
+});
+
+test('slugify keeps Korean: accented Latin dropped', () => {
+  assert.equal(slugify('café'), 'caf');
+});
+
+test('slugify keeps Korean: repeated calls are stable', () => {
+  assert.equal(slugify('한글 제목'), '한글-제목');
+  assert.equal(slugify('한글 제목'), '한글-제목');
+});
+
 test('padCenter pads both sides evenly', () => {
   assert.equal(padCenter('ab', 6), '  ab  ');
   assert.equal(padCenter('ab', 6, '*'), '**ab**');
