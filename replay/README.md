@@ -19,3 +19,4 @@
   npm 패키지가 없어 못 도는 테스트는 각 폴더의 `SANDBOX_SKIP.txt`에 있다. 재현 계획을 돌릴 때만 `npm test`에 넣었고, 끝난 뒤에는 카나리 CI에 영향이 없도록 `npm run test:replay`로 따로 돌린다(다시 재현하려면 그동안만 `npm test`에 `&& node replay/run-tests.mjs <폴더…>`를 붙인다). 12-19 지금은 hub-686·hub-666 재현 중이라 `npm test`에 붙어 있다.
 
 시험장에는 TypeScript·Next.js·PostgreSQL이 없어서 원래 계획의 `npm run typecheck`·`npm run build`·DB 테스트는 재현하지 않는다.
+- `quant-408a`~`quant-408d`: `quant-408`에서 표 정의 SQL(`db/migrations`)만 뺀 복사본. 엔진 2.249.0(이어지는 단계 합치기)을 끄고 두 번·켜고 두 번 비교하는 데 쓰고, 끝나면 지웁니다(2026-12-25).
