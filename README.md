@@ -75,7 +75,7 @@ Codex 판정은 `chatgpt-codex-connector[bot]`(id 199175422, type Bot)가 쓴 �
 
 | 파일 | 함수 |
 | --- | --- |
-| `src/text.mjs` | `wordCount`·`charCount`·`topWords` |
+| `src/text.mjs` | `wordCount`·`charCount`·`topWords`·`sentenceCount` |
 | `src/strings.mjs` | `slugify` |
 | `src/roles.mjs` | `roleLabel`·`canEdit` |
 | `src/auth/password.mjs` | `passwordStrength` |
@@ -92,6 +92,12 @@ Codex 판정은 `chatgpt-codex-connector[bot]`(id 199175422, type Bot)가 쓴 �
 - `'01:02:03'` → `3723`, `'24:00:00'` → `86400`
 - `'00:60:00'` → `null`, `'1:30'` → `null`
 - 시는 1~4자리이고 24 이상도 됩니다. 분·초는 두 자리 00~59입니다. 앞뒤 공백은 허용합니다.
+
+`sentenceCount(text)`는 글의 문장 수를 세고, 문자열이 아니면 `null`, 글자·숫자가 없으면 `0`을 돌려줍니다.
+
+- `'Hi. Bye!'` → `2`, `'끝났다. 다음'` → `2`, `'버전 3.14 입니다.'` → `1`
+- 끝 부호 `.` `!` `?` `…` 뒤에 공백이나 글의 끝이 와야 문장 끝으로 봅니다(닫는 부호 `" ' ” ’ ) ]`는 허용). 줄바꿈만으로는 나누지 않습니다.
+- 줄임말(`Mr.`)·번호 매기기(`1.`)·전각 부호(`。！？`)는 지원하지 않습니다.
 
 ## 필요한 설정
 
