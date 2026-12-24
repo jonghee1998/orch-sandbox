@@ -41,6 +41,23 @@ export function countWords(s) {
   return s.split(/[ \t\r\n]+/).filter((p) => p !== "").length;
 }
 
+/** Count sentences ended by . ! ? … (plus closing marks) before whitespace or end. Non-strings return null. */
+export function sentenceCount(s) {
+  if (typeof s !== "string") return null;
+  let count = 0;
+  let hasContent = false;
+  for (const piece of s.split(/\s+/)) {
+    if (piece === "") continue;
+    if (/[\p{L}\p{N}]/u.test(piece)) hasContent = true;
+    if (/[.!?…]["'”’)\]]*$/u.test(piece) && hasContent) {
+      count++;
+      hasContent = false;
+    }
+  }
+  if (hasContent) count++;
+  return count;
+}
+
 /** Top n most frequent words (lowercased, punctuation stripped). Ties sorted alphabetically. */
 export function topWords(text, n = 3) {
   if (!Number.isInteger(n) || n <= 0) return [];

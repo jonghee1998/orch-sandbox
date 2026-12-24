@@ -1,6 +1,58 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { wordCount, charCount, topWords, squashSpaces, truncateText, reverseText, countWords } from "../src/text.mjs";
+import { wordCount, charCount, topWords, squashSpaces, truncateText, reverseText, countWords, sentenceCount } from "../src/text.mjs";
+
+const table = (fn, rows) => {
+  for (const [input, expected] of rows) assert.equal(fn(input), expected, JSON.stringify(input));
+};
+
+test("sentenceCount non-string", () => {
+  table(sentenceCount, [[null, null], [undefined, null], [123, null], [["a"], null]]);
+});
+
+test("sentenceCount no content", () => {
+  table(sentenceCount, [["", 0], ["   ", 0], [" \t\n ", 0], ["...", 0], ["?! …", 0], ["😀", 0]]);
+});
+
+test("sentenceCount basics", () => {
+  table(sentenceCount, [
+    ["안녕하세요", 1], ["안녕하세요.", 1], ["Hi. Bye!", 2],
+    ["안녕하세요. 반가워요! 잘 지내요?", 3], ["끝났다. 다음", 2],
+  ]);
+});
+
+test("sentenceCount consecutive punctuation", () => {
+  table(sentenceCount, [
+    ["정말?! 네.", 2], ["음... 그래.", 2], ["음… 그래.", 2],
+    ["안녕 ...", 1], ["안녕. ... 잘 가.", 2], ["안녕. 😀", 1],
+  ]);
+});
+
+test("sentenceCount newlines", () => {
+  table(sentenceCount, [["첫 줄.\n둘째 줄.", 2], ["첫 줄.\r\n\r\n둘째 줄.", 2], ["첫 줄\n둘째 줄", 1]]);
+});
+
+test("sentenceCount closing marks", () => {
+  table(sentenceCount, [
+    ['"안녕." 그가 말했다.', 2], ["“안녕.” 그가 말했다.", 2], ["‘안녕.’ 그가 말했다.", 2],
+    ["(괜찮다.) 네.", 2], ["[끝.] 네.", 2], ['그는 "가자."라고 말했다.', 1],
+    ["'안녕.' 그가 말했다.", 2],
+  ]);
+});
+
+test("sentenceCount inner dots", () => {
+  table(sentenceCount, [["버전 3.14 입니다.", 1], ["example.com 참고", 1]]);
+});
+
+test("sentenceCount unsupported cases", () => {
+  table(sentenceCount, [
+    ["Mr. Kim came.", 2], ["1. 사과", 2], ["끝.다음.", 1], ["안녕。 잘 가。", 1], ["안녕.」 네.", 1],
+  ]);
+});
+
+test("sentenceCount long text", () => {
+  assert.equal(sentenceCount("a. ".repeat(100000)), 100000);
+});
 
 test("countWords non-string", () => {
   assert.equal(countWords(null), null);
