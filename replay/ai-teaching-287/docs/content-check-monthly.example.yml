@@ -1,0 +1,73 @@
+# 월 1회 내용 점검 — 정기 실행 워크플로 '초안'
+#
+# 이 파일은 docs/에 있는 예시라 그대로는 돌지 않아요. 사람(PM)이 검토한 뒤
+# .github/workflows/content-check-monthly.yml 로 옮겨 써요. 구현 AI는 .github/를 고치지 않아요.
+# 옮기면 docs/ORCH_MANUAL.md '이 저장소 설정' 표와 docs/PM_HANDOFF.md도 같이 고쳐요.
+#
+# 하는 일: npm run content:check -- --no-db 로 docs/CONTENT_REVIEW.md 표시 사이를 새로 만들고,
+#          바뀐 곳이 있으면 '[content] 월 1회 점검 YYYY-MM' 이슈를 열어요(본문은 요약 표만).
+# - DB 피드백 수는 이 초안에서 다루지 않아요(--no-db). 연결 문자열 Secret을 쓰지 않고,
+#   피드백 수가 필요하면 운영자 컴퓨터에서 직접 실행해요(docs/CONTENT_REVIEW.md 절차 1).
+# - 비밀값은 쓰지 않아요. 이슈를 열 때만 Actions가 자동으로 주는 GITHUB_TOKEN을 써요.
+# - 결과 파일을 커밋·푸시하지 않아요(contents: read). 고치는 일은 이슈를 보고 사람이 계획으로 진행해요.
+# - 결과 첫 줄의 생성 날짜가 매번 바뀌므로, 실제로는 매달 이슈가 하나 열려요.
+name: content-check-monthly
+on:
+  schedule:
+    # 매달 1일 00:00 UTC = 한국 시간(KST, UTC+9) 매달 1일 오전 9시
+    - cron: '0 0 1 * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+  issues: write
+concurrency:
+  group: content-check-monthly
+  cancel-in-progress: false
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          # package.json에 engines가 없고 .nvmrc도 없어 ci.yml과 같은 22로 못박아요.
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: 내용 점검(DB 없이)
+        run: npm run content:check -- --no-db
+      - name: 바뀐 결과가 있는지
+        id: diff
+        run: |
+          if git diff --quiet -- docs/CONTENT_REVIEW.md; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: 요약 표만 뽑기
+        if: steps.diff.outputs.changed == 'true'
+        run: |
+          node -e "
+          const d = require('fs').readFileSync('docs/CONTENT_REVIEW.md', 'utf8');
+          const s = d.indexOf('### 요약');
+          const e = d.indexOf('### 레슨별 현황');
+          const table = s >= 0 && e > s ? d.slice(s, e).trim() : '(요약 표를 찾지 못했어요)';
+          const body = [table, '', '전체 결과는 npm run content:check 를 직접 돌려 docs/CONTENT_REVIEW.md에서 봐요. 절차는 docs/CONTENT_REVIEW.md 점검 절차를 따라요.'].join('\n');
+          require('fs').writeFileSync(process.env.RUNNER_TEMP + '/content-check-issue.md', body);
+          "
+      - name: 이슈 열기
+        if: steps.diff.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          MONTH="$(TZ=Asia/Seoul date +%Y-%m)"
+          TITLE="[content] 월 1회 점검 ${MONTH}"
+          # 같은 달 이슈가 이미 열려 있으면 다시 만들지 않아요(수동 재실행 대비).
+          if gh issue list --state open --search "\"${TITLE}\" in:title" --json title --jq '.[].title' | grep -Fxq "${TITLE}"; then
+            echo "이미 열린 이슈가 있어요: ${TITLE}"
+            exit 0
+          fi
+          gh issue create --title "${TITLE}" --body-file "${RUNNER_TEMP}/content-check-issue.md"
