@@ -22,6 +22,10 @@ export const COMMIT_FILES_API_CAP = 3000;
 export const DRIFT_BUDGET_MS = 480000;
 /** GitHub 페이지 요청 하나의 제한 시간. */
 export const REQUEST_TIMEOUT_MS = 20000;
+/** wait 모드가 기다리는 기본 시간(분). WAIT_MIN 환경변수로 바꾼다. */
+const DEFAULT_WAIT_MIN = 12;
+/** wait 모드의 git 호출 하나의 최대 제한 시간(남은 시간이 더 짧으면 그만큼). */
+const GIT_TIMEOUT_MS = 60000;
 const API_ORIGIN = "https://api.github.com";
 /** 운영 주소를 못 찾았을 때 wait·drift가 찍고 [deploy] Issue에 적는 안내. */
 export const NO_PROD_URL_MSG = "운영 주소를 모름(ORCH_PROD_URL 변수·저장소 Website 둘 다 비어 있음) — 실제 주소 확인을 못 했어요. Actions Variables의 ORCH_PROD_URL 또는 저장소 About → Website에 운영 주소를 넣어 주세요";
@@ -128,7 +132,6 @@ export function parseNameOnlyZ(out) {
   return out ? out.split("\0").filter(Boolean) : [];
 }
 
-const git = (...a) => gitOpts({}, ...a);
 const gitOpts = (opts, ...a) => execFileSync("git", a, { encoding: "utf8", ...opts }).trim();
 
 /** Link 헤더에서 rel="next" 주소를 뽑는다. 없으면 null. */
@@ -203,11 +206,59 @@ async function prodUrl(repo) {
   return r.homepage || null;
 }
 
-async function liveBuild(url) {
+/** 실제 주소의 빌드 커밋. 요청과 본문 읽기를 합쳐 timeoutMs(정수 ms) 안에 못 끝내면 null. */
+async function liveBuild(url, timeoutMs) {
   try {
-    const res = await fetch(`${url.replace(/\/$/, "")}/?orch-verify=${Date.now()}`, { headers: { "cache-control": "no-cache" } });
+    const res = await fetch(`${url.replace(/\/$/, "")}/?orch-verify=${Date.now()}`, { headers: { "cache-control": "no-cache" }, signal: AbortSignal.timeout(timeoutMs) });
     return res.ok ? buildFromHtml(await res.text()) : null;
   } catch { return null; }
+}
+
+/** WAIT_MIN(분) → 정수 밀리초. 설정이 없으면(undefined) 기본 12분. 유한한 양수가 아니거나, 1ms가 안 되거나,
+ *  마감 시각이 안전한 정수를 넘으면 null — 마감이 NaN·Infinity가 되어 끝없이 기다리지 않게 한다. */
+export function waitMsFrom(raw, now = Date.now()) {
+  const ms = Math.floor(Number(raw ?? DEFAULT_WAIT_MIN) * 60000);
+  return ms >= 1 && Number.isSafeInteger(now + ms) ? ms : null;
+}
+
+/** 실제 주소가 요청한 빌드가 될 때까지 deadline 안에서만 기다린다. 요청·판정이 마감 뒤에 끝나면 맞는 결과여도 ok:false.
+ *  seen은 마지막으로 읽은 빌드(한 번도 못 읽었으면 null). 예외는 밖으로 던지지 않는다. */
+export async function waitForLive({ fetchBuild, matches, deadline, now = () => Date.now(), sleep = (ms) => new Promise((r) => setTimeout(r, ms)), pollMs = 20000, requestTimeoutMs = REQUEST_TIMEOUT_MS }) {
+  let seen = null;
+  // 비교는 모두 '남은 시간 > 0'으로 한다: deadline이 NaN이어도 끝난다.
+  for (;;) {
+    const remaining = deadline - now();
+    if (!(remaining > 0)) return { ok: false, seen };
+    let got = null;
+    try { got = await fetchBuild(Math.min(requestTimeoutMs, remaining)); } catch {}
+    if (got) seen = got;
+    if (!(deadline - now() > 0)) return { ok: false, seen };
+    if (got) {
+      let matched = false;
+      try { matched = await matches(got); } catch {}
+      if (!(deadline - now() > 0)) return { ok: false, seen };
+      if (matched) return { ok: true, seen };
+    }
+    const left = deadline - now();
+    if (!(left > 0)) return { ok: false, seen };
+    await sleep(Math.min(pollMs, left));
+  }
+}
+
+/** 실제 주소 빌드(seen)가 요청 커밋(expect)과 같거나 그 뒤인지. git 호출마다 남은 시간을 새로 재고, 없으면 부르지 않고 false. */
+export async function buildMatches({ expect, seen, deadline, now = () => Date.now(), run = (args, timeoutMs) => gitOpts({ stdio: "pipe", timeout: timeoutMs }, ...args) }) {
+  if (expect.startsWith(seen) || seen.startsWith(expect)) return true;
+  for (const args of [["fetch", "-q", "origin", seen], ["merge-base", "--is-ancestor", expect, seen]]) {
+    const left = deadline - now();
+    if (!(left > 0)) return false;
+    // execFileSync의 timeout은 정수여야 하고 0이면 '제한 없음'이라 최소 1ms.
+    const timeoutMs = Math.max(1, Math.floor(Math.min(GIT_TIMEOUT_MS, left)));
+    try {
+      await run(args, timeoutMs);
+      if (args[0] === "merge-base") return true;
+    } catch {} // fetch 실패는 무시하고 merge-base로, merge-base 실패는 아래 false로.
+  }
+  return false;
 }
 
 async function report(repo, ok, text) {
@@ -250,20 +301,22 @@ async function main() {
     process.exit(1);
   }
   if (mode === "wait") {
-    const expect = process.env.EXPECT;
-    const deadline = Date.now() + Number(process.env.WAIT_MIN ?? 12) * 60000;
-    let seen = null;
-    while (Date.now() < deadline) {
-      seen = await liveBuild(url);
-      if (seen) {
-        if (expect.startsWith(seen) || seen.startsWith(expect)) break;
-        try { git("fetch", "-q", "origin", seen); } catch {}
-        try { git("merge-base", "--is-ancestor", expect, seen); break; } catch {}
-      }
-      await new Promise((r) => setTimeout(r, 20000));
+    const expect = (process.env.EXPECT ?? "").trim();
+    const waitMin = process.env.WAIT_MIN ?? DEFAULT_WAIT_MIN;
+    const waitMs = waitMsFrom(process.env.WAIT_MIN);
+    let ok = false;
+    let line;
+    if (!expect) {
+      // 빈 문자열은 어떤 빌드와도 '일치'하므로 비교하지 않고 실패로 알린다.
+      line = `확인 못 함 — EXPECT 없음(배포 요청 커밋을 몰라 실제 주소 ${url} 빌드와 비교하지 않음)`;
+    } else if (waitMs === null) {
+      line = `확인 못 함 — WAIT_MIN 값이 잘못됨(${JSON.stringify(String(waitMin).slice(0, 40))}) — 기다릴 시간을 분 단위 양수로 넣어 주세요 (요청 ${expect.slice(0, 7)}, 실제 주소 ${url})`;
+    } else {
+      const deadline = Date.now() + waitMs;
+      const live = await waitForLive({ fetchBuild: (t) => liveBuild(url, t), matches: (seen) => buildMatches({ expect, seen, deadline }), deadline });
+      ok = live.ok;
+      line = ok ? `실제 주소 ${url} 가 ${live.seen.slice(0, 7)} 빌드로 바뀜 (요청 ${expect.slice(0, 7)})` : `배포 요청(${expect.slice(0, 7)}) 뒤 ${waitMin}분이 지나도 실제 주소 ${url} 빌드가 ${live.seen ? live.seen.slice(0, 7) : "확인 안 됨"} — Vercel Deployments에서 빌드 실패인지 확인`;
     }
-    const ok = Boolean(seen) && (() => { if (expect.startsWith(seen) || seen.startsWith(expect)) return true; try { git("merge-base", "--is-ancestor", expect, seen); return true; } catch { return false; } })();
-    const line = ok ? `실제 주소 ${url} 가 ${seen.slice(0, 7)} 빌드로 바뀜 (요청 ${expect.slice(0, 7)})` : `배포 요청(${expect.slice(0, 7)}) 뒤 ${process.env.WAIT_MIN ?? 12}분이 지나도 실제 주소 ${url} 빌드가 ${seen ? seen.slice(0, 7) : "확인 안 됨"} — Vercel Deployments에서 빌드 실패인지 확인`;
     console.log(line);
     if (process.env.GITHUB_STEP_SUMMARY) execFileSync("bash", ["-c", `echo "$0" >> "$GITHUB_STEP_SUMMARY"`, line]);
     await report(repo, ok, line);
@@ -271,7 +324,7 @@ async function main() {
     return;
   }
   if (mode === "drift") {
-    const seen = await liveBuild(url);
+    const seen = await liveBuild(url, REQUEST_TIMEOUT_MS);
     if (!seen) { await report(repo, false, `실제 주소 ${url} 에서 빌드 표시(orch-build)를 못 읽음 — 옛 빌드이거나 사이트가 안 열림`); return; }
     const cmp = await gh(`/repos/${repo}/compare/${seen}...main`);
     const cmpFiles = cmp.files ?? [];
