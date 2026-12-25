@@ -3,14 +3,24 @@
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-const T = process.env.RUNNER_TEMP, E = process.env, REPO = E.GITHUB_REPOSITORY, BASE = E.GITHUB_BASE_REF || E.GITHUB_REF_NAME, CHECKS = ["test", "py-light", "screens"];
+const T = process.env.RUNNER_TEMP, E = process.env, REPO = E.GITHUB_REPOSITORY, BASE = E.ONE_BASE || E.GITHUB_BASE_REF || E.GITHUB_REF_NAME;
 const C = await import(path.join(T, "orch/core.mjs"));
 const ask = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, "ask.json"), "utf8"));
-const S = ask.steps, all = (k) => S.flatMap((s) => s[k] ?? []);
+const CHECKS = ask.checks ?? ["test", "py-light", "screens"], S = ask.steps, all = (k) => S.flatMap((s) => s[k] ?? []);
 // 단계 여럿을 한 덩어리로: 정식 검수 지시문은 단계 하나를 받는다.
 const plan = { goal: ask.goal, context: ask.context, steps: [{ id: 1, title: S.map((s) => s.title).join(" + "), task: S.map((s, i) => `### ${i + 1}) ${s.title}\n${s.task}`).join("\n\n"),
   done_when: all("done_when"), stop_if: all("stop_if"), paths: [...new Set(all("paths"))], needs: [] }] };
 const st = plan.steps[0], HEAD = `orch/oneshot-${E.GITHUB_RUN_ID}`, NOTE = path.join(T, "state.json");
+const CHECK = `## 부탁 대조 (이 검수에서 가장 먼저, 위 규칙보다 우선)
+계획 검수가 따로 없으니 부탁과 결과가 맞는지는 이 검수가 마지막으로 본다.
+1. 커밋 메시지와 만든 AI의 표를 읽기 전에, 위 목표·작업 설명·완료 기준에서 요구를 하나씩 직접 뽑는다(이름·숫자·문구, '그대로 둔다', '하지 않는다'까지).
+2. 요구마다 지키는 코드 줄을 찾는다. 테스트 통과나 만든 AI의 ✅는 근거가 아니다. 이번에 바뀌거나 지워진 테스트의 기대값이 부탁과 같은지, 문서와 코드가 같은지도 본다.
+3. 그다음 만든 AI의 '부탁 대조' 표와 견준다. 표에 없는 요구, 표와 다른 코드가 있으면 적는다.
+### 판정
+- FAIL: 부탁한 것이 빠졌거나 다르게 됐거나, 부탁에 없는 동작이 바뀌었거나, 자료·대상·오류가 조용히 버려져 화면·결과에서 정상처럼 보인다(실제로 들어올 수 있는 입력일 때). 이미 있는 테스트가 까닭 없이 지워지거나 약해진 것도.
+- PASS + asks: 부탁 글이 두 가지로 읽히고, **흔한 입력에서 사용자가 보는 결과가 달라지며**, 저장소나 부탁의 다른 말로도 어느 쪽인지 정할 수 없을 때만. "asks"에 사용자가 바로 고를 수 있는 물음 하나를 쉬운 말로, 두 경우의 결과 예와 함께 적는다.
+- 드문 입력, 말투·이름·모양 차이, 한쪽이 더 자연스러운 해석, 부탁이 분명히 시킨 것은 asks가 아니다. summary 끝에 '참고:'로만 적는다.
+REVIEW.json에 "asks":["…"]를 더한다(없으면 빈 배열).`;
 const load = () => { try { return JSON.parse(fs.readFileSync(NOTE, "utf8")); } catch { return {}; } };
 const save = (o) => fs.writeFileSync(NOTE, JSON.stringify({ ...load(), ...o }));
 const out = (k, v) => fs.appendFileSync(E.GITHUB_OUTPUT, `${k}=${v}\n`);
@@ -27,9 +37,9 @@ const cmds = {
   async prompt(mode) {
     let text;
     if (mode === "review") {
-      const comments = await api(`/issues/${E.PR}/comments?per_page=100`);
+      const comments = E.PR ? await api(`/issues/${E.PR}/comments?per_page=100`) : [];
       text = C.reviewPrompt(plan, 1, `origin/${BASE}`, { previous: C.previousFailFindings(comments, E.SHA) })   // 엔진 정식 검수와 같은 지시문
-        + "\n\n- **조용히 사라지는 것**: 계획 검수가 따로 없으니 부탁 자체의 구멍도 본다. 자료·대상·오류가 버려지거나 걸러져서 화면·결과에서 정상처럼 보이는 곳을 찾는다. 부탁에 없던 구멍이면 FAIL 사유로 적고, 부탁이 그렇게 시킨 것이면 FAIL하지 말고 summary에 '부탁 확인 필요:'로 적는다.";
+        + "\n\n" + CHECK;
     } else if (mode === "make") {
       text = [
         "너는 이 저장소의 개발자다. 아래 부탁을 이 대화 하나에서 끝까지 만든다. 끝나면 다른 AI가 완료 기준으로 독립 검수한다.",
@@ -37,10 +47,10 @@ const cmds = {
         "## 일하는 방법",
         "1. 필요한 파일을 한꺼번에 읽는다(여러 Read를 한 번에). 본보기로 적힌 파일부터.",
         "2. 짧게 계획한다: 부탁 자체에 빠진 경우가 있는지 먼저 따진다(빈 값·이상한 값·읽기 실패, 범위 밖, 순서, 경계). 읽지 못한 값이나 모르는 상태가 정상처럼 보이거나, 자료·대상이 조용히 빠지는 곳은 드러나는 쪽으로 정한다.",
-        "3. 코드와 테스트를 같이 쓴다. 따져 본 경우마다 지키는 테스트가 있게. 새 테스트 가운데 핵심 두세 개는 코드를 잠깐 틀리게 바꿔 실패하는지 본다.",
+        "3. 코드와 테스트를 같이 쓴다. 따져 본 경우마다 지키는 테스트가 있게, 비슷한 경우는 표 하나로 묶어 짧게 쓴다. 가장 중요한 테스트 하나만 코드를 잠깐 틀리게 바꿔 실패하는지 본다. 확인용 스크립트나 임시 파일은 만들지 않고, 명령은 짧게 쓴다(쓰는 글이 곧 시간이다).",
         "4. 바꾼 코드의 테스트만 돌리다가, 끝내기 전에 완료 기준에 적힌 테스트 명령을 한 번 돌린다. 저장소 전체 `npm test`는 돌리지 않는다(CI가 같은 커밋에서 돌린다).",
         "5. 처음 보는 검수자처럼 `git diff`와 완료 기준을 맞춰 보고 틀린 것을 고친다.",
-        "6. `.orch/SUMMARY.md`를 쓴다: `## 변경 요약`(3~5줄), `## 부탁과 다르게 정한 것`(없으면 없음, 있으면 이유), `## 따져 본 경우`(경우 — 지키는 테스트), `## 완료 기준 확인`(항목별 ✅/❌와 근거). 못 끝내면 `.orch/BLOCKED.md`에 이유를 적고 멈춘다.",
+        "6. `.orch/SUMMARY.md`를 쓴다: `## 변경 요약`(3~5줄), `## 부탁 대조`(부탁 글에서 요구를 하나도 빠짐없이 뽑아 한 줄씩: 요구 — 지키는 코드 위치 — 지키는 테스트. '그대로 둔다'·'하지 않는다'도 요구다), `## 부탁과 다르게 정한 것`(없으면 없음, 있으면 이유), `## 완료 기준 확인`(항목별 ✅/❌와 근거). 전체 2,000자 안. 못 끝내면 `.orch/BLOCKED.md`에 이유를 적고 멈춘다.",
         "## 규칙", `- 바꿔도 되는 곳: ${st.paths.join(", ")} (그리고 \`.orch/\`). 커밋·푸시·PR은 하지 않는다.`, C.IMPL_SHELL_ONE,
       ].join("\n\n");
     } else {
@@ -83,7 +93,8 @@ const cmds = {
       const runs = CHECKS.map((n) => k.check_runs.find((r) => r.name === n)), ci = runs.some((r) => !r) ? { result: "pending", failed: [] } : C.ciVerdict(runs);
       if (v?.verdict === "ERROR") throw new Error("검수가 판정을 못 냄");
       if (!v || (v.verdict === "PASS" && ci.result === "pending")) continue;
-      const ok = v.verdict === "PASS" && ci.result === "success";
+      const asks = cs.some((c) => c.user.login === "github-actions[bot]" && C.parseClaudeReview(c.body)?.sha === sha && c.body.includes("<!-- oneshot-asks -->"));
+      const ok = v.verdict === "PASS" && ci.result === "success" ? (asks ? "ask" : true) : false;   // ask: 합치지 않고 사용자 확인을 기다림
       console.log(`검수 ${v.verdict} 지적 ${v.findings?.length ?? 0} · 자동 검사 ${ci.result}`);
       let ciLog = "";
       for (const f of ci.failed) ciLog += `${f.name}\n${await fetch(`https://api.github.com/repos/${REPO}/actions/jobs/${f.url.split("/").pop()}/logs`, { headers: { authorization: `Bearer ${E.READ_TOKEN}` } }).then((r) => r.text()).then((x) => x.split("\n").filter((l) => /not ok|Error|error|expected|actual|FAIL/.test(l)).slice(0, 60).join("\n").slice(0, 6000)).catch(() => "")}\n`;
@@ -96,8 +107,10 @@ const cmds = {
   async verdict() {
     let p = null;
     try { p = E.OUTCOME === "success" ? C.parseReviewFile(fs.readFileSync(".orch/REVIEW.json", "utf8")) : null; } catch { /* 판정 없음 = ERROR */ }
+    let asks = [];
+    try { asks = (JSON.parse(fs.readFileSync(".orch/REVIEW.json", "utf8")).asks ?? []).map((x) => String(x).slice(0, 600)).filter(Boolean).slice(0, 3); } catch { /* 없음 */ }
     if (!p || C.unfinishedReview(p)) p = { verdict: "ERROR", summary: "검수가 판정을 내지 못했습니다.", findings: [] };
-    await api(`/issues/${E.PR}/comments`, { method: "POST", body: { body: C.claudeReviewComment({ sha: E.SHA, ...p, runUrl: `https://github.com/${REPO}/actions/runs/${E.GITHUB_RUN_ID}` }) } });
+    await api(`/issues/${E.PR}/comments`, { method: "POST", body: { body: C.claudeReviewComment({ sha: E.SHA, ...p, runUrl: `https://github.com/${REPO}/actions/runs/${E.GITHUB_RUN_ID}` }) + (asks.length ? `\n\n**사용자 확인 필요**\n${list(asks)}\n<!-- oneshot-asks -->` : "") } });
     console.log(p.verdict, p.findings.length);
   },
 

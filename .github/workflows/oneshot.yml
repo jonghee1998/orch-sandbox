@@ -46,7 +46,8 @@ jobs:
           git init -q "$RUNNER_TEMP/eng" && git -C "$RUNNER_TEMP/eng" fetch -q --depth 1 https://github.com/jonghee1998/ai-orchestrator.git "$ENGINE"
           git -C "$RUNNER_TEMP/eng" checkout -q FETCH_HEAD -- scripts/orch && mv "$RUNNER_TEMP/eng/scripts/orch" "$RUNNER_TEMP/orch" && rm -rf "$RUNNER_TEMP/eng"
           echo "엔진 $SECONDS초"; wait
-          cp -r .oneshot "$RUNNER_TEMP/one"
+          if [ -f hub/package-lock.json ]; then (cd hub && npm ci >/dev/null 2>&1; echo "npm ci $SECONDS초") & fi
+          cp -r .oneshot "$RUNNER_TEMP/one"; wait
       - &model
         name: 모델 (엔진 정책)
         id: model
@@ -82,7 +83,7 @@ jobs:
         if: steps.w2.outputs.ok == 'false'
         env: { BOT_PAT: "${{ secrets.BOT_PAT }}" }
         run: *wait
-      - name: 시험 갈래에 합치기
+      - name: 시험 갈래에 합치기 (사용자 확인이 필요하면 합치지 않음)
         if: steps.w1.outputs.ok == 'true' || steps.w2.outputs.ok == 'true' || steps.w3.outputs.ok == 'true'
         env: { BOT_PAT: "${{ secrets.BOT_PAT }}" }
         run: node "$RUNNER_TEMP/one/oneshot.mjs" merge
