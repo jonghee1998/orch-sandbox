@@ -1,1 +1,0 @@
-{ "dirs": ["scripts"], "match": "\\.test\\.mjs$", "args": [] }
