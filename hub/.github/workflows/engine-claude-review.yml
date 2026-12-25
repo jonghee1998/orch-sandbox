@@ -240,6 +240,7 @@ jobs:
             ${{ steps.model.outputs.args }}
             --tools "Read,Write,Glob,Grep,Bash,Agent"
             --allowedTools "Read,Glob,Grep,Write,Task,Agent,Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(npm test:*),Bash(npm run:*),Bash(npx tsc:*),Bash(node:*),Bash(pytest:*),Bash(python -m pytest:*),Bash(python3:*),Bash(ls:*),Bash(mkdir:*)"
+            ${{ vars.ORCH_CMD_LOCK != 'off' && '--permission-mode dontAsk' || '' }}
       - name: Token use (step-review, 실행 요약)
         id: tokens
         if: always() && steps.prep.outputs.skip != 'true' && inputs.reviewer != 'codex'

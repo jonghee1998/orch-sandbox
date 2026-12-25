@@ -92,3 +92,65 @@ export function blockIfHashes(text) {
   }
   return out;
 }
+
+// Claude 단계의 권한 모드 점검(엔진 2.247.0).
+// 모드를 정하지 않으면 --allowedTools에 없는 명령(python3·curl·gh)이 돌 때가 있었다. dontAsk는 목록에 없는 것을 묻지 않고 거절한다.
+/** 계획·검수·PM·회고·아이디어 단계의 claude_args에 그대로 들어가는 글. 저장소 변수 ORCH_CMD_LOCK이 off일 때만 빈 글(전처럼), 비었거나 다른 값이면 막는다. */
+// `== 'off' && '' || …`로 뒤집으면 안 된다: GitHub 식에서 ''는 거짓이라 off여도 늘 막힌다.
+export const CMD_LOCK_ARG = "${{ vars.ORCH_CMD_LOCK != 'off' && '--permission-mode dontAsk' || '' }}";
+
+const indentOf = (l) => l.length - l.trimStart().length;
+const isNote = (l) => /^\s*#/.test(l);
+
+/**
+ * 워크플로(또는 합성 액션) 글자 → 모드가 want와 다른 Claude 단계. want: 그 파일의 단계가 claude_args에 꼭 한 번 가져야 하는 글.
+ * claude-code-action 단계와 셸에서 바로 부르는 `claude -p`를 본다. 읽을 수 없는 모양(한 줄 {…}, claude_args 없음)도 문제로 낸다.
+ * @returns {{steps: number, problems: {line: number, why: string}[]}} steps: 찾은 Claude 단계 수(0이면 검사가 못 읽는 것일 수 있음)
+ */
+export function claudeModeProblems(text, want = CMD_LOCK_ARG) {
+  const lines = String(text ?? "").split(/\r?\n/);
+  const problems = [];
+  let steps = 0;
+  lines.forEach((raw, i) => {
+    if (isNote(raw)) return;
+    const add = (why) => problems.push({ line: i + 1, why });
+    // 줄 끝 `\`로 이은 명령은 한 줄로 본다
+    let cmd = raw;
+    for (let j = i; /\\\s*$/.test(cmd) && j + 1 < lines.length; j++) cmd = cmd.replace(/\\\s*$/, " ") + lines[j + 1];
+    if (/(?:^|[\s;&|("'`/])claude(?:-code(?:@[^\s"']+)?)?["']?\s(?:.*\s)?(?:-p|--print)(?=[\s"']|$)/.test(cmd) && /claude/.test(raw)) {
+      steps++;
+      const modes = [...cmd.matchAll(/--permission-mode[= ]+(\S+)/g)].map((m) => m[1]);
+      if (modes.length !== 1 || modes[0] !== "dontAsk" || /dangerously/i.test(cmd)) add("claude -p에 --permission-mode dontAsk가 없음");
+      return;
+    }
+    if (!/uses:\s*["']?anthropics\/claude-code/i.test(raw)) return;
+    steps++;
+    // 이 단계의 첫 줄(`- `)과 끝을 찾는다
+    const key = raw.indexOf("uses:");
+    let from = i, dash = -1;
+    for (; from >= 0; from--) {
+      const m = /^(\s*)-(\s+)\S/.exec(lines[from]);
+      if (m && !isNote(lines[from]) && m[1].length + 1 + m[2].length === key) { dash = m[1].length; break; }
+    }
+    if (dash < 0) return add("단계 모양을 읽지 못함");
+    let to = i + 1;
+    while (to < lines.length && (!lines[to].trim() || isNote(lines[to]) || indentOf(lines[to]) > dash)) to++;
+    const args = [], rest = [];
+    let found = 0;
+    for (let j = from; j < to; j++) {
+      const m = /^(\s*)claude_args:\s*(.*)$/.exec(lines[j]);
+      if (!m) { if (!isNote(lines[j])) rest.push(lines[j].replace(/\s#.*$/, "")); continue; }
+      found++;
+      if (!/^[|>][-+]?\d*\s*(?:#.*)?$/.test(m[2])) { args.push(m[2]); continue; }
+      while (j + 1 < to && (!lines[j + 1].trim() || indentOf(lines[j + 1]) > m[1].length)) args.push(lines[++j].trim());
+    }
+    if (found !== 1) return add(found ? "claude_args가 둘 이상" : "claude_args가 없어 권한 모드도 없음");
+    const parts = args.join("\n").split(want);
+    if (parts.length !== 2) add(parts.length < 2 ? `권한 모드가 없거나 다름(있어야 할 글: ${want})` : "권한 모드가 두 번 이상");
+    else if (/^\S/.test(parts[1])) add("권한 모드 뒤에 글자가 붙어 다른 모드가 됨");
+    const other = parts.join("\n");
+    if (/permission|dangerously/i.test(other) || /permission|acceptEdits|dangerously/i.test(rest.join("\n"))) add("정해진 것 말고 다른 권한 설정이 있음");
+    if (/(?:^|\s)#/m.test(other)) add("claude_args 안의 # 뒤는 버려져 모드가 빠질 수 있음");
+  });
+  return { steps, problems };
+}

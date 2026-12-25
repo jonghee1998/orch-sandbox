@@ -1187,10 +1187,10 @@ test("2.98.0 작업 폴더 안 파일 쓰기만 허용: 구현 잡은 acceptEdit
   for (const d of ["rm", "mv", "cp"]) assert.ok(C.IMPL_BASH_DENIED.includes(d), d);
   // 작업 폴더 밖을 열어 주는 설정이 없어야 함(밖 경로는 계속 거부)
   assert.ok(!/--add-dir|additionalDirectories|bypassPermissions|dangerously/i.test(wf), "작업 폴더 밖 허용 설정 금지");
-  // 다른 Claude 잡(계획 쓰기·검수·합치기·PM)은 모드를 바꾸지 않음 — 넓힌 건 구현 잡 하나
+  // 넓힌 건 구현 잡 하나. 다른 Claude 잡(계획 쓰기·검수·합치기·PM)은 2.247.0부터 dontAsk — 단계마다 보는 것은 workflow-lint.test '2.247.0'
   const dir = new URL("../../.github/workflows/", import.meta.url);
   for (const f of fs.readdirSync(dir).filter((x) => x.endsWith(".yml") && x !== "engine-claude-work.yml")) {
-    assert.ok(!/--permission-mode/.test(fs.readFileSync(new URL(f, dir), "utf8")), `${f}: 권한 모드는 구현 잡만`);
+    assert.ok(!/--permission-mode(?!\s+dontAsk\b)|acceptEdits|bypassPermissions/.test(fs.readFileSync(new URL(f, dir), "utf8")), `${f}: 넓힌 권한 모드는 구현 잡만`);
   }
   for (const w of ["/tmp", "../", "rm", "cp"]) assert.ok(C.IMPL_SHELL_ONE.includes(w), w);
 });

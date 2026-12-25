@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { runInterpolations, hiddenArtifactUploads, blockIfHashes } from "./workflow-lint.mjs";
+import { runInterpolations, hiddenArtifactUploads, blockIfHashes, claudeModeProblems, CMD_LOCK_ARG } from "./workflow-lint.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
@@ -235,6 +235,89 @@ test("2.141.0 검수 지적: if 블록 문자열(>- 또는 세로줄) 안에 # �
   const found = [];
   for (const f of fs.readdirSync(dir).filter((f) => /\.ya?ml$/.test(f))) for (const h of blockIfHashes(fs.readFileSync(path.join(dir, f), "utf8"))) found.push(`${f}:${h.line} ${h.text}`);
   assert.deepEqual(found, []);
+});
+
+// ---- 2.247.0 허락한 명령만: 모드를 정하지 않은 계획·검수 AI가 허용 목록에 없는 python3·curl·gh를 돌릴 때가 있었다.
+const IMPL_FILE = "engine-claude-work.yml";
+const IMPL_MODE = "--permission-mode acceptEdits";   // 구현·미리 검수(2.98.0 사람 결정)
+/** 모드를 잠근 8곳(파일마다 Claude 단계 하나). */
+const LOCKED = ["engine-plan-next.yml", "engine-plan-review.yml", "engine-plan-revise.yml", "engine-claude-review.yml", "engine-pm-merge.yml", "engine-pm-unblock.yml", "retro.yml", "idea-review.yml"];
+/** .github 아래 모든 yml(워크플로와 합성 액션). */
+const ymls = () => fs.readdirSync(path.join(ROOT, ".github"), { recursive: true }).map(String).filter((f) => /\.ya?ml$/.test(f))
+  .map((f) => [path.basename(f), fs.readFileSync(path.join(ROOT, ".github", f), "utf8")]);
+/** 모드가 필요 없는 단 한 줄: 도구를 쓸 턴이 없는 사용량 확인(usage.yml). 글자가 바뀌면 다시 걸린다. */
+const PING = 'claude -p "Reply with OK only." --model haiku --max-turns 1 --output-format stream-json --verbose > "$RUNNER_TEMP/usage.jsonl"';
+
+test("2.247.0 모든 Claude 단계에 정해진 권한 모드가 있다 — 새 단계가 빠뜨리거나 넓히면 실패", () => {
+  const bad = [], steps = {};
+  for (const [f, y] of ymls()) {
+    const r = claudeModeProblems(f === "usage.yml" ? y.replace(PING, "true") : y, f === IMPL_FILE ? IMPL_MODE : CMD_LOCK_ARG);
+    if (r.steps) steps[f] = r.steps;
+    for (const p of r.problems) bad.push(`${f}:${p.line} ${p.why}`);
+  }
+  assert.deepEqual(bad, [], "구현 워크플로 밖의 Claude 단계는 claude_args에 CMD_LOCK_ARG를 그대로 넣기");
+  for (const f of LOCKED) assert.ok(steps[f] >= 1, `${f}: Claude 단계를 찾지 못함 — 검사가 못 읽고 있음`);
+  assert.ok(steps[IMPL_FILE] >= 6, `구현 워크플로의 Claude 단계 ${steps[IMPL_FILE]}개만 찾음`);
+  // 검사가 놓친 단계가 없다: 파일에 적힌 uses 줄 수와 같다
+  for (const [f, y] of ymls()) assert.equal(steps[f] ?? 0, y.split("\n").filter((l) => /^\s*(?:- )?uses: anthropics\//.test(l)).length, f);
+});
+
+test("2.247.0 [경계] ORCH_CMD_LOCK: off(대소문자 무관)만 끄고, 없음·빈 값·on·오타는 막는다 — 워크플로에 적힌 식을 GitHub 규칙대로 계산", () => {
+  // GitHub 식: 글자 비교는 대소문자를 가리지 않고, 없는 변수는 빈 글, 빈 글은 거짓, &&·||는 값을 돌려준다(JS와 같음)
+  const evaluate = (expr, value) => {
+    const js = expr.replace(/^\$\{\{|\}\}$/g, "").replace(/vars\.ORCH_CMD_LOCK\s*(==|!=)\s*'([^']*)'/g, (_a, op, lit) => `(${op === "!=" ? "!" : ""}(v.toLowerCase() === ${JSON.stringify(lit.toLowerCase())}))`);
+    assert.doesNotMatch(js, /vars\./);
+    return new Function("v", `return (${js});`)(value ?? "");
+  };
+  const wf = Object.fromEntries(ymls());
+  for (const f of LOCKED) {
+    const exprs = wf[f].split("\n").filter((l) => l.includes("ORCH_CMD_LOCK")).map((l) => l.trim());
+    assert.equal(exprs.length, 1, f);
+    for (const v of [undefined, "", "on", "true", "false", "of", "0"]) assert.equal(evaluate(exprs[0], v), "--permission-mode dontAsk", `${f}: ${JSON.stringify(v)}`);
+    for (const v of ["off", "OFF", "Off"]) assert.equal(evaluate(exprs[0], v), "", `${f}: ${v}면 전처럼(인자 없음)`);
+  }
+  // 뒤집어 쓴 식은 off여도 늘 막힌다 — 그래서 식을 글자 그대로 본다
+  assert.equal(evaluate("${{ vars.ORCH_CMD_LOCK == 'off' && '' || '--permission-mode dontAsk' }}", "off"), "--permission-mode dontAsk");
+  assert.ok(!wf[IMPL_FILE].includes("ORCH_CMD_LOCK"), "구현 워크플로는 이 변수와 상관없음");
+});
+
+test("2.247.0 [실패] 모드 검사 자체: 빠짐·더 넓은 모드·두 번·주석·다른 자리의 권한 설정·읽을 수 없는 모양을 모두 잡는다", () => {
+  const step = (args, { extra = [], uses = "      - uses: anthropics/claude-code-action@v1" } = {}) => ["jobs:", "  a:", "    steps:", uses, ...extra, "        with:", "          claude_args: >-", ...args.map((a) => `            ${a}`), "      - run: echo ok"].join("\n");
+  const n = (y, want) => claudeModeProblems(y, want).problems.length;
+  const base = ["--max-turns 40", '--allowedTools "Read,Bash(ls:*)"'];
+  assert.deepEqual(claudeModeProblems(step([...base, CMD_LOCK_ARG])), { steps: 1, problems: [] });
+  assert.equal(n(step([CMD_LOCK_ARG, ...base], { uses: "      - name: x\n        # 설명 줄\n        if: a == 'b'\n        uses: anthropics/claude-code-action@v1" })), 0, "이름·조건이 앞에 있어도 읽음");
+  assert.equal(n(step([...base, "--permission-mode acceptEdits"]), IMPL_MODE), 0);
+  const bad = {
+    "빠짐": step(base),
+    "넓은 모드": step([...base, "--permission-mode acceptEdits"]),
+    "모두 허용": step([...base, "--permission-mode bypassPermissions"]),
+    "끌 수 없는 고정": step([...base, "--permission-mode dontAsk"]),
+    "뒤에서 덮음": step([...base, CMD_LOCK_ARG, "--permission-mode acceptEdits"]),
+    "= 모양으로 덮음": step([...base, CMD_LOCK_ARG, "--permission-mode=default"]),
+    "두 번": step([CMD_LOCK_ARG, ...base, CMD_LOCK_ARG]),
+    "권한 건너뛰기": step([...base, CMD_LOCK_ARG, "--dangerously-skip-permissions"]),
+    "주석 처리": step([...base, `# ${CMD_LOCK_ARG}`]),
+    "앞 주석이 뒤를 버림": step([...base, "# 설명", CMD_LOCK_ARG]),
+    "뒤집은 식": step([...base, "${{ vars.ORCH_CMD_LOCK == 'off' && '' || '--permission-mode dontAsk' }}"]),
+    "다른 입력으로 넓힘": step([...base, CMD_LOCK_ARG], { extra: ["        env:", "          X: '{\"permissions\":{\"defaultMode\":\"acceptEdits\"}}'"] }),
+    "claude_args 없음": "jobs:\n  a:\n    steps:\n      - uses: anthropics/claude-code-action@v1\n        with:\n          prompt: x\n",
+    "다른 단계의 모드": `${step(base)}\n      - run: echo "${CMD_LOCK_ARG}"`,
+    "한 줄 모양": "jobs:\n  a:\n    steps:\n      - { uses: anthropics/claude-code-action@v1, with: { prompt: x } }\n",
+    "다른 이름의 액션": step(base, { uses: "      - uses: 'anthropics/claude-code-base-action@beta'" }),
+    "바로 부름": "      - run: claude -p \"일해\" --allowedTools \"Bash(ls:*)\"\n",
+    "여러 줄로 바로 부름": "      - run: |\n          claude --model opus \\\n            --print \"일해\"\n",
+    "npx로 바로 부름": "      - run: npx @anthropic-ai/claude-code -p \"일해\" --permission-mode acceptEdits\n",
+  };
+  for (const [name, y] of Object.entries(bad)) assert.ok(n(y) >= 1, `${name}을(를) 놓침`);
+  // 구현 워크플로도 다른 모드로 바꾸면 잡는다
+  for (const m of ["--permission-mode bypassPermissions", "--permission-mode acceptEditsX", CMD_LOCK_ARG]) assert.ok(n(step([...base, m]), IMPL_MODE) >= 1, m);
+  assert.deepEqual(claudeModeProblems("      - run: claude --permission-mode dontAsk -p x\n"), { steps: 1, problems: [] });
+  assert.deepEqual(claudeModeProblems("# uses: anthropics/claude-code-action@v1\n      - run: mkdir -p .claude && node plan-next.mjs claude\n"), { steps: 0, problems: [] });
+  assert.deepEqual(claudeModeProblems(null), { steps: 0, problems: [] });
+  // 실제 파일에서 한 줄을 빼거나 넓혀도 잡는다(8곳 모두)
+  const wf = Object.fromEntries(ymls());
+  for (const f of LOCKED) for (const to of ["", "--permission-mode acceptEdits"]) assert.equal(n(wf[f].replace(CMD_LOCK_ARG, to)) >= 1, true, `${f} → ${to || "빠짐"}`);
 });
 
 test("2.214.0 engine-claude-work: main.mjs publish 단계에도 ORCH_HAS_CODEX_KEY(있다/없다만)를 넘김 — 멈출 때 PM 진단 자리 판단(#919 검수)", () => {
