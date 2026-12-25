@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { wordCount, charCount, topWords, squashSpaces, truncateText, reverseText, countWords, sentenceCount } from "../src/text.mjs";
+import { wordCount, charCount, topWords, squashSpaces, truncateText, reverseText, countWords, sentenceCount, truncateMiddle } from "../src/text.mjs";
 
 const table = (fn, rows) => {
   for (const [input, expected] of rows) assert.equal(fn(input), expected, JSON.stringify(input));
@@ -242,4 +242,60 @@ test("topWords combining marks", () => {
     { word: "e\u0301", count: 1 },
     { word: "\u00e9", count: 1 },
   ]);
+});
+
+test("truncateMiddle non-string", () => {
+  for (const s of [null, undefined, 123, ["a"], {}]) assert.equal(truncateMiddle(s, 3), null);
+});
+
+test("truncateMiddle invalid max", () => {
+  for (const max of [undefined, null, -1, 1.5, NaN, Infinity, "2"]) {
+    assert.equal(truncateMiddle("abc", max), null, String(max));
+    // invalid max is null even when there is nothing to cut
+    assert.equal(truncateMiddle("", max), null, String(max));
+  }
+});
+
+test("truncateMiddle shorter than max", () => {
+  assert.equal(truncateMiddle("", 0), "");
+  assert.equal(truncateMiddle("", 3), "");
+  assert.equal(truncateMiddle("ab", 3), "ab");
+  assert.equal(truncateMiddle(" a ", 5), " a ");
+  assert.equal(truncateMiddle("abc", Number.MAX_SAFE_INTEGER), "abc");
+});
+
+test("truncateMiddle exactly max", () => {
+  assert.equal(truncateMiddle("a", 1), "a");
+  assert.equal(truncateMiddle("abcd", 4), "abcd");
+  assert.equal(truncateMiddle("abcde", 5), "abcde");
+});
+
+test("truncateMiddle even number of kept chars", () => {
+  assert.equal(truncateMiddle("abcdef", 5), "ab…ef");
+  assert.equal(truncateMiddle("abcdefghij", 5), "ab…ij");
+  assert.equal(truncateMiddle("abcd", 3), "a…d");
+  assert.equal(truncateMiddle("가나다라마바사", 5), "가나…바사");
+});
+
+test("truncateMiddle odd number of kept chars keeps one more in front", () => {
+  assert.equal(truncateMiddle("abcdef", 4), "ab…f");
+  assert.equal(truncateMiddle("abcdefghij", 6), "abc…ij");
+  assert.equal(truncateMiddle("가나다라마바사", 4), "가나…사");
+});
+
+test("truncateMiddle max 0, 1 and 2", () => {
+  assert.equal(truncateMiddle("abc", 0), "");
+  assert.equal(truncateMiddle("abc", 1), "…");
+  assert.equal(truncateMiddle("abc", 2), "a…");
+});
+
+test("truncateMiddle emoji", () => {
+  assert.equal(truncateMiddle("😀😎😀", 3), "😀😎😀");
+  assert.equal(truncateMiddle("😀😎🎉🚀", 3), "😀…🚀");
+  assert.equal(truncateMiddle("😀😎🎉🚀🌙", 4), "😀😎…🌙");
+});
+
+test("truncateMiddle result length is exactly max when cut", () => {
+  const s = "가a😀나b😎다c🎉";
+  for (let max = 0; max < charCount(s); max++) assert.equal(charCount(truncateMiddle(s, max)), max, String(max));
 });
