@@ -1,0 +1,19 @@
+# 위험한 일을 뜻으로 가르는지 재기(이 갈래에만). PR·댓글 없음.
+name: judge
+on: { push: { branches: [orch/judge] } }
+permissions: { contents: read }
+jobs:
+  judge:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/cache/restore@v4
+        with: { path: ~/.orch-cli/claude, key: "orch-cli-claude-2.1.341-${{ runner.os }}-${{ runner.arch }}" }
+      - run: |
+          [ -x ~/.orch-cli/claude/bin/claude ] || npm i -g --prefix ~/.orch-cli/claude "@anthropic-ai/claude-code@2.1.341" >/dev/null 2>&1
+          echo "$HOME/.orch-cli/claude/bin" >> "$GITHUB_PATH"
+      - env: { CLAUDE_CODE_OAUTH_TOKEN: "${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}" }
+        run: node judge.mjs claude-opus-5-6 claude-haiku-5-5
