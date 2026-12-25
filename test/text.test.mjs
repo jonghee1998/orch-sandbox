@@ -251,3 +251,30 @@ test("topWords combining marks", () => {
     { word: "\u00E9", count: 1 },
   ]);
 });
+
+test("topWords combining marks variants", () => {
+  // one word whose text comes back unchanged
+  for (const w of [
+    "1\u0301a", // digit + mark, then a letter
+    "a\u0301\u0323\u0302\u0308b\u0301", // long run, then another marked letter
+    "a\u20DDb", // Me mid-word
+    "\u0E17\u0E35\u0E48", // Thai
+    "\u05E9\u05C1\u05B8\u05DC\u05D5\u05B9\u05DD", // Hebrew points
+    "\u0643\u064E\u062A\u064E\u0628\u064E", // Arabic vowels
+    "\u{1D4B6}\u0301b", // astral letter
+    "a\u{E0100}b", // astral mark
+    "rock'n\u0303'roll\u0301", // several apostrophes
+    "1\u0301'2\u0301", // digits on both sides
+  ]) assert.deepEqual(topWords(w), [{ word: w, count: 1 }], JSON.stringify(w));
+  // mark right before a curly apostrophe
+  assert.deepEqual(topWords("CAFE\u0301\u2019S cafe\u0301's"), [{ word: "cafe\u0301's", count: 2 }]);
+  // marks after punctuation, line breaks, emoji or a trailing apostrophe stay out
+  for (const s of ["a-\u0301", "a\n\u0301", "a.\u0301\u0302", "a \u{1F600}\u0301", "a'\u0301", "a\u2019\u0301", "'\u0301a", "a \u0301'\u0301"]) {
+    assert.deepEqual(topWords(s), [{ word: "a", count: 1 }], JSON.stringify(s));
+  }
+  // same marks in another order are another word; ties and n still apply
+  assert.deepEqual(topWords("a\u0323\u0302 a\u0302\u0323 a a", 2), [
+    { word: "a", count: 2 },
+    { word: "a\u0302\u0323", count: 1 },
+  ]);
+});
