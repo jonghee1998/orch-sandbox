@@ -33,10 +33,10 @@ rounded:
 - `tailwind.config.ts` — 색 토큰, `max-w-app`
 - `src/app/globals.css` — 전역 고정값
 - `src/app/layout.tsx` — 페이지 틀, 글꼴 import, themeColor
-- `src/components/ui.tsx` — Card, PageTitle, 상태 배지
+- `src/components/ui.tsx` — Card, PageTitle, 버튼·입력칸 클래스
 - `src/components/icons.tsx` — 공용 SVG 아이콘, 상태 아이콘
 - `src/components/BottomNav.tsx` — 하단 탭
-- `src/components/orch/OrchPanels.tsx` — 작업 카드, tone 함수, 버튼, 스위치, 접기, 사용량 막대
+- `src/components/orch/OrchPanels.tsx` — 작업 카드, 상태 배지(tone 함수·`BADGE_TONE`), 버튼, 스위치, 접기, 사용량 막대
 
 ## Overview
 
@@ -74,12 +74,12 @@ rounded:
 | `text.faint` | `#7A828E` | 0·'–'·'/16' 같은 보조 숫자, 대기 상태 아이콘 (글자 본문 금지) | tailwind.config.ts |
 | `accent` | `#2563D9` | 링크, 진행 중 표시, 진행 막대 채움, 켜진 스위치 | tailwind.config.ts |
 | `accent.dim` | `#EEF3FD` | 현재 위치 칩·항목 바탕 | tailwind.config.ts |
-| `ok` | `#17703C` | 통과·완료·연결됨 | tailwind.config.ts |
+| `ok` | `#17703C` | 통과·완료 | tailwind.config.ts |
 | `warn` | `#8A5A00` | 사용자 확인 필요, 일시중지, 승인 대기 | tailwind.config.ts |
 | `danger` | `#C5221F` | 멈춤·실패·오류 | tailwind.config.ts |
-| `unknown` | `#7A828E` | 값을 모를 때 테두리·막대, 연결 안 됨·대기 배지 바탕(`/10`) | tailwind.config.ts |
+| `unknown` | `#7A828E` | 보류·저절로 이어질 멈춤 배지 바탕(`/10`) | tailwind.config.ts |
 
-### 투명도 규칙 (출처: `src/components/ui.tsx`, `src/components/orch/OrchPanels.tsx`)
+### 투명도 규칙 (출처: `src/components/orch/OrchPanels.tsx`)
 
 - 상태 배경은 옅게(`bg-ok/10`, `bg-warn/10`, `bg-danger/10`, `bg-unknown/10`, `bg-accent-dim`), 글자는 같은 상태색(`text-ok`·`text-warn`·`text-danger`).
 - 확인 필요 표시와 승인 확인 버튼은 `bg-warn/15 text-warn`.
@@ -151,10 +151,9 @@ Card만 옅은 그림자를 씁니다: `0 1px 2px rgba(17,20,24,.04), 0 4px 16px
 - 카드 안 목록은 `ROW`(`border-t border-border py-3`) 줄 구분선 하나. 승인 대기 계획·아이디어함·결정 필요·ON/OFF·패치노트·구조가 이 모양입니다.
 - 아이디어함 한 줄: 제목(굵게) · '날짜 · 저장소 · 상태' 한 줄 · 오른쪽 '#번호' accent 링크(원문).
 
-### 상태 배지 (`src/components/ui.tsx`)
+### 상태 배지 (`src/components/orch/OrchPanels.tsx`)
 
-- 모양: `inline-flex rounded-full px-2.5 py-1 text-xs font-medium`. 색: 상태색 10% 바탕 + 상태색 글자. 꺼짐·대기·완료(프로젝트)는 `bg-unknown/10 text-text-muted`. 큐·검수 중은 `bg-accent-dim text-accent`.
-- UnknownTag: `text-text-muted ring-1 ring-inset ring-unknown/30`.
+- 모양: `shrink-0 rounded-full px-2 py-0.5 text-xs font-medium`. 색: 상태색 10% 바탕 + 상태색 글자. 상태별 색은 아래 '작업 상태 배지'(`tone` 함수)와 '계획 감사 배지'(`BADGE_TONE`) 표를 따릅니다.
 
 ### 아이콘 (`src/components/icons.tsx`)
 
