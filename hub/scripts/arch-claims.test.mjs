@@ -8,10 +8,12 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { DEFAULT_MAX_RETRIES, MAX_STEPS, ESCALATE_AFTER, MODEL_HEAVY, MODEL_LIGHT, MODEL_FABLE } from "./orch/core.mjs";
+import { DEFAULT_MAX_RETRIES, MAX_STEPS, ESCALATE_AFTER, MODEL_HEAVY, MODEL_LIGHT, MODEL_FABLE, readSwitches } from "./orch/core.mjs";
 import { POLICY } from "./orch/models.mjs";
 import { MAX_ROUNDS } from "./orch/plan-review.mjs";
 import { DEFAULT_DAILY_CAP } from "./orch/plan-next.mjs";
+import { SCREEN_OK } from "./orch/screen-gate.mjs";
+import { TICK_MIN, RETRO_EVERY, tickActions } from "./keeper.mjs";
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const read = (p) => fs.readFileSync(path.join(root, p), "utf8");
@@ -169,4 +171,80 @@ test("구조 탭에 옛 순찰 문구가 없음 — 화면 테스트(scripts/scr
     assert.ok(screens.includes(`getByText("${old}"`), `화면 테스트가 '${old}'를 더는 보지 않으면 이 목록도 고칠 것`);
     assert.ok(!src.includes(old), `구조 탭에 옛 문구 '${old}'`);
   }
+});
+
+// 2.243.1: 없앤 작업 시간대(2.104.0)·안 쓰는 wait(2.21.0)·하루 한 번 건강검진이 화면에 남아 있었다. 다시 적히면 여기서 깨진다.
+/** 스위치 키(core.mjs readSwitches) → 구조 탭 '스위치' 줄에 적는 말. 스위치를 더하면 여기와 화면에 하나씩. */
+export const SWITCH_LABEL = {
+  sonnet: "Sonnet",
+  opus: "Opus",
+  fable: "Fable",
+  codex: "Codex",
+  codexDev: "Codex 개발 대체",
+  auto: "자동 모드",
+  paused: "일시정지",
+};
+/** 화면 표의 한 줄 ["이름", "설명"]의 설명. 줄이 없거나 둘이면 실패(빈 글을 통과로 치지 않게). */
+const row = (name) => {
+  const hit = [...screen.matchAll(new RegExp(`\\["${name}", "([^"]*)"\\]`, "g"))];
+  assert.equal(hit.length, 1, `구조 탭에 '${name}' 줄이 하나`);
+  return hit[0][1];
+};
+
+test("구조 탭 스위치 줄 = readSwitches 키(lock 뺌) = 상황판 SWITCH_VARS (2.243.1)", () => {
+  const keys = Object.keys(SWITCH_LABEL).sort();
+  assert.deepEqual(Object.keys(readSwitches({})).filter((k) => k !== "lock").sort(), keys, "새 스위치는 SWITCH_LABEL에 화면 문구를 더함");
+  const block = /export const SWITCH_VARS = \{([\s\S]*?)\} as const/.exec(read("src/lib/orch/model.ts"))?.[1] ?? "";
+  const vars = Object.fromEntries([...block.matchAll(/^\s*(\w+): "(ORCH_\w+)"/gm)].map((m) => [m[1], m[2]]));
+  assert.deepEqual(Object.keys(vars).sort(), keys);
+  const shown = row("스위치").split(". ")[0].replace(" ON/OFF", "").split(/ · |, /);
+  assert.deepEqual(shown.sort(), Object.values(SWITCH_LABEL).sort(), "화면 스위치 줄의 이름");
+  assert.deepEqual(row("Variables").split(". ")[0].split(" · ").sort(), Object.values(vars).sort(), "저장소 설정 Variables 줄");
+  assert.ok(!`${screen}${diagrams}`.includes("시간대"), "없앤 작업 시간대(2.104.0)");
+});
+
+test("구조 탭: 부르는 곳이 없는 wait 워크플로를 쓴다고 적지 않고, 한도 해제는 지킴이로 적는다 (2.243.1)", () => {
+  const callers = [];
+  for (const [dir, ext, comment] of [["scripts", ".mjs", /(^|\s)\/\/.*$/gm], ["scripts/orch", ".mjs", /(^|\s)\/\/.*$/gm], [".github/workflows", ".yml", /(^|\s)#.*$/gm]]) {
+    for (const f of fs.readdirSync(path.join(root, dir))) {
+      if (f.endsWith(ext) && !f.includes(".test.") && /(?<!engine-)\bwait\.yml\b/.test(read(`${dir}/${f}`).replace(comment, ""))) callers.push(`${dir}/${f}`);
+    }
+  }
+  assert.deepEqual(callers, [], "wait.yml을 다시 부르면 화면 설명과 이 검사를 함께 고침");
+  assert.doesNotMatch(`${screen}${diagrams}`, /(?<!orch:)\bwait\b/, "구조 탭에 wait 워크플로");
+  assert.match(row("한도 해제 시각"), /지킴이\(scripts\/keeper\.mjs\)가 한도가 풀리는 시각에 순찰을 깨움/);
+});
+
+test("구조 탭: 건강검진 주기 = 지킴이 TICK_MIN × RETRO_EVERY (2.243.1)", () => {
+  const callsHealth = (n) => tickActions(n, ["o/r"]).some((a) => a.file === "health.yml");
+  assert.ok(callsHealth(RETRO_EVERY), "지킴이가 이 깨우기에 health.yml을 부름");
+  for (let n = 1; n < RETRO_EVERY; n++) assert.ok(!callsHealth(n), `${n}번째 깨우기는 건강검진 없음`);
+  const hours = (TICK_MIN * RETRO_EVERY) / 60;
+  assert.ok(Number.isInteger(hours), `${hours}시간 — 정수가 아니면 화면 문구를 새로 정함`);
+  const text = row("매일 08:29");
+  assert.deepEqual(nums(text, /(\d+)시간마다/g), [hours]);
+  assert.match(text, /08:29 cron은 받침/);
+});
+
+test("구조 탭: 통제 장치 제목의 개수 = 실제 줄 수 (2.243.1)", () => {
+  const COUNT = { 여덟: 8, 아홉: 9, 열: 10, 열한: 11, 열두: 12, 열세: 13 };
+  const word = /title="사고를 막는 (\S+) 가지 안전장치"/.exec(screen)?.[1];
+  const block = /const CONTROLS: [^=]*= \[\n([\s\S]*?)\n\];/.exec(screen)?.[1] ?? "";
+  assert.ok(COUNT[word], `개수 단어 '${word}'`);
+  assert.equal(block.split("\n").filter((l) => /^\s*\["/.test(l)).length, COUNT[word]);
+});
+
+test("구조 탭: 화면이 바뀐 계획은 사진 확인 뒤 반영 — 통제 줄·요약·반영·자동 모드·3층 그림 (2.243.1)", () => {
+  assert.ok(row("화면 확인").includes(`사람이 보고 ${SCREEN_OK}를 붙여야 반영`), "확인 라벨 = screen-gate SCREEN_OK");
+  assert.match(row("화면 확인"), /전과 똑같으면 생략/);
+  assert.match(row("1곳"), /화면이 바뀐 계획은 사진 확인$/);
+  assert.match(screen, /name: "반영 · 배포"[^\n]*\(화면이 바뀐 계획은 사진 확인 뒤\)/);
+  assert.match(row("자동 모드"), /\(화면이 바뀐 계획은 사진 확인 뒤\)/);
+  assert.match(svg("LAYER3_SVG"), />위험 상관없이 자동<\/text><text[^>]*>화면 변경은 사진 확인</);
+});
+
+test("구조 탭 ECC 줄 = ecc.lock.json 버전·파일 수, 뺀 보조 에이전트(2.20.0) 이름 없음 (2.243.1)", () => {
+  const lock = JSON.parse(read("ecc/ecc.lock.json"));
+  assert.ok(screen.includes(`ecc/ecc.lock.json (${lock.version}, ${lock.files.length}개)`));
+  assert.doesNotMatch(screen, /\bplanner\b|\barchitect\b|\w-reviewer\b/);
 });
