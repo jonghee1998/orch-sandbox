@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { clampInt, clampNumber, roundTo } from '../src/num.mjs';
+import { clampInt, clampNumber, keepWhole, roundTo } from '../src/num.mjs';
 
 test('roundTo: 숫자 아님·digits 범위 밖은 null', () => {
   for (const bad of ['1', '', ' ', null, undefined, {}, [], true, NaN, Infinity, -Infinity]) {
@@ -117,5 +117,23 @@ test('clampInt: 정수는 min~max로 제한', () => {
     [4, 3, 3, 3], // min과 max가 같음
   ]) {
     assert.equal(clampInt(value, min, max), want, `clampInt(${value}, ${min}, ${max})`);
+  }
+});
+
+test('keepWhole: max보다 크면 max', () => {
+  assert.equal(keepWhole(5, 0, 3), 3);
+});
+
+test('keepWhole: min보다 작으면 min', () => {
+  assert.equal(keepWhole(-1, 0, 3), 0);
+});
+
+test('keepWhole: 범위 안이면 그대로', () => {
+  assert.equal(keepWhole(2, 0, 3), 2);
+});
+
+test('keepWhole: 정수가 아니면 min', () => {
+  for (const bad of [2.5, '2', NaN]) {
+    assert.equal(keepWhole(bad, 0, 3), 0);
   }
 });

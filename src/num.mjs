@@ -31,3 +31,8 @@ export function clampInt(value, min, max) {
   if (!Number.isInteger(value) || value < min) return min;
   return value > max ? max : value;
 }
+
+// clampInt와 같은 규칙: 정수가 아니면 min, 정수는 min~max 안으로 자른다.
+export function keepWhole(value, min, max) {
+  return clampInt(value, min, max);
+}
