@@ -28,6 +28,8 @@
     "requirements.txt",
     "src/auth/**",
     "src/data/**",
-    "src/*.mjs"
+    "src/*.mjs",
+    "src/trade/**",
+    "db/**"
   ]
 }

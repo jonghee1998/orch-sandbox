@@ -112,3 +112,12 @@ jobs:
       - name: 사진을 로그에 찍기
         if: always() && steps.need.outputs.run != 'false' && github.event_name == 'pull_request'
         run: node "$RUNNER_TEMP/orch/screens-log.mjs" out .screens
+      - name: 사진 보관
+        if: always() && steps.need.outputs.run != 'false'
+        uses: actions/upload-artifact@v4
+        with:
+          name: screens
+          path: .screens/
+          include-hidden-files: true
+          retention-days: 14
+          if-no-files-found: ignore
