@@ -132,9 +132,9 @@ test('slugify keeps Korean: mixed', () => {
   assert.equal(slugify('2026년 Hello, 세계!'), '2026년-hello-세계');
 });
 
-test('slugify keeps Korean: symbols only and lone jamo give empty', () => {
+test('slugify keeps Korean: symbols only give empty, lone jamo kept', () => {
   assert.equal(slugify('!!!'), '');
-  assert.equal(slugify('ㅋㅋ'), '');
+  assert.equal(slugify('ㅋㅋ'), 'ㅋㅋ');
   assert.equal(slugify(''), '');
   assert.equal(slugify('   '), '');
 });
@@ -147,8 +147,76 @@ test('slugify keeps Korean: apostrophe and newline', () => {
   assert.equal(slugify("Don't\nStop"), 'don-t-stop');
 });
 
-test('slugify keeps Korean: accented Latin dropped', () => {
-  assert.equal(slugify('café'), 'caf');
+test('slugify keeps accented Latin, composed or decomposed', () => {
+  assert.equal(slugify('café'), 'café');
+  assert.equal(slugify('Café Olé'.normalize('NFD')), 'café-olé');
+  assert.equal(slugify('Straße nach Köln'), 'straße-nach-köln');
+  // 대문자에는 합쳐진 글자가 없고 소문자에만 있는 경우도 한 모양이 된다.
+  assert.equal(slugify('J\u{30C}'), '\u{1F0}');
+});
+
+test('slugify keeps letters of every language', () => {
+  assert.equal(slugify('日本語の タイトル、第1話!'), '日本語の-タイトル-第1話');
+  assert.equal(slugify('スーパー・マリオ'), 'スーパー-マリオ');
+  assert.equal(slugify('你好,世界'), '你好-世界');
+  assert.equal(slugify('𠮷野家 渋谷'), '𠮷野家-渋谷');
+  assert.equal(slugify('Привет, Мир!'), 'привет-мир');
+  assert.equal(slugify('ΚΑΛΗΜΕΡΑ ΚΟΣΜΟΣ'), 'καλημερα-κοσμος');
+  assert.equal(slugify('مرحبا بالعالم؟'), 'مرحبا-بالعالم');
+  assert.equal(slugify('שלום עולם'), 'שלום-עולם');
+});
+
+test('slugify keeps combining vowel signs inside words', () => {
+  assert.equal(slugify('हिन्दी में शीर्षक'), 'हिन्दी-में-शीर्षक');
+  assert.equal(slugify('ภาษาไทย ที่นี่'), 'ภาษาไทย-ที่นี่');
+  assert.equal(slugify('தமிழ் தலைப்பு'), 'தமிழ்-தலைப்பு');
+});
+
+test('slugify keeps digits of every language', () => {
+  assert.equal(slugify('٢٠٢٦ سنة'), '٢٠٢٦-سنة');
+  assert.equal(slugify('अध्याय १२'), 'अध्याय-१२');
+  assert.equal(slugify('二〇二六'), '二〇二六');
+  assert.equal(slugify('Rocky Ⅳ, 10 m²'), 'rocky-ⅳ-10-m²');
+});
+
+test('slugify does not split words at invisible joiners', () => {
+  assert.equal(slugify('ශ්\u{200D}රී ලංකා'), 'ශ්රී-ලංකා');
+  assert.equal(slugify('葛\u{E0100}城市'), '葛城市');
+  // ZWNJ는 페르시아어에서 말 조각의 경계라 '-'가 된다.
+  assert.equal(slugify('می\u{200C}خواهم'), 'می-خواهم');
+});
+
+test('slugify gives empty for invisible or broken characters only', () => {
+  assert.equal(slugify('\u{3164}\u{115F}\u{FFA0}'), '');
+  assert.equal(slugify('\u{200B}\u{200D}\u{FE0F}\u{301}'), '');
+  assert.equal(slugify('\uD800'), '');
+  assert.equal(slugify('a\uD800b'), 'a-b');
+});
+
+test('slugify ASCII results follow the original rule for every character pair', () => {
+  const original = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+  const ascii = Array.from({ length: 128 }, (_, i) => String.fromCharCode(i));
+  for (const a of ascii) {
+    for (const b of ascii) {
+      const input = `${a}${b}X9${a}${b}y${b}${a}`;
+      assert.equal(slugify(input), original(input), JSON.stringify(input));
+    }
+  }
+});
+
+test('slugify English titles with symbols and emoji are unchanged', () => {
+  assert.equal(slugify('C++ & C#: 100% “fun” — v2.0…'), 'c-c-100-fun-v2-0');
+  assert.equal(slugify('snake_case/path?x=1'), 'snake-case-path-x-1');
+  assert.equal(slugify('I ❤️ NY'), 'i-ny');
+  assert.equal(slugify('1️⃣ First 2️⃣ Second'), '1-first-2-second');
+  assert.equal(slugify('ℹ️ Info™ 👩🏽‍💻 dev 🇰🇷'), 'info-dev');
+  assert.equal(slugify('🎉👨‍👩‍👧'), '');
+});
+
+test('slugify applied twice gives the same result', () => {
+  for (const s of ['Hello, World!', 'हिन्दी में', 'İstanbul', 'J\u{30C}', 'ශ්\u{200D}රී', 'ΟΔΟΣ 1', '日本語 タイトル']) {
+    assert.equal(slugify(slugify(s)), slugify(s));
+  }
 });
 
 test('slugify keeps Korean: repeated calls are stable', () => {
