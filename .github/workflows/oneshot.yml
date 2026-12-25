@@ -60,6 +60,8 @@ jobs:
           jq -s . "$RUNNER_TEMP/ai.jsonl" > "$RUNNER_TEMP/ai.json"
           node "$RUNNER_TEMP/orch/tokens.mjs" "oneshot-$M" "$RUNNER_TEMP/ai.json"
           jq -e '[.[]|select(.type=="result")]|last|.is_error==false' "$RUNNER_TEMP/ai.json"
+      - name: 시험용 — 고친 줄을 옛것으로 되돌려 일부러 떨어지게
+        run: git checkout -q HEAD -- src/text.mjs
       - name: 올리고 검수·자동 검사 기다리기
         id: w1
         env: { BOT_PAT: "${{ secrets.BOT_PAT }}" }

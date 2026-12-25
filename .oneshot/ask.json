@@ -1,5 +1,5 @@
 {
- "plain": "악센트 든 단어 바로 세기",
+ "plain": "악센트 든 단어 바로 세기 (떨어졌을 때)",
  "goal": "topWords가 글자·숫자 뒤에 따로 저장된 결합 기호(\\p{M})를 단어의 일부로 세어, 기호가 빠지거나 단어가 중간에서 끊기지 않게 한다.",
  "context": "대상은 src/text.mjs의 topWords(62~75행) 하나다. 65행 정규식은 지금 /[\\p{L}\\p{N}]+(?:['’][\\p{L}\\p{N}]+)*/gu 이다. 아포스트로피(' 와 ’) 처리는 이미 구현·테스트·문서화되어 있으므로(test/text.test.mjs의 'topWords apostrophes', README.md의 topWords 설명) 동작을 바꾸지 않는다. 빠진 것은 결합 기호 \\p{M} 뿐이다. src/ 안에서 topWords를 부르는 다른 코드는 없고, 쓰는 곳은 test/text.test.mjs와 README.md 설명뿐이다.",
  "max_retries": 2,
