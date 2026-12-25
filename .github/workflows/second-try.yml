@@ -1,0 +1,43 @@
+# 이 갈래에만: 두 번째 검수를 뒤에서 시작하고 끄는 것(second-review.mjs)이 진짜 러너에서 되는지. PR·댓글 없음.
+name: second-try
+on:
+  push:
+    branches: [orch/second-try]
+permissions: { contents: read }
+jobs:
+  try:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    strategy: { fail-fast: false, matrix: { k: [fake, real] } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/checkout@v4
+        with: { repository: jonghee1998/ai-orchestrator, ref: orch/short-two, path: hub }
+      - run: cp -r hub/scripts/orch "$RUNNER_TEMP/orch" && cp hub/package.json "$RUNNER_TEMP/" && mkdir -p .orch && echo '{"verdict":"PASS"}' > .orch/REVIEW.json
+      - name: 설치
+        run: |
+          if [ "${{ matrix.k }}" = real ]; then npm i -g --prefix ~/.orch-cli/claude "@anthropic-ai/claude-code@2.1.341" >/dev/null 2>&1
+          else mkdir -p ~/.orch-cli/claude/bin; printf '#!/bin/bash\necho "{\\"a\\":1}"\nnode -e '"'"'require("child_process").spawn("sleep",["400"],{env:{},detached:true,stdio:"ignore"}).unref()'"'"'\nsetsid sleep 401 &\nsleep 8\n' > ~/.orch-cli/claude/bin/claude; chmod +x ~/.orch-cli/claude/bin/claude; fi
+          echo '셸로 ls를 한 번 돌리고, .orch/REVIEW-2.json에 {"verdict":"PASS"}를 쓴 뒤 끝낸다.' > "$RUNNER_TEMP/second-prompt.md"
+      - name: 시작
+        id: s
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1'
+          ARGS: >-
+            --max-turns 10
+            --tools "Read,Write,Bash"
+            --allowedTools "Read,Write,Bash(ls:*)"
+        run: node "$RUNNER_TEMP/orch/second-review.mjs" start
+      - name: 첫 검수 흉내
+        run: sleep 4; ps -eo pid,ppid,user,etimes,args | grep -E "claude|sleep 40" | grep -v grep | cut -c1-160
+      - name: 기다리고 끄기
+        run: node "$RUNNER_TEMP/orch/second-review.mjs" wait --all
+      - name: 남은 것
+        run: |
+          ps -eo pid,ppid,user,etimes,args | cut -c1-140 | tail -25
+          echo "left=$(pgrep -fc 'sleep 40[01]' || true)"; cat .orch/REVIEW-2.json || true; head -c 300 "$RUNNER_TEMP/second.json"
+      - uses: actions/upload-artifact@v4
+        with: { name: "try-${{ matrix.k }}", path: .orch, include-hidden-files: true, retention-days: 1 }
