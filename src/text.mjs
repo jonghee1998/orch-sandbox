@@ -74,6 +74,18 @@ export function topWords(text, n = 3) {
     .slice(0, n);
 }
 
+/** Truncate by code points to at most max chars, replacing the middle with "…" when cut (front keeps the odd extra char). Invalid input returns null. */
+export function truncateMiddle(s, max) {
+  if (typeof s !== "string") return null;
+  if (!Number.isInteger(max) || max < 0) return null;
+  const chars = Array.from(s);
+  if (chars.length <= max) return s;
+  if (max === 0) return "";
+  const head = Math.ceil((max - 1) / 2);
+  const tail = max - 1 - head;
+  return chars.slice(0, head).join("") + "…" + chars.slice(chars.length - tail).join("");
+}
+
 /** Repeat text n times. Non-strings or a bad count return null. */
 export function repeatText(s, n) {
   if (typeof s !== "string" || !Number.isInteger(n) || n < 0) return null;

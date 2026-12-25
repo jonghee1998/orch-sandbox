@@ -75,7 +75,7 @@ Codex 판정은 `chatgpt-codex-connector[bot]`(id 199175422, type Bot)가 쓴 �
 
 | 파일 | 함수 |
 | --- | --- |
-| `src/text.mjs` | `wordCount`·`charCount`·`topWords`·`sentenceCount` |
+| `src/text.mjs` | `wordCount`·`charCount`·`topWords`·`sentenceCount`·`truncateMiddle` |
 | `src/strings.mjs` | `slugify` |
 | `src/roles.mjs` | `roleLabel`·`canEdit` |
 | `src/auth/password.mjs` | `passwordStrength` |
