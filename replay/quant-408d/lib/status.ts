@@ -1,4 +1,5 @@
 import 'server-only';
+import { MACRO_FRESH_SQL, buildMacroFresh, macroSince, type MacroFresh, type MacroRow } from './macroFresh';
 import { memo } from './memo';
 import {
   REQUIRED_SOURCES_SQL, STREAK_DAYS_SQL, buildSources, dayOk, judgePhase1, kstToday, statusCacheKey, streakWindow,
@@ -6,7 +7,11 @@ import {
 } from './streak';
 
 export type { SourceStatus } from './streak';
-export type DataStatus = { sources: SourceStatus[]; dbBytes: number | null; briefDate: string | null; aiAt: string | null; phase1: Phase1 | null };
+export type DataStatus = {
+  sources: SourceStatus[]; dbBytes: number | null; briefDate: string | null; aiAt: string | null; phase1: Phase1 | null;
+  /** 지표마다 마지막 기준일·멈춤. null = 조회 실패 */
+  macro: MacroFresh[] | null;
+};
 
 const NAMES: Record<string, string> = {
   tiingo: '미국 시세 (Tiingo)', fred: '미국 경제 지표 (FRED)', 'data.go.kr': '한국 시세·지수 (data.go.kr)',
@@ -67,9 +72,14 @@ async function readStatus(today: string): Promise<DataStatus | null> {
       const rows = (await sql.query(REQUIRED_SOURCES_SQL, [])) as { source: string }[];
       required = rows.map((r) => r.source);
     } catch (e) { console.error('getStatus: 필수 소스 조회 실패', e instanceof Error ? e.name : 'unknown'); required = null; }
+    // 지표 최신 날짜: 문장은 lib/macroFresh.ts 상수를 그대로 실행한다. 값(value)은 읽지 않는다.
+    let macro: MacroFresh[] | null = null;
+    try {
+      macro = buildMacroFresh((await sql.query(MACRO_FRESH_SQL, [macroSince(today), today])) as MacroRow[], today);
+    } catch (e) { console.error('getStatus: 지표 날짜 조회 실패', e instanceof Error ? e.name : 'unknown'); }
     const sources = buildSources(runs, streakDays, today);
     const phase1 = streakDays && required ? judgePhase1(required, streakDays, today) : null;
-    return { sources, dbBytes, briefDate: brief?.d ?? null, aiAt: brief?.ai ?? null, phase1 };
+    return { sources, dbBytes, briefDate: brief?.d ?? null, aiAt: brief?.ai ?? null, phase1, macro };
   } catch (e) {
     console.error('getStatus: DB 읽기 실패', e instanceof Error ? e.name : 'unknown');
     return null;
