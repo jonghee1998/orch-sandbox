@@ -73,3 +73,9 @@ export function topWords(text, n = 3) {
     .sort((a, b) => b.count - a.count || (a.word < b.word ? -1 : a.word > b.word ? 1 : 0))
     .slice(0, n);
 }
+
+/** Repeat text n times. Non-strings or a bad count return null. */
+export function repeatText(s, n) {
+  if (typeof s !== "string" || !Number.isInteger(n) || n < 0) return null;
+  return s.repeat(n);
+}

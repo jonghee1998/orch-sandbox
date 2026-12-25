@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { wordCount, charCount, topWords, squashSpaces, truncateText, reverseText, countWords, sentenceCount } from "../src/text.mjs";
+import { wordCount, charCount, topWords, squashSpaces, truncateText, reverseText, countWords, sentenceCount, repeatText } from "../src/text.mjs";
 
 const table = (fn, rows) => {
   for (const [input, expected] of rows) assert.equal(fn(input), expected, JSON.stringify(input));
@@ -242,4 +242,8 @@ test("topWords combining marks", () => {
     { word: "e\u0301", count: 1 },
     { word: "\u00e9", count: 1 },
   ]);
+});
+
+test("repeatText", () => {
+  table((x) => repeatText(...x), [[["ab", 2], "abab"], [["ab", 0], ""], [[1, 2], null], [["a", -1], null]]);
 });
