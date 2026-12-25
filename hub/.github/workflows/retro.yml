@@ -232,6 +232,7 @@ jobs:
             ${{ needs.prepare.outputs.claude_args }}
             --tools "Read,Write,Glob,Grep,Bash"
             --allowedTools "Read,Glob,Grep,Write,Bash(ls:*),Bash(git log:*),Bash(mkdir:*)"
+            ${{ vars.ORCH_CMD_LOCK != 'off' && '--permission-mode dontAsk' || '' }}
       - name: Token use (retro, 실행 요약)
         id: tokens
         if: always() && needs.prepare.outputs.claude == 'true'

@@ -191,6 +191,7 @@ jobs:
             ${{ steps.gate.outputs.args }}
             --tools "Read,Write,Glob,Grep,Bash"
             --allowedTools "Read,Glob,Grep,Write,Bash(ls:*),Bash(git log:*),Bash(mkdir:*)"
+            ${{ vars.ORCH_CMD_LOCK != 'off' && '--permission-mode dontAsk' || '' }}
       - name: Token use (pm-unblock, 실행 요약)
         id: tokens
         if: always() && steps.fb.outputs.run == 'true'

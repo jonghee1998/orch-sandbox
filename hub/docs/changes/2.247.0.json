@@ -1,0 +1,17 @@
+{
+  "version": "2.247.0",
+  "date": "2026-12-25",
+  "engine": true,
+  "title": "계획하고 검수하는 AI는 허락한 명령만 쓸 수 있어요",
+  "items": [
+    "계기: 계획·검수 AI에게 쓸 수 있는 명령 목록을 줬는데도, 목록에 없는 명령이 돌 때가 있었어요.",
+    "이제 계획 쓰기·감사·고치기, 단계 검수, 합치기 전 검수, 막힘 풀기, 주간 회고, 아이디어 검수에서 목록에 없는 명령은 거절돼요.",
+    "허락한 명령 목록은 하나도 늘리지 않았어요. 코드를 만드는 AI는 지금과 똑같이 일해요.",
+    "막혀서 곤란하면 저장소 변수 ORCH_CMD_LOCK을 off로 두면 전처럼 돌아요.",
+    "재발 방지: 새 AI 단계가 이 설정을 빠뜨리거나 더 넓게 풀면 테스트가 실패해요."
+  ],
+  "dev": "워크플로 8곳(engine-plan-next·plan-review·plan-revise·claude-review·pm-merge·pm-unblock, retro, idea-review)의 claude_args 끝에 workflow-lint.mjs CMD_LOCK_ARG(식: != 'off' && '--permission-mode dontAsk' || ''. == 'off' && ''로 뒤집으면 off여도 막힘). engine-claude-work.yml은 acceptEdits 그대로. 검사는 workflow-lint.mjs claudeModeProblems(.github 아래 모든 yml, claude -p 포함, usage.yml 사용량 확인 한 줄만 예외). bash-rule.test가 pm-unblock·retro·idea-review 허용 목록도 봄, core.test 2.98.0은 '넓힌 모드는 구현 잡만'으로 바꿈. 볼 것: 반영 뒤 [orch-read] 막힌 호출이 늘었는지, 판정 파일을 못 쓴 실행이 있는지.",
+  "docs": [
+    "docs/ORCH_MANUAL.md"
+  ]
+}

@@ -16,8 +16,9 @@ const HEAD = "## 셸 명령 (되는 것만 부른다)";
 const once = (text, rule) => { assert.equal(text.split(HEAD).length, 2, "한 번만"); assert.ok(text.includes(rule), "그 단계의 목록"); };
 
 test("2.210.0 [경로] 지시에 적은 명령 목록이 워크플로 --allowedTools와 같다(권한은 그대로, 한쪽만 바뀌면 잡음)", () => {
-  for (const [file, list] of [["plan-next", PLAN_BASH], ["plan-review", PLAN_BASH], ["plan-revise", PLAN_BASH], ["pm-merge", PM_REVIEW_BASH], ["claude-review", STEP_REVIEW_BASH]]) {
-    const y = fs.readFileSync(new URL(`../../.github/workflows/engine-${file}.yml`, import.meta.url), "utf8");
+  for (const [file, list] of [["engine-plan-next", PLAN_BASH], ["engine-plan-review", PLAN_BASH], ["engine-plan-revise", PLAN_BASH], ["engine-pm-merge", PM_REVIEW_BASH], ["engine-claude-review", STEP_REVIEW_BASH],
+    ["engine-pm-unblock", PLAN_BASH], ["retro", PLAN_BASH], ["idea-review", PLAN_BASH]]) {   // 2.247.0: 이 셋은 지시에 목록이 없지만 허용 목록은 계획 단계와 같다 — 넓히면 잠금(dontAsk)이 새므로 같이 본다
+    const y = fs.readFileSync(new URL(`../../.github/workflows/${file}.yml`, import.meta.url), "utf8");
     const lines = y.split("\n").filter((l) => /--allowedTools "/.test(l));
     assert.ok(lines.length > 0, file);
     for (const l of lines) assert.deepEqual([...l.matchAll(/Bash(?:\([^)]*\))?/g)].map((m) => m[0]).sort(), list.map((x) => `Bash(${x}:*)`).sort(), file);
