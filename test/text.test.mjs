@@ -218,3 +218,36 @@ test("topWords apostrophes", () => {
   assert.deepEqual(topWords("' ' a"), [{ word: "a", count: 1 }]);
   assert.deepEqual(topWords("don’t don't"), [{ word: "don't", count: 2 }]);
 });
+
+test("topWords combining marks", () => {
+  // word end + case folding
+  assert.deepEqual(topWords("CAFE\u0301 cafe\u0301"), [{ word: "cafe\u0301", count: 2 }]);
+  // mid-word, several in a row, Mc (Hindi)
+  assert.deepEqual(topWords("re\u0301sume\u0301"), [{ word: "re\u0301sume\u0301", count: 1 }]);
+  assert.deepEqual(topWords("a\u0323\u0302b"), [{ word: "a\u0323\u0302b", count: 1 }]);
+  assert.deepEqual(topWords("\u0939\u093f\u0928\u094d\u0926\u0940"), [
+    { word: "\u0939\u093f\u0928\u094d\u0926\u0940", count: 1 },
+  ]);
+  // toLowerCase() itself produces a combining mark
+  assert.deepEqual(topWords("\u0130stanbul"), [{ word: "i\u0307stanbul", count: 1 }]);
+  // with apostrophes and quotes
+  assert.deepEqual(topWords("l'e\u0301te\u0301 l’e\u0301te\u0301"), [{ word: "l'e\u0301te\u0301", count: 2 }]);
+  assert.deepEqual(topWords("cafe\u0301's"), [{ word: "cafe\u0301's", count: 1 }]);
+  assert.deepEqual(topWords("'cafe\u0301' cafe\u0301"), [{ word: "cafe\u0301", count: 2 }]);
+  // marks without a preceding letter/digit are not part of a word
+  assert.deepEqual(topWords("\u0301"), []);
+  assert.deepEqual(topWords("\u0301a"), [{ word: "a", count: 1 }]);
+  assert.deepEqual(topWords("a \u0301b"), [{ word: "a", count: 1 }, { word: "b", count: 1 }]);
+  assert.deepEqual(topWords("\u2764\uFE0F a"), [{ word: "a", count: 1 }]);
+  assert.deepEqual(topWords("a'\u0301b"), [{ word: "a", count: 1 }, { word: "b", count: 1 }]);
+  // no exception for emoji marks (Mn U+FE0F, Me U+20E3) after a digit
+  assert.deepEqual(topWords("1\uFE0F\u20E3 1"), [
+    { word: "1", count: 1 },
+    { word: "1\uFE0F\u20E3", count: 1 },
+  ]);
+  // no normalization: precomposed and decomposed forms stay separate
+  assert.deepEqual(topWords("\u00E9 e\u0301"), [
+    { word: "e\u0301", count: 1 },
+    { word: "\u00E9", count: 1 },
+  ]);
+});
