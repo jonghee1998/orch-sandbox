@@ -15,6 +15,7 @@
 //                          { action: "idea", repo, title, body } creates one '[idea] title' Issue (title 1~80, body ≤4000)
 //                          { action: "claude-cap", value: 10|20|…|100 } Claude 주간 사용량 잠금 %를 허브에 저장하고 엔진을 깨움(2.103.0).
 //                          그 주 초기화 시각까지만 유효 — 지나면 엔진·화면 모두 기본 50%. 10단위가 아니면 400 bad_cap.
+//                          깨우기 전에 실시간 사용량 메모부터 맞춘다 → memo: written|already|skipped|failed (2.104.6)
 // GET also carries weeklyLock: { cap, stored, reading, locked, capUntil } — 엔진과 같은 규칙(weeklyLock.ts ↔ core.mjs).
 // GET reads each repo through a 60-second per-repo cache (repoCache.ts); every repos[i] carries readAt (ms, when the read
 // that produced it started). GET ?fresh=1 bypasses that cache and the Codex live cache. Every POST past auth and body
@@ -32,6 +33,7 @@ import { claudeLive, claudeToken } from "@/lib/orch/liveUsage";
 import { codexLive, pollDeviceLogin, startDeviceLogin } from "@/lib/orch/codexLive";
 import { GitHubError, approvePlan, checkIdea, createIdea, describeGitHubError, readToken, readWeeklyLock, refreshUsageIfStale, requestUsageRun, writeSwitch, writeToken, writeWeekMemo, writeWeeklyCap } from "@/lib/orch/github";
 import { pickWeekReading, validCap, weeklyLockView, type WeekReading, type WeeklyLockView } from "@/lib/orch/weeklyLock";
+import { awaitWeekMemoIdle, syncWeekMemo, type WeekMemoSyncOutcome } from "@/lib/orch/weekMemoSync";
 import type { ClaudeLiveView } from "@/lib/orch/model";
 import { clearRepoCache, readRepoCached, readWeeklyLockCached } from "@/lib/orch/repoCache";
 
@@ -67,15 +69,27 @@ function liveWeekReading(live: ClaudeLiveView | null): WeekReading | null {
   return live?.ok && s && typeof s.pct === "number" && s.resetsAt ? { pct: s.pct, resetsAt: s.resetsAt, checkedAt: live.checkedAt } : null;
 }
 
-let lastMemoWrite = "";
+type MemoDecision = { reading: WeekReading; skip?: "same" | "newer" };
+
+/** 유효한 실시간 값을 허브 메모에 쓸지(skip 없음) 생략할지. 더 새 메모는 값이 같아도 newer 가 먼저다. null = 유효한 실시간 값 없음. */
+function liveMemoDecision(liveReading: WeekReading | null, readings: readonly WeekReading[]): MemoDecision | null {
+  if (!liveReading || !pickWeekReading([liveReading])) return null;
+  const best = pickWeekReading(readings);
+  if (!best) return { reading: liveReading };
+  const ahead = Date.parse(liveReading.checkedAt) - Date.parse(best.checkedAt);
+  if (ahead < 0) return { reading: liveReading, skip: "newer" };
+  if (liveReading.pct === best.pct && liveReading.resetsAt === best.resetsAt) return { reading: liveReading, skip: "same" };
+  return ahead > 0 ? { reading: liveReading } : { reading: liveReading, skip: "newer" };
+}
+
+const syncLiveMemo = (d: MemoDecision): Promise<WeekMemoSyncOutcome> =>
+  syncWeekMemo(d.reading, (x, isLatest) => writeWeekMemo(x, process.env, undefined, { isLatest }), { skip: d.skip });
+
 /** 실시간 Claude 값(있으면)을 메모들에 더해 잠금 상태를 만든다. 실시간 값이 메모보다 새롭고 다르면 허브 메모도 고쳐 엔진이 같은 값으로 판정하게. */
 async function weeklyLockWithLive(week: { capRaw: string; readings: WeekReading[] }, live: ClaudeLiveView | null): Promise<WeeklyLockView> {
   const liveReading = liveWeekReading(live);
-  const best = pickWeekReading(week.readings);
-  if (liveReading && liveReading.checkedAt !== lastMemoWrite && pickWeekReading([liveReading]) && (!best || (liveReading.checkedAt > best.checkedAt && (liveReading.pct !== best.pct || liveReading.resetsAt !== best.resetsAt)))) {
-    lastMemoWrite = liveReading.checkedAt; // 같은 실시간 값(60초 캐시)으로 폴링마다 다시 쓰지 않게
-    await writeWeekMemo(liveReading, process.env);
-  }
+  const d = liveMemoDecision(liveReading, week.readings);
+  if (d) await syncLiveMemo(d); // 생략이어도 부른다: 최신 확인 시각 등록·낡은 쓰기 뒤처리. 결과는 화면 값과 무관.
   return weeklyLockView(week.capRaw, liveReading ? [...week.readings, liveReading] : week.readings);
 }
 
@@ -132,9 +146,14 @@ async function handleAction(b: Record<string, unknown>): Promise<Response> {
     const pick = pickWeekReading(liveReading ? [...week.readings, liveReading] : week.readings);
     if (!pick) return NextResponse.json({ error: "week_unknown" }, { status: 503, headers: NOSTORE });
     const stored = `${pct}@${new Date(Date.parse(pick.resetsAt)).toISOString()}`;
+    // 엔진은 메모만 읽으므로 깨우기 전에 메모부터 맞춘다. 실패해도 저장·깨우기는 한다(엔진은 못 읽으면 잠그지 않음).
+    const d = liveMemoDecision(liveReading, week.readings);
+    const o = d ? await syncLiveMemo(d) : "skipped";
+    await awaitWeekMemoIdle(); // 그 사이 다른 요청이 줄 세운 더 새 쓰기까지 끝난 뒤에 저장한다
+    const memo = o === "reused" ? "already" : o === "stale" ? "skipped" : o;
     try {
       const r = await writeWeeklyCap(stored, repos, process.env);
-      return NextResponse.json({ ok: true, cap: pct, stored, woke: r.woke }, { headers: NOSTORE });
+      return NextResponse.json({ ok: true, cap: pct, stored, woke: r.woke, memo }, { headers: NOSTORE });
     } catch (e) {
       return NextResponse.json({ error: "github_error", detail: describeGitHubError(e) }, { status: 502, headers: NOSTORE });
     }
