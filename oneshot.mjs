@@ -36,6 +36,18 @@ const list = (a) => a.map((x) => `- ${x}`).join("\n");
 const cmds = {
   async prompt(mode) {
     let text;
+    if (mode === "both") {   // 한 대화가 검수 둘을 동시에 부른다. 지시는 파일로, 판정도 파일로(부르는 쪽이 고치거나 버리지 못하게 코드가 합침)
+      for (const [m, x] of [["review", "a"], ["compare", "b"]]) {
+        await cmds.prompt(m); fs.mkdirSync(".orch", { recursive: true });
+        fs.writeFileSync(`.orch/review-${x}.md`, fs.readFileSync(path.join(T, "prompt.md"), "utf8").replaceAll("REVIEW.json", `REVIEW-${x}.json`).replaceAll("check.mjs", `check-${x}.mjs`));
+      }
+      fs.writeFileSync(path.join(T, "prompt.md"), `독립 검수 둘을 동시에 맡기는 일이다. 너는 코드를 읽거나 검수하지 않는다.
+1. **한 메시지에서 Agent를 두 번** 부른다(general-purpose, 뒤에서 돌리지 않고 끝날 때까지 기다린다. run_in_background: false). 지시는 글자 그대로:
+   - 첫째: \`.orch/review-a.md를 끝까지 읽고 그 지시를 그대로 한다. 다른 검수가 옆에서 돌고 있다. .orch/review-b.md와 REVIEW-b.json은 열지 않는다. 다시 Agent를 부르지 않는다.\`
+   - 둘째: \`.orch/review-b.md를 끝까지 읽고 그 지시를 그대로 한다. 다른 검수가 옆에서 돌고 있다. .orch/review-a.md와 REVIEW-a.json은 열지 않는다. 다시 Agent를 부르지 않는다.\`
+2. 둘 다 끝나면 \`.orch/REVIEW-a.json\`과 \`.orch/REVIEW-b.json\`이 있는지만 보고(없으면 그 하나만 한 번 더 부른다) "끝"이라고 답한다. 판정을 옮기거나 고치지 않는다.`);
+      return;
+    }
     if (mode === "review") {
       const comments = E.PR ? await api(`/issues/${E.PR}/comments?per_page=100`) : [];
       text = C.reviewPrompt(plan, 1, `origin/${BASE}`, { previous: E.PREV ? JSON.parse(fs.readFileSync(E.PREV, "utf8")).findings.map((x) => ({ ...x, sha: "앞 커밋" })) : C.previousFailFindings(comments, E.SHA) })   // 엔진 정식 검수와 같은 지시문

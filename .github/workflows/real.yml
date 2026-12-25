@@ -57,10 +57,13 @@ jobs:
             --tools "Read,Write,Glob,Grep,Bash,Agent"
             --allowedTools "Read,Glob,Grep,Write,Task,Agent,Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(npm test:*),Bash(npm run:*),Bash(npx tsc:*),Bash(node:*),Bash(pytest:*),Bash(python -m pytest:*),Bash(python3:*),Bash(ls:*),Bash(mkdir:*)"
         run: |
-          K="${{ matrix.k }}"; [ "${K#*:}" != n ] || export PLAIN_REVIEW=1; node "$RUNNER_TEMP/one/oneshot.mjs" prompt "$([ "${K#*:}" = b ] && echo compare || echo review)"
+          K="${{ matrix.k }}"; [ "${K#*:}" != n ] || export PLAIN_REVIEW=1; node "$RUNNER_TEMP/one/oneshot.mjs" prompt "$(case "${K#*:}" in b) echo compare;; c) echo both;; *) echo review;; esac)"
           eval "claude -p --max-turns 40 $MODEL $TOOLS --output-format stream-json --verbose" < "$RUNNER_TEMP/prompt.md" > "$RUNNER_TEMP/ai.jsonl" || echo "::warning::종료 $?"
           jq -s . "$RUNNER_TEMP/ai.jsonl" > "$RUNNER_TEMP/ai.json"; node "$RUNNER_TEMP/orch/tokens.mjs" oneshot-review "$RUNNER_TEMP/ai.json"
       - name: 판정
         if: always()
         working-directory: ${{ runner.temp }}/w
-        run: echo "[verdict] $(jq -c . .orch/REVIEW.json)"
+        run: |
+          for x in a b; do [ ! -f .orch/REVIEW-$x.json ] || echo "[verdict-$x] $(jq -c . .orch/REVIEW-$x.json)"; done
+          [ -f .orch/REVIEW.json ] || jq -s '{verdict: (if any(.verdict=="FAIL") then "FAIL" else "PASS" end), summary: (map(.summary)|join("\n---\n")), findings: (map(.findings)|add), asks: (map(.asks//[])|add)}' .orch/REVIEW-a.json .orch/REVIEW-b.json > .orch/REVIEW.json
+          echo "[verdict] $(jq -c . .orch/REVIEW.json)"
