@@ -18,6 +18,7 @@ export function renderPage({ title = "시험장", sub = "오늘 할 일", todo =
   .week-title { margin: 0 0 8px; font-size: 16px; }
   .week-line { margin: 4px 0 0; font-size: 14px; }
   .bar { font-family: ui-monospace, monospace; letter-spacing: 1px; }
+  .foot { margin: 0; font-size: 12px; color: #5f6570; }
   select { height: 40px; padding: 0 10px; border-radius: 8px; border: 1px solid #c9ccd1; -webkit-appearance: none; appearance: none; background: #fff; font-size: 16px; }
 </style></head><body>
 <header><h1 data-testid="banner">${esc(banner(title, sub))}</h1>${updatedLine}
@@ -32,5 +33,6 @@ export function renderPage({ title = "시험장", sub = "오늘 할 일", todo =
   </section>
   <section class="card"><div class="bar" data-testid="progress">${esc(progressBar(pct))}</div></section>
   <section class="card"><label>보기 <select data-testid="view"><option>오늘</option><option>이번 주</option></select></label></section>
+  <p class="foot" data-testid="foot">숫자는 하루 한 번 바뀝니다</p>
 </main></body></html>`;
 }
