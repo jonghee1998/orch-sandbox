@@ -1,34 +1,23 @@
 {
- "plain": "악센트 든 단어 바로 세기",
- "goal": "topWords가 글자·숫자 뒤에 따로 저장된 결합 기호(\\p{M})를 단어의 일부로 세어, 기호가 빠지거나 단어가 중간에서 끊기지 않게 한다.",
- "context": "대상은 src/text.mjs의 topWords(62~75행) 하나다. 65행 정규식은 지금 /[\\p{L}\\p{N}]+(?:['’][\\p{L}\\p{N}]+)*/gu 이다. 아포스트로피(' 와 ’) 처리는 이미 구현·테스트·문서화되어 있으므로(test/text.test.mjs의 'topWords apostrophes', README.md의 topWords 설명) 동작을 바꾸지 않는다. 빠진 것은 결합 기호 \\p{M} 뿐이다. src/ 안에서 topWords를 부르는 다른 코드는 없고, 쓰는 곳은 test/text.test.mjs와 README.md 설명뿐이다.",
- "max_retries": 2,
+ "plain": "외국어 제목도 주소에 남기기",
+ "goal": "slugify가 한글뿐 아니라 모든 언어의 글자와 숫자를 남기게 한다. 지금 영어 입력의 결과는 그대로 둔다.",
+ "context": "Node ESM 저장소, 테스트는 node:test. 사람이 짧게 부탁한 일이라 자세한 계획은 없다. 세부는 만드는 AI가 정하고 SUMMARY에 적는다.",
  "steps": [
   {
    "id": 1,
-   "title": "topWords가 결합 기호를 단어의 일부로 세게 고치고 테스트·README 더하기",
-   "task": "1) src/text.mjs의 topWords 정규식에서 단어 덩어리를 '글자나 숫자 하나로 시작하고, 뒤에 글자·숫자·결합 기호가 0개 이상'으로 바꾼다. 즉 /[\\p{L}\\p{N}][\\p{L}\\p{N}\\p{M}]*(?:['’][\\p{L}\\p{N}][\\p{L}\\p{N}\\p{M}]*)*/gu 로 한다. 소문자 변환, ’를 '로 바꾸기, 세기, 정렬, n·비문자열 처리는 그대로 둔다. 함수 위 주석(61행)에 결합 기호가 단어에 남는다는 말을 짧게 더한다.\n\n2) NFC/NFD 정규화(normalize)는 넣지 않는다. 결과 word는 입력에 있던 결합 기호를 그대로 가진다. 한 글자로 저장된 é(U+00E9)와 e+U+0301은 지금처럼 서로 다른 단어로 센다.\n\n3) 경우를 이렇게 못박는다.\n지원(단어의 일부): 글자·숫자 바로 뒤의 \\p{M} 전부(Mn·Mc·Me, 여러 개 연속도 포함). 단어 끝·중간, 아포스트로피 앞, 아포스트로피 뒤 글자에 붙은 것 모두 해당한다.\n단어에 넣지 않음: 앞에 글자·숫자가 없는 결합 기호(글 맨 앞, 공백 뒤, 아포스트로피 바로 뒤, 그림문자 뒤). 이것만 있으면 단어가 아니다.\n\\p{M}에 드는 이모지용 기호(U+FE0F, U+20E3)도 따로 예외로 두지 않는다. 숫자 뒤에 붙으면 그 단어의 일부가 되는 것이 정해진 동작이다.\n\n4) test/text.test.mjs 끝에 test(\"topWords combining marks\", ...)를 더하고 done_when의 입력과 결과를 assert.deepEqual로 모두 단언한다. 결합 기호는 편집기나 저장 과정에서 합쳐지지 않도록 문자를 직접 붙여 넣지 말고 \\u0301 같은 이스케이프로 쓴다. 기존 테스트는 지우거나 약하게 바꾸지 않는다.\n\n5) README.md의 topWords 설명 목록(104~106행)에 두 가지를 더한다. (가) 글자·숫자 뒤에 따로 저장된 결합 기호(악센트 등)는 단어의 일부로 센다. (나) 저장 방식은 맞추지 않으므로 한 글자로 저장된 é와 e+결합 악센트로 저장된 é는 다른 단어로 센다.",
+   "title": "slugify가 모든 언어의 글자와 숫자를 남기기",
+   "task": "src/strings.mjs의 slugify가 일본어 같은 제목은 빈 글자로, 'café'는 'caf'로 만든다. 모든 언어의 글자와 숫자를 남기고 나머지만 '-'로 바꿔 줘. 영어 제목 결과는 그대로여야 해. README에도 어떻게 되는지 적어 줘.",
    "done_when": [
-    "test/text.test.mjs에 이름이 'topWords combining marks'인 테스트가 있고, 아래 done_when에 적은 입력과 결과를 모두 deepEqual로 단언한다(결합 기호는 \\u 이스케이프로 적음).",
-    "단어 끝과 대소문자: topWords(\"CAFE\\u0301 cafe\\u0301\") 결과가 [{ word: \"cafe\\u0301\", count: 2 }] 이다.",
-    "단어 중간: topWords(\"re\\u0301sume\\u0301\") 결과가 [{ word: \"re\\u0301sume\\u0301\", count: 1 }] 이다(re와 sume로 끊기지 않음).",
-    "기호 여러 개 연속: topWords(\"a\\u0323\\u0302b\") 결과가 [{ word: \"a\\u0323\\u0302b\", count: 1 }] 이다.",
-    "Mc 종류 기호(힌디어): topWords(\"\\u0939\\u093f\\u0928\\u094d\\u0926\\u0940\") 결과가 단어 1개이고 word가 입력 그대로, count가 1이다.",
-    "소문자로 바꿀 때 생기는 결합 기호: topWords(\"\\u0130stanbul\") 결과가 [{ word: \"i\\u0307stanbul\", count: 1 }] 이다.",
-    "아포스트로피와 함께: topWords(\"l'e\\u0301te\\u0301 l’e\\u0301te\\u0301\") 결과가 [{ word: \"l'e\\u0301te\\u0301\", count: 2 }] 이고, topWords(\"cafe\\u0301's\") 결과가 [{ word: \"cafe\\u0301's\", count: 1 }] 이다.",
-    "따옴표로 감싼 단어: topWords(\"'cafe\\u0301' cafe\\u0301\") 결과가 [{ word: \"cafe\\u0301\", count: 2 }] 이다.",
-    "글자 없는 결합 기호: topWords(\"\\u0301\") 결과가 [] 이고, topWords(\"\\u0301a\") 결과가 [{ word: \"a\", count: 1 }] 이며, topWords(\"\\u2764\\uFE0F a\") 결과가 [{ word: \"a\", count: 1 }] 이다.",
-    "아포스트로피 바로 뒤의 결합 기호: topWords(\"a'\\u0301b\") 결과가 [{ word: \"a\", count: 1 }, { word: \"b\", count: 1 }] 이다.",
-    "기존 테스트 'topWords'와 'topWords apostrophes'의 단언이 하나도 지워지거나 바뀌지 않았다(git diff에서 test/text.test.mjs는 줄 추가만 있음).",
-    "README.md의 topWords 설명에 결합 기호를 단어의 일부로 센다는 내용과, 저장 방식이 다른 é는 다른 단어로 센다는 내용이 있다.",
-    "npm test가 통과한다."
+    "여러 언어 제목이 뜻이 사라지지 않고 주소용 글자로 바뀌고, 테스트가 그것을 지킨다",
+    "영어·숫자·기호 입력의 결과가 전과 같다",
+    "새 동작과 어긋나는 옛 기대값만 바꾸고 다른 테스트는 약하게 하지 않는다",
+    "README에 slugify 설명과 예시, 지원하지 않는 것이 있다",
+    "npm test 통과"
    ],
-   "stop_if": [
-    "topWords의 정규식이 context에 적힌 것과 달라 결합 기호를 이미 단어의 일부로 세고 있다."
-   ],
+   "stop_if": [],
    "paths": [
-    "src/text.mjs",
-    "test/text.test.mjs",
+    "src/strings.mjs",
+    "test/strings.test.mjs",
     "README.md"
    ],
    "needs": []
