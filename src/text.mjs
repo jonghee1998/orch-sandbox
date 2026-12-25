@@ -1,0 +1,93 @@
+// S9c: 오케스트레이터 시험용 텍스트 도구.
+
+/** Count words separated by whitespace. */
+export function wordCount(text) {
+  const t = String(text ?? "").trim();
+  return t ? t.split(/\s+/).length : 0;
+}
+
+/** Count characters by Unicode code point. Non-strings return 0. */
+export function charCount(text, { ignoreSpaces = false } = {}) {
+  if (typeof text !== "string") return 0;
+  const s = ignoreSpaces ? text.replace(/\s+/gu, "") : text;
+  return Array.from(s).length;
+}
+
+/** Trim ends and collapse inner whitespace runs to one space. Non-strings return null. */
+export function squashSpaces(s) {
+  if (typeof s !== "string") return null;
+  return s.trim().replace(/\s+/g, " ");
+}
+
+/** Truncate by code points to at most max chars, ending with "…" when cut. Invalid input returns null. */
+export function truncateText(s, max) {
+  if (typeof s !== "string") return null;
+  if (!Number.isInteger(max) || max < 0) return null;
+  const chars = Array.from(s);
+  if (chars.length <= max) return s;
+  if (max === 0) return "";
+  return chars.slice(0, max - 1).join("") + "…";
+}
+
+/** Reverse by code points (one emoji stays one char). Non-strings return null. */
+export function reverseText(s) {
+  if (typeof s !== "string") return null;
+  return Array.from(s).reverse().join("");
+}
+
+/** Count non-empty pieces split by space, tab, or newline. Non-strings return null. */
+export function countWords(s) {
+  if (typeof s !== "string") return null;
+  return s.split(/[ \t\r\n]+/).filter((p) => p !== "").length;
+}
+
+/** Count sentences ended by . ! ? … (plus closing marks) before whitespace or end. Non-strings return null. */
+export function sentenceCount(s) {
+  if (typeof s !== "string") return null;
+  let count = 0;
+  let hasContent = false;
+  for (const piece of s.split(/\s+/)) {
+    if (piece === "") continue;
+    if (/[\p{L}\p{N}]/u.test(piece)) hasContent = true;
+    if (/[.!?…]["'”’)\]]*$/u.test(piece) && hasContent) {
+      count++;
+      hasContent = false;
+    }
+  }
+  if (hasContent) count++;
+  return count;
+}
+
+/** Top n most frequent words (lowercased, punctuation stripped; ' or ’ between letters/digits stays, normalized to '; combining marks after a letter/digit stay in the word, not normalized). Ties sorted alphabetically. */
+export function topWords(text, n = 3) {
+  if (!Number.isInteger(n) || n <= 0) return [];
+  if (typeof text !== "string") return [];
+  const words = text.toLowerCase().match(/[\p{L}\p{N}][\p{L}\p{N}\p{M}]*(?:['’][\p{L}\p{N}][\p{L}\p{N}\p{M}]*)*/gu) ?? [];
+  const counts = new Map();
+  for (const raw of words) {
+    const w = raw.replace(/’/g, "'");
+    counts.set(w, (counts.get(w) ?? 0) + 1);
+  }
+  return [...counts]
+    .map(([word, count]) => ({ word, count }))
+    .sort((a, b) => b.count - a.count || (a.word < b.word ? -1 : a.word > b.word ? 1 : 0))
+    .slice(0, n);
+}
+
+/** Truncate by code points to at most max chars, replacing the middle with "…" when cut (front keeps the odd extra char). Invalid input returns null. */
+export function truncateMiddle(s, max) {
+  if (typeof s !== "string") return null;
+  if (!Number.isInteger(max) || max < 0) return null;
+  const chars = Array.from(s);
+  if (chars.length <= max) return s;
+  if (max === 0) return "";
+  const head = Math.ceil((max - 1) / 2);
+  const tail = max - 1 - head;
+  return chars.slice(0, head).join("") + "…" + chars.slice(chars.length - tail).join("");
+}
+
+/** Repeat text n times. Non-strings or a bad count return null. */
+export function repeatText(s, n) {
+  if (typeof s !== "string" || !Number.isInteger(n) || n < 0) return null;
+  return s.repeat(n);
+}
