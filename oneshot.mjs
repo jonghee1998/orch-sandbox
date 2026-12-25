@@ -57,7 +57,7 @@ const cmds = {
       const full = C.reviewPrompt(plan, 1, `origin/${BASE}`), i = full.indexOf("## 셸 명령");
       if (i < 0) throw new Error("셸 명령 절을 못 찾음");
       fs.mkdirSync(".orch", { recursive: true }); fs.writeFileSync(".orch/request.md", [plan.goal, plan.context, st.task, ...st.done_when].join("\n\n"));
-      text = fs.readFileSync(new URL("./compare.txt", import.meta.url), "utf8").replaceAll("BASE", `origin/${BASE}`).replace("REQUEST", "`.orch/request.md`(부탁 글)").trim() + "\n\n" + full.slice(i);
+      text = fs.readFileSync(new URL(E.CMP || "./compare.txt", import.meta.url), "utf8").replaceAll("BASE", `origin/${BASE}`).replace("REQUEST", "`.orch/request.md`(부탁 글)").trim() + "\n\n" + full.slice(i);
     } else if (mode === "make") {
       text = [
         "너는 이 저장소의 개발자다. 아래 부탁을 이 대화 하나에서 끝까지 만든다. 끝나면 다른 AI가 완료 기준으로 독립 검수한다.",
