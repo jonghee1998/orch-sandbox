@@ -65,9 +65,14 @@ test("badge: 0은 표시", () => {
   assert.equal(badge("알림", 0), "알림 (0)");
 });
 
-test("badge: 99는 그대로, 100은 99+", () => {
+test("badge: 99는 그대로, 100부터 999까지도 숫자", () => {
   assert.equal(badge("알림", 99), "알림 (99)");
-  assert.equal(badge("알림", 100), "알림 (99+)");
+  assert.equal(badge("알림", 100), "알림 (100)");
+  assert.equal(badge("알림", 999), "알림 (999)");
+});
+
+test("badge: 1000은 999+", () => {
+  assert.equal(badge("알림", 1000), "알림 (999+)");
 });
 
 test("badge: label 앞뒤 공백을 지움", () => {

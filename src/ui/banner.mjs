@@ -8,12 +8,12 @@ export function banner(title, sub) {
   return s ? `[${t}] ${s}` : `[${t}]`;
 }
 
-/** 라벨 뒤에 개수를 붙인다. 99 초과는 '99+'. count가 0 이상 정수가 아니면 라벨만. */
+/** 라벨 뒤에 개수를 붙인다. 999 초과는 '999+'. count가 0 이상 정수가 아니면 라벨만. */
 export function badge(label, count) {
   const l = String(label ?? "").trim();
   if (!l) return "";
   if (!Number.isInteger(count) || count < 0) return l;
-  return `${l} (${count > 99 ? "99+" : count})`;
+  return `${l} (${count > 999 ? "999+" : count})`;
 }
 
 /**
