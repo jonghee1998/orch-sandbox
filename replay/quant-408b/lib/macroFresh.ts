@@ -81,6 +81,24 @@ export function judgeFresh(row: MacroFreshRow, today: string): MacroFresh {
   };
 }
 
+/** 화면 기준 설명 글 */
+export const MACRO_FRESH_NOTE =
+  `마지막 기준일이 평소 간격의 ${FRESH_GAP_MULT}배(최소 ${FRESH_MIN_LIMIT_DAYS}일)보다 오래됐거나, 최근 ${FRESH_WINDOW_DAYS}일 기록이 2개 미만이라 주기를 모르면 멈춤`;
+
+/** 화면 한 줄 요약. null = 읽지 못함 */
+export function macroSummary(list: MacroFresh[] | null): string {
+  if (list === null) return '지표 날짜 확인 못 함';
+  if (list.length === 0) return '지표 기록이 없어요.';
+  const k = list.filter((x) => x.stale).length;
+  return k === 0 ? `지표 ${list.length}개 모두 제때` : `지표 ${list.length}개 중 멈춤 ${k}개`;
+}
+
+/** 계열 둘째 줄(멈춤 글자는 화면이 붙인다) */
+export function macroLine(x: MacroFresh): string {
+  const head = x.lastRef !== null ? `마지막 ${x.lastRef} (${x.ageDays}일 전) · ${x.cadence}` : `마지막 기준일 모름 · ${x.cadence}`;
+  return x.limitDays !== null ? `${head} · 기준 ${x.limitDays}일` : head;
+}
+
 /** 멈춘 계열 먼저, 그 안에서 이름순. 행은 버리지 않는다(모르는 계열도 멈춤으로 남는다) */
 export function buildMacroFresh(rows: MacroFreshRow[], today: string): MacroFresh[] {
   return rows
