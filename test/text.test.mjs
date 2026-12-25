@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { wordCount, charCount, topWords, squashSpaces, truncateText, reverseText, countWords, sentenceCount, truncateMiddle, repeatText, indentLines } from "../src/text.mjs";
+import { wordCount, charCount, topWords, squashSpaces, truncateText, reverseText, countWords, sentenceCount, truncateMiddle, repeatText, indentLines, squeezeBlank, numberLines } from "../src/text.mjs";
 
 const table = (fn, rows) => {
   for (const [input, expected] of rows) assert.equal(fn(input), expected, JSON.stringify(input));
@@ -333,4 +333,51 @@ test("indentLines invalid input", () => {
     // a bad n is null even when there is nothing to indent
     assert.equal(indentLines("", n), null, String(n));
   }
+});
+
+test("squeezeBlank", () => {
+  table(squeezeBlank, [
+    // runs become one blank line, single ones and other lines stay
+    ["a\n\n\n\nb", "a\n\nb"],
+    ["a\n\nb\nc", "a\n\nb\nc"],
+    ["a\n\n\nb\n\n\nc", "a\n\nb\n\nc"],
+    ["  a  \n\n\n\tb ", "  a  \n\n\tb "],
+    // whitespace-only lines are blank and come out empty
+    ["a\n \n\t\n\u3000\nb", "a\n\nb"],
+    ["a\n  \nb", "a\n\nb"],
+    // blank lines at both ends go away, including the one after a final line end
+    ["\n \n  a\n\n \n", "  a"],
+    ["a\n", "a"],
+    // nothing but blank lines
+    ["", ""], ["  ", ""], ["\n \n\n", ""],
+    // CRLF and CR line ends are kept
+    ["\r\na\r\n\r\n \r\nb\r\nc\r\n", "a\r\n\r\nb\r\nc"],
+    ["a\r\r\rb", "a\r\rb"],
+    ["a\u2028\u2028\u2028b", "a\u2028\u2028b"],
+    // non-strings
+    [null, ""], [undefined, ""], [123, ""], [["a"], ""], [{}, ""],
+  ]);
+});
+
+test("numberLines", () => {
+  table((x) => numberLines(...x), [
+    [["a"], "1. a"],
+    [["a\nb"], "1. a\n2. b"],
+    // numbers are right-aligned when digit counts differ
+    [["a\nb", 9], " 9. a\n10. b"],
+    [["a\nb\nc", 98], " 98. a\n 99. b\n100. c"],
+    [["a\nb", 10], "10. a\n11. b"],
+    [["a\nb\nc", -1], "-1. a\n 0. b\n 1. c"],
+    // blank lines and the one after a final line end are numbered, indent is kept
+    [["a\n\n  b\n"], "1. a\n2. \n3.   b\n4. "],
+    [[" "], "1.  "],
+    // CRLF and CR line ends are kept
+    [["a\r\nb\rc"], "1. a\r\n2. b\r3. c"],
+    // huge starts do not repeat a number
+    [["a\nb", 2 ** 53], "9007199254740992. a\n9007199254740993. b"],
+    // a start that is not an integer is 1
+    ...[undefined, null, 1.5, NaN, Infinity, "5"].map((start) => [["a\nb", start], "1. a\n2. b"]),
+    // empty or non-string text
+    ...["", null, undefined, 123, ["a"], {}].map((s) => [[s, 5], ""]),
+  ]);
 });

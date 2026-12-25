@@ -97,3 +97,36 @@ export function indentLines(s, n) {
   if (typeof s !== "string" || !Number.isInteger(n) || n < 0) return null;
   return s.replace(/^(?=.)/gm, " ".repeat(n));
 }
+
+/** Split into [line, end, line, end, ..., line]; same line ends as indentLines. Text after a final line end is an empty line. */
+const splitLines = (text) => text.split(/(\r\n|[\n\r\u2028\u2029])/);
+
+/** Collapse runs of blank lines (empty or whitespace-only) to one empty line and drop them at both ends, along with the final line end. Other line ends are kept. Non-strings return "". */
+export function squeezeBlank(text) {
+  if (typeof text !== "string") return "";
+  const parts = splitLines(text);
+  let out = "";
+  let end = ""; // line end of the last kept line
+  let blank = ""; // line end of the first blank line since then
+  for (let i = 0; i < parts.length; i += 2) {
+    const lineEnd = parts[i + 1] ?? "";
+    if (parts[i].trim() === "") {
+      blank ||= lineEnd;
+      continue;
+    }
+    out += (out && end + blank) + parts[i];
+    end = lineEnd;
+    blank = "";
+  }
+  return out;
+}
+
+/** Put "number. " before every line (blank ones too), right-aligning the numbers; line ends are kept. A non-integer start counts as 1. Non-strings and "" return "". */
+export function numberLines(text, start = 1) {
+  if (typeof text !== "string" || text === "") return "";
+  const parts = splitLines(text);
+  const first = BigInt(Number.isInteger(start) ? start : 1); // BigInt: no repeated numbers past 2 ** 53
+  const last = first + BigInt((parts.length - 1) / 2);
+  const width = Math.max(String(first).length, String(last).length);
+  return parts.map((p, i) => (i % 2 ? p : `${String(first + BigInt(i / 2)).padStart(width)}. ${p}`)).join("");
+}
