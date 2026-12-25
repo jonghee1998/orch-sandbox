@@ -17,10 +17,10 @@ export function badge(label, count) {
 }
 
 /**
- * 진행 막대. pct는 0~100으로 자름. 숫자가 아니면 '확인하지 못했어요'. width가 1 이상 정수가 아니면 10.
+ * 진행 막대. pct는 0~100으로 자름. 숫자가 아니면 '확인하지 못했어요'. width를 안 주면 20칸, 준 값이 1 이상 정수가 아니면 10칸.
  * 100이 되기 전에는 막대를 적어도 한 칸 비우고(한 칸짜리 막대는 제외), 0과 100 사이의 숫자는 1~99%로 보인다.
  */
-export function progressBar(pct, width = 10, unit = "%") {
+export function progressBar(pct, width = 20, unit = "%") {
   if (typeof pct !== "number" || !Number.isFinite(pct)) return "확인하지 못했어요";
   const w = Number.isInteger(width) && width >= 1 ? width : 10;
   const p = Math.min(100, Math.max(0, pct));
