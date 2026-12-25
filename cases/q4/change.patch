@@ -1,0 +1,511 @@
+diff --git a/replay/quant-408a/app/data/page.tsx b/replay/quant-408a/app/data/page.tsx
+index ff765d5..6b41885 100644
+--- a/replay/quant-408a/app/data/page.tsx
++++ b/replay/quant-408a/app/data/page.tsx
+@@ -47,6 +47,25 @@ export default async function DataPage() {
+           ))}
+           {s.sources.length === 0 && <div className="sub" style={{ marginTop: 6 }}>최근 7일 수집 기록이 없어요.</div>}
+         </section>
++        <section className="card">
++          <h2>지표 최신 날짜</h2>
++          <div className="sub" style={{ marginTop: 2, lineHeight: 1.5 }}>
++            {s.macro === null ? '지표 날짜 확인 못 함'
++              : s.macro.length === 0 ? '지표 기록이 없어요.'
++              : (s.macro.some((m) => m.stale) ? `지표 ${s.macro.length}개 중 멈춤 ${s.macro.filter((m) => m.stale).length}개` : `지표 ${s.macro.length}개 모두 제때`)
++                + ' · 마지막 기준일이 평소 간격의 3배(최소 14일)보다 오래되면 멈춤'}
++          </div>
++          {s.macro?.map((m) => (
++            <div key={m.series} className="row" style={{ display: 'block' }}>
++              <div style={{ wordBreak: 'break-word' }}>
++                <span style={{ fontSize: 14 }}>{m.series}</span> <span className="sub">{sourceName(m.source)}</span>
++              </div>
++              <div className="sub" style={{ marginTop: 3, wordBreak: 'break-word' }}>
++                마지막 {m.lastRef} ({m.ageDays}일 전) · {m.cadence}{m.limitDays === null ? '' : ` · 기준 ${m.limitDays}일`}{m.stale && <> · <span className="b" style={{ color: 'var(--up)' }}>멈춤</span></>}
++              </div>
++            </div>
++          ))}
++        </section>
+       </>}
+     </main>
+   );
+diff --git a/replay/quant-408a/docs/DATA_SOURCES.md b/replay/quant-408a/docs/DATA_SOURCES.md
+index 595ed3b..c509288 100644
+--- a/replay/quant-408a/docs/DATA_SOURCES.md
++++ b/replay/quant-408a/docs/DATA_SOURCES.md
+@@ -80,6 +80,18 @@
+ 
+ **순이익 계정 이름(2026-12-02 고침)**: OpenDART 주요계정 API가 순이익을 '당기순이익(손실)' 같은 이름으로 줘 `dart.ACCOUNTS`가 못 맞췄다 — 2015~2026 R2 `kr/fund`와 DB `fundamentals`에 순이익이 없다. `dart.concept_of`로 고쳤다. **이미 받은 해는 다시 받아야 채워진다**(매주 작업은 최근 두 해만 새로 받는다). 순이익을 쓰는 새 실험은 그 전에 사람 확인 후 전부 다시 받기. 주문 없는 장부는 v1 규칙(순이익 없이)을 지켜 순이익 줄을 버린다(`ledger.record_due`가 자료를 읽을 때).
+ 
++## 지표 최신 날짜(멈춤 점검)
++
++데이터 상태 화면(/data)에 지표 계열마다 마지막 기준일·평소 간격·멈춤 여부가 글자로 나온다. 화면용 '들어왔나' 점검이지 신호 계산이 아니다.
++
++- 대상: DB `macro_series`의 전 계열(FRED·ECOS·구리).
++- 기준일(`ref_date`)만 본다. 값은 읽지 않고 화면·로그에 쓰지 않는다. 한 기준일에 발표일이 여러 개여도 한 번만 세고, 오늘(KST)보다 뒤 기준일은 뺀다(뒤 기준일만 있는 계열은 목록에 나오지 않는다).
++- 평소 간격: 창 400일(오늘에서 400일 전까지) 안에서 서로 다른 기준일을 차례로 놓았을 때 이웃 기준일 차이의 중앙값.
++- 멈춤: 오늘(KST) − 마지막 기준일 > max(14, 3 × 평소 간격)일(간격은 반올림), 또는 창 안 점이 2개 미만(주기 모름).
++- 1단계 연속 판정과는 따로다. 이 점검은 '수집 연속 판정'의 결과를 바꾸지 않는다.
++- 화면: /data 맨 아래 카드 '지표 최신 날짜'. 멈춘 계열이 먼저 나온다. 조회에 실패하면 '지표 날짜 확인 못 함', 계열이 없으면 '지표 기록이 없어요.'로 쓴다.
++- 코드 위치: `replay/quant-408a/lib/macroFresh.ts`(SQL 상수·판정), 실행은 `lib/status.ts`.
++
+ ## 공시 목록(filings)
+ 
+ - 출처: 한국 OpenDART `list.json`(corp_code 없이 한 번에 90일까지, 종류 A 정기·B 주요사항·I 거래소) · 미국 SEC EDGAR `submissions`(수집 대상 주식, 8-K·10-Q·10-K·6-K·20-F와 정정). 키 이름 `OPENDART_KEY`·`SEC_USER_AGENT`(값은 비밀값에만). 코드 `quant/ingest/filings.py`, 저장은 DB `filings` 표.
+diff --git a/replay/quant-408a/lib/macroFresh.ts b/replay/quant-408a/lib/macroFresh.ts
+new file mode 100644
+index 0000000..f557a96
+--- /dev/null
++++ b/replay/quant-408a/lib/macroFresh.ts
+@@ -0,0 +1,72 @@
++// 지표(macro_series) 계열별 최신 기준일·평소 간격·멈춤 판정(순수 계산). 오늘 날짜는 인자로 받는다 — 테스트에서 바로 불러온다.
++// 화면용 '들어왔나' 점검이지 신호 계산이 아니다. 기준일(ref_date)만 보고 수치·발표일은 읽지 않는다.
++// SQL 문장은 여기 한 곳에만 두고 lib/status.ts가 그대로 실행한다(tests/db/70_macro_fresh.test.sql의 복사본과 문장 전체 비교).
++
++/** 평소 간격을 재는 창(오늘에서 거꾸로 며칠 전까지) */
++export const FRESH_WINDOW_DAYS = 400;
++/** 멈춤 기준의 최소 일수(매일 계열이 연휴에 멈춤으로 보이지 않게) */
++export const FRESH_MIN_LIMIT_DAYS = 14;
++/** 평소 간격의 몇 배까지 기다리나 */
++export const FRESH_GAP_MULT = 3;
++
++/** DB 행. 숫자는 드라이버에 따라 글자로 올 수 있다 */
++export type MacroFreshRow = {
++  series: string; source: string; last_ref: string; points: string | number; gap: string | number | null;
++};
++export type MacroFresh = {
++  series: string; source: string; lastRef: string; ageDays: number;
++  /** 이웃 기준일 차이의 중앙값(일). null = 창 안 점이 2개 미만이라 모름 */
++  gapDays: number | null; limitDays: number | null; cadence: string; stale: boolean;
++};
++
++/**
++ * 계열마다 한 행: 가장 늦은 기준일(전체 기간)과 그 행의 source, 창 안 서로 다른 기준일 수, 이웃 간격의 중앙값. $1 = KST 오늘.
++ * 오늘보다 뒤 기준일은 모두 뺀다. 창 안에 점이 없는 오래 멈춘 계열도 points 0으로 남는다.
++ */
++export const MACRO_FRESH_SQL =
++  'with l as (select distinct on (series) series, source, ref_date from macro_series ' +
++  'where ref_date <= $1::date order by series, ref_date desc, source), ' +
++  'd as (select distinct series, ref_date from macro_series ' +
++  `where ref_date between $1::date - ${FRESH_WINDOW_DAYS} and $1::date), ` +
++  'g as (select series, ref_date - lag(ref_date) over (partition by series order by ref_date) as days from d), ' +
++  'w as (select series, count(*)::int as points, percentile_cont(0.5) within group (order by days) as gap from g group by series) ' +
++  'select l.series, l.source, l.ref_date::text as last_ref, coalesce(w.points, 0) as points, w.gap ' +
++  'from l left join w on w.series = l.series order by l.series';
++
++/** 'YYYY-MM-DD' → 1970-01-01부터의 일수(UTC 계산이라 시간대 영향 없음). 모양이 다르거나 없는 날짜면 NaN */
++function dayNumber(day: unknown): number {
++  if (typeof day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return NaN;
++  const [y, m, d] = day.split('-').map(Number);
++  const t = Date.UTC(y, m - 1, d);
++  return new Date(t).toISOString().slice(0, 10) === day ? t / 86_400_000 : NaN;
++}
++
++export function cadenceLabel(gap: number | null): string {
++  if (gap === null) return '주기 모름';
++  if (gap <= 3) return '매일';
++  if (gap <= 10) return '매주';
++  if (gap <= 45) return '매달';
++  return `약 ${Math.round(gap)}일마다`;
++}
++
++/** 멈춤 = 마지막 기준일이 max(최소 일수, 배수 × 평소 간격)보다 오래됨, 또는 간격을 모름. 못 읽은 숫자는 제때로 보지 않는다. */
++export function judgeFresh(row: MacroFreshRow, today: string): MacroFresh {
++  const ageDays = dayNumber(today) - dayNumber(row.last_ref);
++  const n = row.gap === null ? NaN : Number(row.gap);
++  const gapDays = Number.isFinite(n) && n > 0 ? n : null;
++  const limitDays = gapDays === null ? null : Math.max(FRESH_MIN_LIMIT_DAYS, FRESH_GAP_MULT * Math.round(gapDays));
++  // 나이가 NaN·음수(오늘보다 뒤)면 제때라고 말할 수 없다
++  const onTime = limitDays !== null && ageDays >= 0 && ageDays <= limitDays;
++  return {
++    series: row.series, source: row.source, lastRef: row.last_ref, ageDays,
++    gapDays, limitDays, cadence: cadenceLabel(gapDays), stale: !onTime,
++  };
++}
++
++/** 계열 목록: 멈춤 먼저, 그 안에서 series 오름차순. last_ref가 날짜가 아닌 행은 버린다. */
++export function buildMacroFresh(rows: MacroFreshRow[], today: string): MacroFresh[] {
++  return rows
++    .filter((r) => !Number.isNaN(dayNumber(r.last_ref)))
++    .map((r) => judgeFresh(r, today))
++    .sort((a, b) => Number(b.stale) - Number(a.stale) || (a.series < b.series ? -1 : a.series > b.series ? 1 : 0));
++}
+diff --git a/replay/quant-408a/lib/status.ts b/replay/quant-408a/lib/status.ts
+index df6c73d..45a7db0 100644
+--- a/replay/quant-408a/lib/status.ts
++++ b/replay/quant-408a/lib/status.ts
+@@ -4,13 +4,20 @@ import {
+   REQUIRED_SOURCES_SQL, STREAK_DAYS_SQL, buildSources, dayOk, judgePhase1, kstToday, statusCacheKey, streakWindow,
+   type Day, type Phase1, type RunRow, type SourceStatus,
+ } from './streak';
++import { MACRO_FRESH_SQL, buildMacroFresh, type MacroFresh, type MacroFreshRow } from './macroFresh';
+ 
+ export type { SourceStatus } from './streak';
+-export type DataStatus = { sources: SourceStatus[]; dbBytes: number | null; briefDate: string | null; aiAt: string | null; phase1: Phase1 | null };
++export type DataStatus = {
++  sources: SourceStatus[]; dbBytes: number | null; briefDate: string | null; aiAt: string | null; phase1: Phase1 | null;
++  /** 지표 계열별 최신 기준일(수치 없음). null = 확인 못 함, 빈 배열 = 기록 없음 */
++  macro: MacroFresh[] | null;
++};
+ 
+ const NAMES: Record<string, string> = {
+   tiingo: '미국 시세 (Tiingo)', fred: '미국 경제 지표 (FRED)', 'data.go.kr': '한국 시세·지수 (data.go.kr)',
+   google_news: '뉴스 (구글 뉴스)', finnhub: '미국 뉴스 (Finnhub)', sec: '미국 재무 (SEC)', naver: '한국 뉴스 (네이버)',
++  westmetall: '구리 (Westmetall)', opendart: '한국 재무 (OpenDART)', ecos: '한국 경제 지표 (한국은행 ECOS)',
++  opendart_filings: '한국 공시 목록 (OpenDART)', sec_filings: '미국 공시 목록 (SEC)',
+ };
+ export const sourceName = (s: string) => NAMES[s] ?? s;
+ 
+@@ -67,9 +74,16 @@ async function readStatus(today: string): Promise<DataStatus | null> {
+       const rows = (await sql.query(REQUIRED_SOURCES_SQL, [])) as { source: string }[];
+       required = rows.map((r) => r.source);
+     } catch (e) { console.error('getStatus: 필수 소스 조회 실패', e instanceof Error ? e.name : 'unknown'); required = null; }
++    // 지표 계열별 최신 기준일(멈춤 점검): 문장은 lib/macroFresh.ts 상수를 그대로 실행한다.
++    let macro: MacroFresh[] | null = null;
++    try {
++      const rows = (await sql.query(MACRO_FRESH_SQL, [today])) as MacroFreshRow[];
++      macro = buildMacroFresh(rows, today);
++      if (macro.length === 0 && rows.length > 0) macro = null; // 행은 있는데 하나도 못 읽었으면 '기록 없음'이 아니라 '확인 못 함'
++    } catch (e) { console.error('getStatus: 지표 날짜 조회 실패', e instanceof Error ? e.message : 'unknown'); macro = null; }
+     const sources = buildSources(runs, streakDays, today);
+     const phase1 = streakDays && required ? judgePhase1(required, streakDays, today) : null;
+-    return { sources, dbBytes, briefDate: brief?.d ?? null, aiAt: brief?.ai ?? null, phase1 };
++    return { sources, dbBytes, briefDate: brief?.d ?? null, aiAt: brief?.ai ?? null, phase1, macro };
+   } catch (e) {
+     console.error('getStatus: DB 읽기 실패', e instanceof Error ? e.name : 'unknown');
+     return null;
+diff --git a/replay/quant-408a/tests/db/70_macro_fresh.test.sql b/replay/quant-408a/tests/db/70_macro_fresh.test.sql
+new file mode 100644
+index 0000000..1f1479e
+--- /dev/null
++++ b/replay/quant-408a/tests/db/70_macro_fresh.test.sql
+@@ -0,0 +1,85 @@
++-- 지표 최신 날짜 조회(lib/macroFresh.ts MACRO_FRESH_SQL)가 계열마다 마지막 기준일·창 안 점 수·간격 중앙값을 맞게 내는지,
++-- 오늘 뒤 기준일을 빼고 같은 기준일의 여러 발표일을 한 번만 세는지. 아래 문장은 상수와 글자 그대로 같아야 한다
++-- ($1만 날짜로 바꿈, tests/macroFresh.test.mjs가 비교). 오늘 = 2031-06-30, 창 첫날 = 2030-05-26. 가짜 계열·의미 없는 0만 쓰고 끝에 지운다.
++insert into macro_series (series, ref_date, release_date, value, source)
++select 'FAKE_D', d::date, d::date + 1, 0, 'fake' from generate_series('2031-06-21'::date, '2031-06-30'::date, interval '1 day') as d;
++insert into macro_series (series, ref_date, release_date, value, source) values
++  -- 같은 기준일의 두 번째 발표
++  ('FAKE_D', '2031-06-24', '2031-06-28', 0, 'fake'),
++  ('FAKE_D', '2031-06-30', '2031-07-05', 0, 'fake'),
++  -- 7일 간격, 한 번만 21일 빈다(중앙값은 7, 평균이면 9.8). 옛 행은 source가 다르다
++  ('FAKE_W', '2031-05-05', '2031-05-06', 0, 'fake_old'),
++  ('FAKE_W', '2031-05-26', '2031-05-27', 0, 'fake'),
++  ('FAKE_W', '2031-06-02', '2031-06-03', 0, 'fake'),
++  ('FAKE_W', '2031-06-09', '2031-06-10', 0, 'fake'),
++  ('FAKE_W', '2031-06-16', '2031-06-17', 0, 'fake'),
++  ('FAKE_W', '2031-06-23', '2031-06-24', 0, 'fake'),
++  ('FAKE_M', '2031-01-01', '2031-02-15', 0, 'fake'),
++  ('FAKE_M', '2031-02-01', '2031-03-15', 0, 'fake'),
++  ('FAKE_M', '2031-03-01', '2031-04-15', 0, 'fake'),
++  ('FAKE_M', '2031-04-01', '2031-05-15', 0, 'fake'),
++  ('FAKE_M', '2031-05-01', '2031-06-15', 0, 'fake'),
++  ('FAKE_M', '2031-06-01', '2031-07-15', 0, 'fake'),
++  -- 점 1개(발표는 두 번)
++  ('FAKE_ONE', '2031-06-10', '2031-06-11', 0, 'fake'),
++  ('FAKE_ONE', '2031-06-10', '2031-06-20', 0, 'fake'),
++  -- 오늘 뒤 기준일
++  ('FAKE_FUT', '2031-06-28', '2031-06-29', 0, 'fake'),
++  ('FAKE_FUT', '2031-06-29', '2031-06-30', 0, 'fake'),
++  ('FAKE_FUT', '2031-07-01', '2031-07-02', 0, 'fake_future'),
++  ('FAKE_FUT', '2032-01-01', '2032-01-02', 0, 'fake_future'),
++  ('FAKE_FUTONLY', '2031-07-01', '2031-07-02', 0, 'fake_future'),
++  -- 창 경계: 401일 전은 밖, 400일 전은 안
++  ('FAKE_EDGE', '2030-05-25', '2030-05-26', 0, 'fake'),
++  ('FAKE_EDGE', '2030-05-26', '2030-05-27', 0, 'fake'),
++  -- 오래 멈춰 창 안에 점이 없는 계열
++  ('FAKE_OLD', '2030-01-01', '2030-01-02', 0, 'fake'),
++  ('FAKE_OLD', '2030-01-02', '2030-01-03', 0, 'fake');
++
++create temp table t70_fresh as
++with l as (select distinct on (series) series, source, ref_date from macro_series
++  where ref_date <= '2031-06-30'::date order by series, ref_date desc, source),
++  d as (select distinct series, ref_date from macro_series
++  where ref_date between '2031-06-30'::date - 400 and '2031-06-30'::date),
++  g as (select series, ref_date - lag(ref_date) over (partition by series order by ref_date) as days from d),
++  w as (select series, count(*)::int as points, percentile_cont(0.5) within group (order by days) as gap from g group by series)
++  select l.series, l.source, l.ref_date::text as last_ref, coalesce(w.points, 0) as points, w.gap
++  from l left join w on w.series = l.series order by l.series;
++
++do $$
++declare
++  bad text;
++begin
++  -- 계열마다 한 행씩, 기대한 값 그대로(없는 행·다른 행 모두 잡는다)
++  select string_agg(coalesce(e.series, a.series), ', ') into bad
++  from (values
++    ('FAKE_D', 'fake', '2031-06-30', 10, 1::double precision),
++    ('FAKE_W', 'fake', '2031-06-23', 6, 7),
++    ('FAKE_M', 'fake', '2031-06-01', 6, 31),
++    ('FAKE_ONE', 'fake', '2031-06-10', 1, null),
++    ('FAKE_FUT', 'fake', '2031-06-29', 2, 1),
++    ('FAKE_EDGE', 'fake', '2030-05-26', 1, null),
++    ('FAKE_OLD', 'fake', '2030-01-02', 0, null)
++  ) as e(series, source, last_ref, points, gap)
++  full join (select * from t70_fresh where series like 'FAKE\_%') a on a.series = e.series
++  where (e.series, e.source, e.last_ref, e.points, e.gap) is distinct from (a.series, a.source, a.last_ref, a.points, a.gap);
++  if bad is not null then
++    raise exception '계열별 결과(source·last_ref·points·gap)가 기대와 다르다: %', bad;
++  end if;
++  if (select points from t70_fresh where series = 'FAKE_D') is distinct from 10 then
++    raise exception '같은 기준일의 여러 발표일은 한 번만 세야 한다';
++  end if;
++  if exists (select 1 from t70_fresh where series like 'FAKE\_%' and last_ref > '2031-06-30') then
++    raise exception '오늘 뒤 기준일이 결과에 들어갔다';
++  end if;
++  if exists (select 1 from t70_fresh where series = 'FAKE_FUTONLY') then
++    raise exception '오늘 뒤 기준일만 있는 계열은 나오면 안 된다';
++  end if;
++  if (select count(*) from t70_fresh where series like 'FAKE\_%') <> 7 then
++    raise exception '계열마다 한 행이어야 한다';
++  end if;
++end $$;
++
++drop table t70_fresh;
++delete from macro_series where series in
++  ('FAKE_D', 'FAKE_W', 'FAKE_M', 'FAKE_ONE', 'FAKE_FUT', 'FAKE_FUTONLY', 'FAKE_EDGE', 'FAKE_OLD');
+diff --git a/replay/quant-408a/tests/docs-sync.test.mjs b/replay/quant-408a/tests/docs-sync.test.mjs
+index d6c3dcd..030a770 100644
+--- a/replay/quant-408a/tests/docs-sync.test.mjs
++++ b/replay/quant-408a/tests/docs-sync.test.mjs
+@@ -356,3 +356,20 @@ test('수집 연속 판정 문서·화면이 lib/streak.ts 상수와 맞다', as
+   const page = read('app/data/page.tsx');
+   for (const w of ['streakLabel(', '1단계 2주 연속', '미달(완료 기록 없음)', '최근 7일 수집 기록이 없어요.']) assert.ok(page.includes(w), w);
+ });
++
++test('지표 최신 날짜 문서가 lib/macroFresh.ts 상수·화면과 맞다', async () => {
++  const { FRESH_WINDOW_DAYS, FRESH_MIN_LIMIT_DAYS, FRESH_GAP_MULT } = await import('../lib/macroFresh.ts');
++  const doc = read('docs/DATA_SOURCES.md');
++  const heads = [...doc.matchAll(/^## .*$/gm)];
++  const i = heads.findIndex((h) => h[0] === '## 지표 최신 날짜(멈춤 점검)');
++  assert.ok(i > 0, '절이 있어야 한다');
++  assert.equal(heads[i - 1][0], '## 수집 연속 판정(1단계 완료 조건)');
++  const sec = doc.slice(heads[i].index, heads[i + 1]?.index);
++  const win = sec.match(/창 (\d+)일/);
++  const limit = sec.match(/max\((\d+), (\d+) × 평소 간격\)/);
++  assert.ok(win && limit, '창·멈춤 기준 문장이 있어야 한다');
++  assert.deepEqual([win[1], limit[1], limit[2]].map(Number), [FRESH_WINDOW_DAYS, FRESH_MIN_LIMIT_DAYS, FRESH_GAP_MULT]);
++  for (const w of ['400', '14', '3 ×', 'replay/quant-408a/lib/macroFresh.ts', '화면: /data 맨 아래 카드']) assert.ok(sec.includes(w), w);
++  const page = read('app/data/page.tsx');
++  for (const w of ['지표 최신 날짜', '지표 날짜 확인 못 함', '지표 기록이 없어요.']) assert.ok(sec.includes(w) && page.includes(w), w);
++});
+diff --git a/replay/quant-408a/tests/macroFresh.test.mjs b/replay/quant-408a/tests/macroFresh.test.mjs
+new file mode 100644
+index 0000000..5b6bb16
+--- /dev/null
++++ b/replay/quant-408a/tests/macroFresh.test.mjs
+@@ -0,0 +1,172 @@
++// 지표 최신 날짜·멈춤 판정(lib/macroFresh.ts)과 lib/status.ts 연결. 가짜 계열과 고정 날짜만 쓴다(인터넷·DB 없음).
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import * as nodeModule from 'node:module';
++import { readFileSync } from 'node:fs';
++import { fileURLToPath } from 'node:url';
++import {
++  FRESH_WINDOW_DAYS, FRESH_MIN_LIMIT_DAYS, FRESH_GAP_MULT, MACRO_FRESH_SQL, cadenceLabel, judgeFresh, buildMacroFresh,
++} from '../lib/macroFresh.ts';
++import { addDays, sqlWithDates } from '../lib/streak.ts';
++
++const TODAY = '2031-06-30';
++const read = (p) => readFileSync(fileURLToPath(new URL(p, import.meta.url)), 'utf8');
++const squash = (s) => s.replace(/\s+/g, ' ').trim();
++const row = (gap, last_ref, series = 'FAKE_A') => ({ series, source: 'fake', last_ref, points: 5, gap });
++/** 나이가 age일인 행의 판정 */
++const at = (gap, age) => judgeFresh(row(gap, addDays(TODAY, -age)), TODAY);
++
++test('상수: 창 400일, 최소 14일, 3배', () => {
++  assert.equal(FRESH_WINDOW_DAYS, 400);
++  assert.equal(FRESH_MIN_LIMIT_DAYS, 14);
++  assert.equal(FRESH_GAP_MULT, 3);
++});
++
++test('cadenceLabel 경계', () => {
++  const want = [[null, '주기 모름'], [1, '매일'], [3, '매일'], [3.5, '매주'], [10, '매주'], [10.5, '매달'], [45, '매달'], [46, '약 46일마다'], [91.5, '약 92일마다']];
++  for (const [gap, label] of want) assert.equal(cadenceLabel(gap), label, String(gap));
++});
++
++test('judgeFresh: 기준을 넘는 날부터 멈춤', () => {
++  for (const [gap, limit] of [[1, 14], [7, 21], [30, 90]]) {
++    const ok = at(gap, limit);
++    assert.deepEqual([ok.ageDays, ok.limitDays, ok.stale], [limit, limit, false], `gap ${gap}`);
++    const late = at(gap, limit + 1);
++    assert.deepEqual([late.ageDays, late.limitDays, late.stale], [limit + 1, limit, true], `gap ${gap}`);
++  }
++  assert.equal(at(1, 0).stale, false);
++  assert.equal(at(4.5, 1).limitDays, 15); // 3 × round(4.5)
++  assert.equal(at(4.4, 1).limitDays, 14); // 3 × 4 = 12 → 최소 14
++});
++
++test('judgeFresh: 간격을 모르면 오늘 들어왔어도 멈춤', () => {
++  assert.deepEqual(at(null, 0), {
++    series: 'FAKE_A', source: 'fake', lastRef: TODAY, ageDays: 0, gapDays: null, limitDays: null, cadence: '주기 모름', stale: true,
++  });
++});
++
++test('judgeFresh: DB가 숫자를 글자로 줘도 같다, 못 읽은 간격은 모름', () => {
++  assert.deepEqual(at('7', 21), at(7, 21));
++  for (const bad of ['', 'x', 'NaN', undefined, 0, -1, Infinity]) {
++    const m = at(bad, 0);
++    assert.deepEqual([m.gapDays, m.limitDays, m.cadence, m.stale], [null, null, '주기 모름', true], String(bad));
++  }
++});
++
++test('judgeFresh: 오늘 뒤 기준일은 제때로 보지 않는다', () => {
++  assert.equal(judgeFresh(row(1, '2031-07-01'), TODAY).stale, true);
++});
++
++test('judgeFresh: 월 경계·윤년 나이', () => {
++  const age = (last, today) => judgeFresh(row(1, last), today).ageDays;
++  assert.equal(age('2032-02-29', '2032-03-01'), 1);
++  assert.equal(age('2032-02-28', '2032-03-01'), 2);
++  assert.equal(age('2031-02-28', '2031-03-01'), 1);
++  assert.equal(age('2031-12-31', '2032-01-01'), 1);
++  assert.equal(age('2032-01-01', '2033-01-01'), 366);
++});
++
++test('buildMacroFresh: 멈춤 먼저, 그 안에서 series 순. 입력은 그대로', () => {
++  const rows = [
++    row(1, TODAY, 'FAKE_B'), row(null, TODAY, 'FAKE_Z'), row(1, TODAY, 'FAKE_A'), row(1, '2031-01-01', 'FAKE_C'),
++  ];
++  const before = structuredClone(rows);
++  const out = buildMacroFresh(rows, TODAY);
++  assert.deepEqual(out.map((m) => [m.series, m.stale]), [['FAKE_C', true], ['FAKE_Z', true], ['FAKE_A', false], ['FAKE_B', false]]);
++  assert.deepEqual(rows, before);
++  assert.deepEqual(buildMacroFresh([], TODAY), []);
++  // 수치 필드가 없다(DB 행에 섞여 와도 넘기지 않는다)
++  const [m] = buildMacroFresh([{ ...row(1, TODAY), value: 0 }], TODAY);
++  assert.deepEqual(Object.keys(m).sort(), ['ageDays', 'cadence', 'gapDays', 'lastRef', 'limitDays', 'series', 'source', 'stale']);
++});
++
++test('buildMacroFresh: last_ref가 날짜가 아니면 버린다', () => {
++  const bad = [null, undefined, '', '2031-6-3', '2031/06/30', '2031-06-30T00:00:00Z', '2031-02-30', '-infinity', new Date(0)];
++  const out = buildMacroFresh([...bad.map((d, i) => row(1, d, `FAKE_BAD${i}`)), row(1, TODAY, 'FAKE_OK')], TODAY);
++  assert.deepEqual(out.map((m) => m.series), ['FAKE_OK']);
++});
++
++test('MACRO_FRESH_SQL: 수치·발표일·현재 시각을 읽지 않고 창 상수를 쓴다', () => {
++  for (const bad of ['value', 'release_date', 'now()', 'current_date', '$2']) assert.ok(!MACRO_FRESH_SQL.toLowerCase().includes(bad), bad);
++  assert.ok(MACRO_FRESH_SQL.includes(`$1::date - ${FRESH_WINDOW_DAYS} and $1::date`));
++  assert.ok(MACRO_FRESH_SQL.endsWith('order by l.series'));
++});
++
++test('SQL 한 벌: tests/db/70_macro_fresh 복사본이 상수 문장 전체와 같다', () => {
++  const q = sqlWithDates(MACRO_FRESH_SQL, TODAY, '');
++  assert.ok(q.length > 300 && !q.includes('$'));
++  assert.ok(squash(read('./db/70_macro_fresh.test.sql')).includes(`create temp table t70_fresh as ${q};`), 'MACRO_FRESH_SQL 복사본이 다르다');
++});
++
++test('lib/macroFresh.ts: 순수 모듈', () => {
++  const src = read('../lib/macroFresh.ts');
++  for (const bad of ['server-only', 'process.env', 'Date.now']) assert.ok(!src.includes(bad), bad);
++  assert.ok(!/\bimport\b/.test(src));
++});
++
++test('lib/status.ts: 상수를 그대로 실행하고 새 소스 이름이 있다', () => {
++  const src = read('../lib/status.ts');
++  assert.ok(src.includes('sql.query(MACRO_FRESH_SQL, [today])'));
++  assert.ok(!src.slice(src.indexOf('async function readStatus')).includes('Date.now'));
++  const names = src.slice(src.indexOf('const NAMES'), src.indexOf('export const sourceName'));
++  for (const w of [
++    "westmetall: '구리 (Westmetall)'", "opendart: '한국 재무 (OpenDART)'", "ecos: '한국 경제 지표 (한국은행 ECOS)'",
++    "opendart_filings: '한국 공시 목록 (OpenDART)'", "sec_filings: '미국 공시 목록 (SEC)'",
++    "fred: '미국 경제 지표 (FRED)'", "sec: '미국 재무 (SEC)'",
++  ]) assert.ok(names.includes(w), w);
++});
++
++// lib/status.ts를 가짜 DB로 실제로 돌린다: 패키지 두 개만 가짜로 바꾸고 확장자 없는 상대 경로는 .ts로 찾는다.
++test('getStatus: 지표 조회 성공·빈 결과·실패·못 읽은 행', { skip: !nodeModule.registerHooks && 'module.registerHooks 없는 Node' }, async (t) => {
++  const js = (code) => ({ url: 'data:text/javascript,' + encodeURIComponent(code), shortCircuit: true });
++  const hooks = nodeModule.registerHooks({
++    resolve(spec, ctx, next) {
++      if (spec === 'server-only') return js('');
++      if (spec === '@neondatabase/serverless') return js('export const neon = () => globalThis.__fakeMacroSql;');
++      return next(/^\.\/\w+$/.test(spec) && ctx.parentURL?.includes('/lib/') ? `${spec}.ts` : spec, ctx);
++    },
++  });
++  const oldUrl = process.env.DATABASE_URL;
++  process.env.DATABASE_URL = 'FAKE_URL';
++  const logs = [];
++  t.mock.method(console, 'error', (...a) => logs.push(a));
++  t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2031, 5, 29, 15, 0, 10) }); // KST 2031-06-30 00:00:10
++  t.after(() => {
++    hooks.deregister();
++    delete globalThis.__fakeMacroSql;
++    if (oldUrl === undefined) delete process.env.DATABASE_URL; else process.env.DATABASE_URL = oldUrl;
++  });
++  const { getStatus } = await import('../lib/status.ts');
++  const { memoClear } = await import('../lib/memo.ts');
++
++  const calls = [];
++  const load = async (macroReply) => {
++    memoClear(); logs.length = 0; calls.length = 0;
++    const run = { source: 'FAKE_SRC', day: '2031-06-30', ok: true, jobs: 1, failed: 0, n: '1', at: '06/30 09:00', err: null, warned: 0, warn: null };
++    globalThis.__fakeMacroSql = Object.assign(async (parts) => (parts.join('').includes('from ingest_runs') ? [run] : []), {
++      query: async (q, args) => {
++        if (q !== MACRO_FRESH_SQL) return q.startsWith('select distinct source') ? [{ source: 'FAKE_SRC' }] : [];
++        calls.push(args);
++        return macroReply(args[0]);
++      },
++    });
++    return getStatus();
++  };
++
++  const good = await load((today) => [row(1, today, 'FAKE_B'), row(null, today, 'FAKE_C')]);
++  assert.deepEqual(good.macro.map((m) => [m.series, m.stale, m.ageDays]), [['FAKE_C', true, 0], ['FAKE_B', false, 0]]);
++  assert.deepEqual(calls, [[TODAY]]); // $1 = KST 오늘(UTC 날짜가 아님)
++
++  assert.deepEqual((await load(() => [])).macro, []);
++
++  const failed = await load(() => { throw new TypeError('FAKE_SECRET_TEXT'); });
++  assert.equal(failed.macro, null);
++  assert.deepEqual(logs, [['getStatus: 지표 날짜 조회 실패', 'FAKE_SECRET_TEXT']]);
++  // 나머지는 성공 때와 같다
++  assert.equal(failed.sources.length, 1);
++  assert.deepEqual({ ...failed, macro: null }, { ...good, macro: null });
++  assert.equal(failed.phase1.required, 1);
++
++  // 행은 있는데 하나도 못 읽으면 '기록 없음'이 아니라 '확인 못 함'
++  assert.equal((await load(() => [row(1, 'x')])).macro, null);
++});
+diff --git a/replay/quant-408a/tests/macroFreshPage.test.mjs b/replay/quant-408a/tests/macroFreshPage.test.mjs
+new file mode 100644
+index 0000000..7568804
+--- /dev/null
++++ b/replay/quant-408a/tests/macroFreshPage.test.mjs
+@@ -0,0 +1,36 @@
++// 데이터 상태 화면(app/data/page.tsx)의 '지표 최신 날짜' 카드: 문구·값 없음·기존 디자인만. 파일은 읽기만 한다.
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { readFileSync } from 'node:fs';
++import { FRESH_GAP_MULT, FRESH_MIN_LIMIT_DAYS } from '../lib/macroFresh.ts';
++
++const page = readFileSync(new URL('../app/data/page.tsx', import.meta.url), 'utf8');
++const start = page.indexOf('<h2>지표 최신 날짜</h2>');
++const card = page.slice(page.lastIndexOf('<section', start), page.indexOf('</section>', start));
++
++test('지표 카드: 소스 카드 아래에 있고 세 상태(확인 못 함·없음·요약)를 가른다', () => {
++  assert.ok(start > page.indexOf('소스별 최근 7일') && page.indexOf('소스별 최근 7일') > 0);
++  assert.ok(card.startsWith('<section className="card">'));
++  for (const w of [
++    "s.macro === null ? '지표 날짜 확인 못 함'", "s.macro.length === 0 ? '지표 기록이 없어요.'",
++    '지표 ${s.macro.length}개 중 멈춤 ${s.macro.filter((m) => m.stale).length}개', '지표 ${s.macro.length}개 모두 제때',
++    `마지막 기준일이 평소 간격의 ${FRESH_GAP_MULT}배(최소 ${FRESH_MIN_LIMIT_DAYS}일)보다 오래되면 멈춤`,
++  ]) assert.ok(card.includes(w), w);
++});
++
++test('지표 카드: 계열 줄에 이름·소스·날짜·주기·기준, 멈춤은 글자로', () => {
++  for (const w of ['{m.series}', '{sourceName(m.source)}', '마지막 {m.lastRef} ({m.ageDays}일 전) · {m.cadence}', '` · 기준 ${m.limitDays}일`']) assert.ok(card.includes(w), w);
++  assert.match(card, /m\.stale && .*var\(--up\).*>멈춤<\/span>/);
++  assert.ok(card.includes('className="row" style={{ display: \'block\' }}') && card.includes('wordBreak'));
++});
++
++test('화면에 값이 없고 새 클래스·색을 쓰지 않는다', () => {
++  assert.ok(!page.includes('.value'));
++  for (const [, c] of card.matchAll(/className="([^"]*)"/g)) assert.ok(['card', 'row', 'sub', 'b'].includes(c), c);
++  for (const [, v] of card.matchAll(/var\((--[\w-]+)\)/g)) assert.ok(['--edge', '--up'].includes(v), v);
++  assert.ok(!/#[0-9a-f]{3,8}\b|rgba?\(/i.test(card));
++});
++
++test('기존 문구가 그대로 있다', () => {
++  for (const w of ['최근 7일 수집 기록이 없어요.', '확인할 것: {x.lastError}', '점검: {x.lastWarning}', 'streakLabel(']) assert.ok(page.includes(w), w);
++});

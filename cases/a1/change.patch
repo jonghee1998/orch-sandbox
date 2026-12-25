@@ -1,0 +1,51 @@
+diff --git a/src/strings.mjs b/src/strings.mjs
+index bf21a99..6c63e90 100644
+--- a/src/strings.mjs
++++ b/src/strings.mjs
+@@ -28,6 +28,7 @@ export function initials(text) {
+   if (trimmed === '') return '';
+   return trimmed
+     .split(/\s+/)
++    .slice(0, 2)
+     .map((word) => [...word][0].replace(/[a-z]/, (c) => c.toUpperCase()))
+     .join('');
+ }
+diff --git a/test/strings.test.mjs b/test/strings.test.mjs
+index f667075..94fed10 100644
+--- a/test/strings.test.mjs
++++ b/test/strings.test.mjs
+@@ -18,20 +18,20 @@ test('initials empty and whitespace-only', () => {
+ 
+ test('initials handles single word and consecutive whitespace', () => {
+   assert.equal(initials('Hello'), 'H');
+-  assert.equal(initials('  Ab   Cd \t Ef\n'), 'ACE');
++  assert.equal(initials('  Ab   Cd \t Ef\n'), 'AC');
+ });
+ 
+ test('initials uppercases ASCII lowercase', () => {
+-  assert.equal(initials('john ronald reuel'), 'JRR');
++  assert.equal(initials('john ronald reuel'), 'JR');
+   assert.equal(initials('Ann bob'), 'AB');
+ });
+ 
+ test('initials uses code points for emoji', () => {
+-  assert.equal(initials('😀 smile 🎉party'), '😀S🎉');
++  assert.equal(initials('😀 smile 🎉party'), '😀S');
+ });
+ 
+ test('initials handles Korean words', () => {
+-  assert.equal(initials('안녕 하세요  세계'), '안하세');
++  assert.equal(initials('안녕 하세요  세계'), '안하');
+ });
+ 
+ test('initials is stateless across repeated calls', () => {
+@@ -272,3 +272,9 @@ test('padCenter falls back to space for invalid ch', () => {
+   assert.equal(padCenter('a', 3, null), ' a ');
+   assert.equal(padCenter('a', 3, 5), ' a ');
+ });
++
++test('initials: at most two letters', () => {
++  assert.equal(initials('martin luther king'), 'ML');
++  assert.equal(initials('ada lovelace'), 'AL');
++  assert.equal(initials('plato'), 'P');
++});

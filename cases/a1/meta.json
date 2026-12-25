@@ -1,0 +1,1 @@
+{"base": "e06d74b2d8580c343418133500c262daa88225b6", "cmd": "node --test test/strings.test.mjs"}

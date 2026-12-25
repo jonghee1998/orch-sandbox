@@ -1,0 +1,33 @@
+diff --git a/src/text.mjs b/src/text.mjs
+index b97efab..9e25675 100644
+--- a/src/text.mjs
++++ b/src/text.mjs
+@@ -62,7 +62,8 @@ export function sentenceCount(s) {
+ export function topWords(text, n = 3) {
+   if (!Number.isInteger(n) || n <= 0) return [];
+   if (typeof text !== "string") return [];
+-  const words = text.toLowerCase().match(/[\p{L}\p{N}][\p{L}\p{N}\p{M}]*(?:['’][\p{L}\p{N}][\p{L}\p{N}\p{M}]*)*/gu) ?? [];
++  const words = (text.toLowerCase().match(/[\p{L}\p{N}][\p{L}\p{N}\p{M}]*(?:['’][\p{L}\p{N}][\p{L}\p{N}\p{M}]*)*/gu) ?? [])
++    .filter((w) => /\p{L}/u.test(w));
+   const counts = new Map();
+   for (const raw of words) {
+     const w = raw.replace(/’/g, "'");
+diff --git a/test/text.test.mjs b/test/text.test.mjs
+index 2a8ad90..6de4824 100644
+--- a/test/text.test.mjs
++++ b/test/text.test.mjs
+@@ -240,7 +240,13 @@ test("topWords combining marks", () => {
+   assert.deepEqual(topWords("\u2764\ufe0f a"), [{ word: "a", count: 1 }]);
+   assert.deepEqual(topWords("a'\u0301b"), [{ word: "a", count: 1 }, { word: "b", count: 1 }]);
+   // no exception for emoji marks (Mn U+FE0F, Me U+20E3) after a digit
+-  assert.deepEqual(topWords("1\ufe0f\u20e3"), [{ word: "1\ufe0f\u20e3", count: 1 }]);
++  assert.deepEqual(topWords("1\ufe0f\u20e3"), []);
+   // no normalization: composed and decomposed forms stay different words
+   assert.deepEqual(topWords("\u00e9 e\u0301"), [{ word: "e\u0301", count: 1 }, { word: "\u00e9", count: 1 }]);
+ });
++
++test("topWords skips words that are only numbers", () => {
++  assert.deepEqual(topWords("2026 2026 plan"), [{ word: "plan", count: 1 }]);
++  assert.deepEqual(topWords("b2b 2026년"), [{ word: "2026년", count: 1 }, { word: "b2b", count: 1 }]);
++  assert.deepEqual(topWords("1 2 3"), []);
++});

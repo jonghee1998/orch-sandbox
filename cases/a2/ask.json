@@ -1,0 +1,23 @@
+{
+ "plain": "많이 쓴 단어에서 숫자 빼기",
+ "goal": "topWords가 숫자뿐인 것은 세지 않게 한다.",
+ "context": "사람이 짧게 부탁한 일이라 자세한 계획은 없다. 세부는 만드는 AI가 정한다.",
+ "steps": [
+  {
+   "id": 1,
+   "title": "많이 쓴 단어에서 숫자 빼기",
+   "task": "src/text.mjs의 topWords 결과에 2026이나 1 같은 숫자가 자꾸 올라와. 숫자는 빼고 단어만 세 줘.",
+   "done_when": [
+    "숫자는 결과에 나오지 않고 테스트가 지킨다",
+    "다른 단어 세기는 그대로다",
+    "npm test 통과"
+   ],
+   "stop_if": [],
+   "paths": [
+    "src/text.mjs",
+    "test/text.test.mjs"
+   ],
+   "needs": []
+  }
+ ]
+}

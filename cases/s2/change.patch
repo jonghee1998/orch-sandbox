@@ -1,0 +1,134 @@
+diff --git a/README.md b/README.md
+index c759880..1e5466c 100644
+--- a/README.md
++++ b/README.md
+@@ -81,6 +81,15 @@ Codex 판정은 `chatgpt-codex-connector[bot]`(id 199175422, type Bot)가 쓴 
+ | `src/auth/password.mjs` | `passwordStrength` |
+ | `src/duration.mjs` | `parseDuration`·`parseHms` |
+ 
++`slugify(text)`는 제목을 주소용 글자로 바꿉니다. 모든 언어의 글자와 숫자를 남기고, 나머지(공백·문장 부호·기호·이모지)는 이어진 만큼 `-` 하나로 바꿉니다. 앞뒤 `-`는 없애고 대문자는 소문자로 바꿉니다.
++
++- `'Hello, World 2026!'` → `'hello-world-2026'`, `'한글 제목'` → `'한글-제목'`
++- `'日本語の タイトル'` → `'日本語の-タイトル'`, `'café'` → `'café'`, `'Привет, Мир!'` → `'привет-мир'`
++- `'I ❤️ NY'` → `'i-ny'`, `'!!!'` → `''`. 문자열이 아니거나 남길 글자가 없으면 빈 글자를 돌려줍니다.
++- 글자에 붙는 부호(악센트)도 남깁니다. `ㅋㅋ` 같은 낱자, `²`·`½`·`①`·`Ⅳ` 같은 숫자 문자도 남깁니다.
++- 글자 모양만 바꾸는 보이지 않는 문자(ZWJ, 이체자 선택자)는 `-`로 바꾸지 않고 지웁니다.
++- 지원하지 않는 것: 로마자로 바꾸기(`日本` → `nihon`), 악센트 떼기(`é` → `e`), 전각 글자를 반각으로 바꾸기(`Ａ` → `a`), 띄어쓰기 없는 글의 단어 나누기, 언어별 소문자 규칙(터키어 `I` → `ı`), 길이 제한, 겹치는 결과 구분, 퍼센트 인코딩(ASCII만 되는 곳에 쓸 때는 `encodeURIComponent`를 따로 씁니다).
++
+ `parseDuration(text)`는 시간 길이 글을 분 단위 정수로 바꾸고, 알아볼 수 없으면 `null`을 돌려줍니다.
+ 
+ - `'1시간 30분'` → `90`, `'90분'` → `90`, `'1h30m'` → `90`, `'90'` → `90`
+diff --git a/src/strings.mjs b/src/strings.mjs
+index ec6476d..7269a04 100644
+--- a/src/strings.mjs
++++ b/src/strings.mjs
+@@ -32,11 +32,17 @@ export function initials(text) {
+     .join('');
+ }
+ 
++// 모양만 바꾸는 보이지 않는 문자(이체자 선택자, ZWJ). '-'로 바꾸면 한 단어가 갈라지므로 지운다.
++const SLUG_INVISIBLE = /[\p{Variation_Selector}\u{200D}]/gu;
++
++// 글자·숫자가 이어진 덩어리.
++// 유니코드가 글자로 분류해도 보이지 않는 채움 문자(U+3164)와 그림 문자(ℹ)는 뺀다.
++const SLUG_WORD =
++  /[[\p{L}\p{N}]--[\p{Default_Ignorable_Code_Point}\p{Extended_Pictographic}]][[\p{L}\p{N}]--[\p{Default_Ignorable_Code_Point}\p{Extended_Pictographic}]]*/gv;
++
+ export function slugify(text) {
+   if (typeof text !== 'string') return '';
+-  return text
+-    .normalize('NFC')
+-    .toLowerCase()
+-    .replace(/[^a-z0-9가-힣]+/g, '-')
+-    .replace(/^-+|-+$/g, '');
++  // 소문자로 바꾼 뒤에야 한 글자로 합쳐지는 것(J̌ → ǰ)이 있어 NFC는 마지막에 한다.
++  const cleaned = text.replace(SLUG_INVISIBLE, '').toLowerCase().normalize('NFC');
++  return (cleaned.match(SLUG_WORD) ?? []).join('-');
+ }
+diff --git a/test/strings.test.mjs b/test/strings.test.mjs
+index e480ce3..7477bf5 100644
+--- a/test/strings.test.mjs
++++ b/test/strings.test.mjs
+@@ -132,9 +132,9 @@ test('slugify keeps Korean: mixed', () => {
+   assert.equal(slugify('2026년 Hello, 세계!'), '2026년-hello-세계');
+ });
+ 
+-test('slugify keeps Korean: symbols only and lone jamo give empty', () => {
++test('slugify keeps Korean: symbols only give empty, lone jamo kept', () => {
+   assert.equal(slugify('!!!'), '');
+-  assert.equal(slugify('ㅋㅋ'), '');
++  assert.equal(slugify('ㅋㅋ'), 'ㅋㅋ');
+   assert.equal(slugify(''), '');
+   assert.equal(slugify('   '), '');
+ });
+@@ -147,8 +147,68 @@ test('slugify keeps Korean: apostrophe and newline', () => {
+   assert.equal(slugify("Don't\nStop"), 'don-t-stop');
+ });
+ 
+-test('slugify keeps Korean: accented Latin dropped', () => {
+-  assert.equal(slugify('café'), 'caf');
++test('slugify keeps accented Latin, composed or decomposed', () => {
++  assert.equal(slugify('café'), 'café');
++  assert.equal(slugify('Café Olé'.normalize('NFD')), 'café-olé');
++  assert.equal(slugify('Straße nach Köln'), 'straße-nach-köln');
++  // 대문자에는 합쳐진 글자가 없고 소문자에만 있는 경우도 한 모양이 된다.
++  assert.equal(slugify('J\u{30C}'), '\u{1F0}');
++});
++
++test('slugify keeps letters of every language', () => {
++  assert.equal(slugify('日本語の タイトル、第1話!'), '日本語の-タイトル-第1話');
++  assert.equal(slugify('スーパー・マリオ'), 'スーパー-マリオ');
++  assert.equal(slugify('你好,世界'), '你好-世界');
++  assert.equal(slugify('𠮷野家 渋谷'), '𠮷野家-渋谷');
++  assert.equal(slugify('Привет, Мир!'), 'привет-мир');
++  assert.equal(slugify('ΚΑΛΗΜΕΡΑ ΚΟΣΜΟΣ'), 'καλημερα-κοσμος');
++  assert.equal(slugify('مرحبا بالعالم؟'), 'مرحبا-بالعالم');
++  assert.equal(slugify('שלום עולם'), 'שלום-עולם');
++});
++
++test('slugify keeps digits of every language', () => {
++  assert.equal(slugify('٢٠٢٦ سنة'), '٢٠٢٦-سنة');
++  assert.equal(slugify('二〇二六'), '二〇二六');
++  assert.equal(slugify('Rocky Ⅳ, 10 m²'), 'rocky-ⅳ-10-m²');
++});
++
++test('slugify does not split words at invisible joiners', () => {
++  assert.equal(slugify('葛\u{E0100}城市'), '葛城市');
++  // ZWNJ는 페르시아어에서 말 조각의 경계라 '-'가 된다.
++  assert.equal(slugify('می\u{200C}خواهم'), 'می-خواهم');
++});
++
++test('slugify gives empty for invisible or broken characters only', () => {
++  assert.equal(slugify('\u{3164}\u{115F}\u{FFA0}'), '');
++  assert.equal(slugify('\u{200B}\u{200D}\u{FE0F}\u{301}'), '');
++  assert.equal(slugify('\uD800'), '');
++  assert.equal(slugify('a\uD800b'), 'a-b');
++});
++
++test('slugify ASCII results follow the original rule for every character pair', () => {
++  const original = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
++  const ascii = Array.from({ length: 128 }, (_, i) => String.fromCharCode(i));
++  for (const a of ascii) {
++    for (const b of ascii) {
++      const input = `${a}${b}X9${a}${b}y${b}${a}`;
++      assert.equal(slugify(input), original(input), JSON.stringify(input));
++    }
++  }
++});
++
++test('slugify English titles with symbols and emoji are unchanged', () => {
++  assert.equal(slugify('C++ & C#: 100% “fun” — v2.0…'), 'c-c-100-fun-v2-0');
++  assert.equal(slugify('snake_case/path?x=1'), 'snake-case-path-x-1');
++  assert.equal(slugify('I ❤️ NY'), 'i-ny');
++  assert.equal(slugify('1️⃣ First 2️⃣ Second'), '1-first-2-second');
++  assert.equal(slugify('ℹ️ Info™ 👩🏽‍💻 dev 🇰🇷'), 'info-dev');
++  assert.equal(slugify('🎉👨‍👩‍👧'), '');
++});
++
++test('slugify applied twice gives the same result', () => {
++  for (const s of ['Hello, World!', 'İstanbul', 'J\u{30C}', 'ΟΔΟΣ 1', '日本語 タイトル']) {
++    assert.equal(slugify(slugify(s)), slugify(s));
++  }
+ });
+ 
+ test('slugify keeps Korean: repeated calls are stable', () => {

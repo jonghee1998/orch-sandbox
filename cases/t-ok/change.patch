@@ -1,0 +1,65 @@
+diff --git a/README.md b/README.md
+index c759880..2348e47 100644
+--- a/README.md
++++ b/README.md
+@@ -102,6 +102,8 @@ Codex 판정은 `chatgpt-codex-connector[bot]`(id 199175422, type Bot)가 쓴 
+ `topWords(text, n)`는 글에서 가장 자주 나온 단어를 `{ word, count }` 목록으로 돌려줍니다(기본 n=3).
+ 
+ - 소문자로 바꿔 세고, 글자·숫자 사이의 작은따옴표(`'`)와 굽은 따옴표(`’`)는 단어의 일부입니다. 굽은 따옴표는 곧은 따옴표로 바꿔 같은 단어로 셉니다. 단어 앞·뒤에 붙은 따옴표와 홀로 있는 따옴표는 단어에 넣지 않습니다.
++- 글자·숫자 뒤에 따로 저장된 결합 기호(악센트 등)는 단어의 일부로 셉니다. 앞에 글자·숫자가 없는 결합 기호는 단어에 넣지 않습니다.
++- 저장 방식은 맞추지 않습니다. 한 글자로 저장된 `é`(U+00E9)와 `e`+결합 악센트(U+0301)로 저장된 `é`는 다른 단어로 셉니다.
+ - 동점은 알파벳순입니다.
+ - `topWords("don't Don't")` → `[{ word: "don't", count: 2 }]`
+ 
+diff --git a/src/text.mjs b/src/text.mjs
+index 1542e47..b97efab 100644
+--- a/src/text.mjs
++++ b/src/text.mjs
+@@ -58,11 +58,11 @@ export function sentenceCount(s) {
+   return count;
+ }
+ 
+-/** Top n most frequent words (lowercased, punctuation stripped; ' or ’ between letters/digits stays, normalized to '). Ties sorted alphabetically. */
++/** Top n most frequent words (lowercased, punctuation stripped; ' or ’ between letters/digits stays, normalized to '; combining marks after a letter/digit stay as is). Ties sorted alphabetically. */
+ export function topWords(text, n = 3) {
+   if (!Number.isInteger(n) || n <= 0) return [];
+   if (typeof text !== "string") return [];
+-  const words = text.toLowerCase().match(/[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)*/gu) ?? [];
++  const words = text.toLowerCase().match(/[\p{L}\p{N}][\p{L}\p{N}\p{M}]*(?:['’][\p{L}\p{N}][\p{L}\p{N}\p{M}]*)*/gu) ?? [];
+   const counts = new Map();
+   for (const raw of words) {
+     const w = raw.replace(/’/g, "'");
+diff --git a/test/text.test.mjs b/test/text.test.mjs
+index c6257e0..2a8ad90 100644
+--- a/test/text.test.mjs
++++ b/test/text.test.mjs
+@@ -218,3 +218,29 @@ test("topWords apostrophes", () => {
+   assert.deepEqual(topWords("' ' a"), [{ word: "a", count: 1 }]);
+   assert.deepEqual(topWords("don’t don't"), [{ word: "don't", count: 2 }]);
+ });
++
++test("topWords combining marks", () => {
++  // end of word, middle of word, several in a row
++  assert.deepEqual(topWords("CAFE\u0301 cafe\u0301"), [{ word: "cafe\u0301", count: 2 }]);
++  assert.deepEqual(topWords("re\u0301sume\u0301"), [{ word: "re\u0301sume\u0301", count: 1 }]);
++  assert.deepEqual(topWords("a\u0323\u0302b"), [{ word: "a\u0323\u0302b", count: 1 }]);
++  // Mc marks (Hindi), and a mark created by lowercasing
++  assert.deepEqual(topWords("\u0939\u093f\u0928\u094d\u0926\u0940"), [
++    { word: "\u0939\u093f\u0928\u094d\u0926\u0940", count: 1 },
++  ]);
++  assert.deepEqual(topWords("\u0130stanbul"), [{ word: "i\u0307stanbul", count: 1 }]);
++  // with apostrophes and quotes
++  assert.deepEqual(topWords("l'e\u0301te\u0301 l’e\u0301te\u0301"), [{ word: "l'e\u0301te\u0301", count: 2 }]);
++  assert.deepEqual(topWords("cafe\u0301's"), [{ word: "cafe\u0301's", count: 1 }]);
++  assert.deepEqual(topWords("'cafe\u0301' cafe\u0301"), [{ word: "cafe\u0301", count: 2 }]);
++  // marks with no letter or digit before them are not part of a word
++  assert.deepEqual(topWords("\u0301"), []);
++  assert.deepEqual(topWords("\u0301a"), [{ word: "a", count: 1 }]);
++  assert.deepEqual(topWords("a \u0301b"), [{ word: "a", count: 1 }, { word: "b", count: 1 }]);
++  assert.deepEqual(topWords("\u2764\ufe0f a"), [{ word: "a", count: 1 }]);
++  assert.deepEqual(topWords("a'\u0301b"), [{ word: "a", count: 1 }, { word: "b", count: 1 }]);
++  // no exception for emoji marks (Mn U+FE0F, Me U+20E3) after a digit
++  assert.deepEqual(topWords("1\ufe0f\u20e3"), [{ word: "1\ufe0f\u20e3", count: 1 }]);
++  // no normalization: composed and decomposed forms stay different words
++  assert.deepEqual(topWords("\u00e9 e\u0301"), [{ word: "e\u0301", count: 1 }, { word: "\u00e9", count: 1 }]);
++});

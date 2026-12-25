@@ -1,0 +1,1 @@
+{"base": "40df680aef2aecce3ee4dd39d874906f47297d55", "cmd": "node --test test/text.test.mjs"}
