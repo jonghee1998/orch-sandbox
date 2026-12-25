@@ -13,11 +13,12 @@ env:
 jobs:
   list:
     runs-on: ubuntu-latest
-    outputs: { cases: "${{ steps.l.outputs.cases }}" }
+    outputs: { cases: "${{ steps.l.outputs.cases }}", fix: "${{ steps.l.outputs.fix }}" }
     steps:
       - uses: actions/checkout@v4
       - id: l
-        run: echo "cases=$(jq -c . cases/run.json)" >> "$GITHUB_OUTPUT"
+        run: |
+          echo "cases=$(jq -c . cases/run.json)" >> "$GITHUB_OUTPUT"; echo "fix=$(jq -c . cases/fix.json)" >> "$GITHUB_OUTPUT"
   review:
     needs: list
     runs-on: ubuntu-latest
@@ -52,6 +53,71 @@ jobs:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           MODEL: ${{ steps.model.outputs.args }}
           ONE_BASE: base
+          TOOLS: >-
+            ${{ vars.ORCH_CMD_LOCK != 'off' && '--permission-mode dontAsk' || '' }}
+            --tools "Read,Write,Glob,Grep,Bash,Agent"
+            --allowedTools "Read,Glob,Grep,Write,Task,Agent,Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(npm test:*),Bash(npm run:*),Bash(npx tsc:*),Bash(node:*),Bash(pytest:*),Bash(python -m pytest:*),Bash(python3:*),Bash(ls:*),Bash(mkdir:*)"
+        run: |
+          node "$RUNNER_TEMP/one/oneshot.mjs" prompt review
+          eval "claude -p --max-turns 40 $MODEL $TOOLS --output-format stream-json --verbose" < "$RUNNER_TEMP/prompt.md" > "$RUNNER_TEMP/ai.jsonl" || echo "::warning::종료 $?"
+          jq -s . "$RUNNER_TEMP/ai.jsonl" > "$RUNNER_TEMP/ai.json"; node "$RUNNER_TEMP/orch/tokens.mjs" oneshot-review "$RUNNER_TEMP/ai.json"
+      - name: 판정
+        if: always()
+        working-directory: ${{ runner.temp }}/w
+        run: echo "[verdict] $(jq -c . .orch/REVIEW.json)"
+  fix-review:
+    needs: list
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy: { fail-fast: false, max-parallel: 10, matrix: { k: "${{ fromJSON(needs.list.outputs.fix) }}" } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/cache@v4
+        with: { path: ~/.orch-cli/claude, key: "orch-cli-claude-2.1.341-${{ runner.os }}-${{ runner.arch }}" }
+      - name: 준비 (심은 자료는 검수가 못 보게 지움)
+        env: { K: "${{ matrix.k }}" }
+        run: |
+          [ -x ~/.orch-cli/claude/bin/claude ] || npm i -g --prefix ~/.orch-cli/claude "@anthropic-ai/claude-code@$CLI" >/dev/null 2>&1 &
+          echo "$HOME/.orch-cli/claude/bin" >> "$GITHUB_PATH"
+          T=$RUNNER_TEMP; git init -q $T/eng; git -C $T/eng fetch -q --depth 1 https://github.com/jonghee1998/ai-orchestrator.git "$ENGINE"; git -C $T/eng checkout -q FETCH_HEAD -- scripts/orch; mv $T/eng/scripts/orch $T/orch; rm -rf $T/eng
+          mkdir $T/one; cp oneshot.mjs cases/$K/ask.json cases/$K/prev.json $T/one/; jq "{findings}" cases/$K/prev.json > $T/state.json; B=$(jq -r .base cases/$K/meta.json); H=$(jq -r .head cases/$K/meta.json)
+          git init -q $T/hub; git -C $T/hub fetch -q --depth 1 https://github.com/jonghee1998/ai-orchestrator.git $B $H
+          C="git -c user.name=o -c user.email=o@users.noreply.github.com"; mkdir $T/w; cd $T/w; git init -q .
+          export GIT_INDEX_FILE=$T/idx
+          t() { git -C $T/hub archive $1 | tar x -C $2; }
+          mkdir $T/b; t $B $T/b; git --work-tree=$T/b add -A; $C commit -qm base; git update-ref refs/remotes/origin/base HEAD
+          t $H $T/w; git add -A
+          printf '%s\n\n## 변경 요약\n부탁대로 코드와 테스트를 만들었다.\n\n## 부탁과 다르게 정한 것\n없음\n\n## 완료 기준 확인\n- ✅ 모두 충족, 이어진 테스트 통과\n' "$(jq -r .plain $T/one/ask.json)" > $T/m; git -c user.name=o -c user.email=o@users.noreply.github.com commit -qF $T/m
+          unset GIT_INDEX_FILE; git reset -q; git show --stat --format=%h | tail -12; npm ci --ignore-scripts >/dev/null 2>&1 || echo 'npm ci 실패'; git status --short | head -3; wait
+      - id: mk
+        run: node "$RUNNER_TEMP/orch/models.mjs" step-review
+      - name: 고치기 (이번 검수의 지적만 보고)
+        working-directory: ${{ runner.temp }}/w
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          MODEL: ${{ steps.mk.outputs.args }}
+          ONE_BASE: base
+          TOOLS: >-
+            --tools "Read,Write,Edit,Glob,Grep,Bash"
+            --allowedTools "Edit,Write,Read,Glob,Grep,LS,Bash(npm:*),Bash(npx:*),Bash(node:*),Bash(python3:*),Bash(python:*),Bash(ls:*),Bash(cat:*),Bash(mkdir:*),Bash(echo:*),Bash(printf:*),Bash(head:*),Bash(tail:*),Bash(grep:*),Bash(wc:*),Bash(cd:*),Bash(git status:*),Bash(git diff:*),Bash(git log:*)"
+            --permission-mode acceptEdits --disallowedTools "ScheduleWakeup,CronCreate,Bash(rm:*),Bash(rmdir:*),Bash(mv:*),Bash(cp:*)"
+        run: |
+          O=$RUNNER_TEMP/one/oneshot.mjs; node $O prompt make; mv "$RUNNER_TEMP/prompt.md" "$RUNNER_TEMP/a.md"; node $O prompt fix
+          { cat "$RUNNER_TEMP/a.md"; printf '\n\n# 지금 상태\n이 저장소의 마지막 커밋이 위 부탁을 만든 코드다(git show로 본다). 처음부터 다시 만들지 말고 아래만 고친다.\n\n'; cat "$RUNNER_TEMP/prompt.md"; } > "$RUNNER_TEMP/p.md"
+          eval "claude -p --max-turns 100 $MODEL $TOOLS --output-format stream-json --verbose" < "$RUNNER_TEMP/p.md" > "$RUNNER_TEMP/ai.jsonl" || echo "::warning::종료 $?"
+          jq -s . "$RUNNER_TEMP/ai.jsonl" > "$RUNNER_TEMP/ai.json"; node "$RUNNER_TEMP/orch/tokens.mjs" oneshot-fix "$RUNNER_TEMP/ai.json"
+          cat .orch/SUMMARY.md; git rm -rq --cached .orch 2>/dev/null; rm -r .orch; git add -A; git -c user.name=o -c user.email=o@users.noreply.github.com commit -qm "지적 고침"; git show --format= HEAD
+      - id: model
+        run: node "$RUNNER_TEMP/orch/models.mjs" step-review
+      - name: 독립 검수
+        working-directory: ${{ runner.temp }}/w
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          MODEL: ${{ steps.model.outputs.args }}
+          ONE_BASE: base
+          PREV: ${{ runner.temp }}/one/prev.json
           TOOLS: >-
             ${{ vars.ORCH_CMD_LOCK != 'off' && '--permission-mode dontAsk' || '' }}
             --tools "Read,Write,Glob,Grep,Bash,Agent"
