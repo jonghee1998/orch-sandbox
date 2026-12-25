@@ -91,3 +91,9 @@ export function repeatText(s, n) {
   if (typeof s !== "string" || !Number.isInteger(n) || n < 0) return null;
   return s.repeat(n);
 }
+
+/** Put n spaces before every non-empty line (a line of only spaces is not empty; line ends are kept). Non-strings or a bad n return null. */
+export function indentLines(s, n) {
+  if (typeof s !== "string" || !Number.isInteger(n) || n < 0) return null;
+  return s.replace(/^(?=.)/gm, " ".repeat(n));
+}

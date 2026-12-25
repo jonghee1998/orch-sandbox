@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { wordCount, charCount, topWords, squashSpaces, truncateText, reverseText, countWords, sentenceCount, truncateMiddle, repeatText } from "../src/text.mjs";
+import { wordCount, charCount, topWords, squashSpaces, truncateText, reverseText, countWords, sentenceCount, truncateMiddle, repeatText, indentLines } from "../src/text.mjs";
 
 const table = (fn, rows) => {
   for (const [input, expected] of rows) assert.equal(fn(input), expected, JSON.stringify(input));
@@ -303,4 +303,34 @@ test("truncateMiddle result length is exactly max when cut", () => {
 
 test("repeatText", () => {
   table((x) => repeatText(...x), [[["ab", 2], "abab"], [["ab", 0], ""], [[1, 2], null], [["a", -1], null]]);
+});
+
+test("indentLines", () => {
+  table((x) => indentLines(...x), [
+    // one line, many lines, existing indent kept
+    [["a", 2], "  a"],
+    [["a\nb\nc", 2], "  a\n  b\n  c"],
+    [["a\n  b", 1], " a\n   b"],
+    [["가\n😀", 3], "   가\n   😀"],
+    // empty lines stay empty (start, middle, end)
+    [["", 2], ""],
+    [["\n\n", 2], "\n\n"],
+    [["\na\n\n\nb\n", 2], "\n  a\n\n\n  b\n"],
+    // a line of only spaces is not empty
+    [["a\n \nb", 2], "  a\n   \n  b"],
+    // CRLF and CR line ends are kept, and their empty lines stay empty
+    [["a\r\n\r\nb\r\n", 2], "  a\r\n\r\n  b\r\n"],
+    [["a\r\rb", 2], "  a\r\r  b"],
+    // zero
+    [["a\n\n b", 0], "a\n\n b"],
+  ]);
+});
+
+test("indentLines invalid input", () => {
+  for (const s of [null, undefined, 123, ["a"], {}]) assert.equal(indentLines(s, 2), null, String(s));
+  for (const n of [undefined, null, -1, 1.5, NaN, Infinity, "2"]) {
+    assert.equal(indentLines("a", n), null, String(n));
+    // a bad n is null even when there is nothing to indent
+    assert.equal(indentLines("", n), null, String(n));
+  }
 });
