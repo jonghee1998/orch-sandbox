@@ -74,13 +74,19 @@ test("badge: label 앞뒤 공백을 지움", () => {
   assert.equal(badge("  알림  ", 5), "알림 (5)");
 });
 
-test("progressBar: 숫자 아님·NaN·Infinity는 빈 글자", () => {
-  assert.equal(progressBar("50"), "");
-  assert.equal(progressBar(null), "");
-  assert.equal(progressBar(undefined), "");
-  assert.equal(progressBar(NaN), "");
-  assert.equal(progressBar(Infinity), "");
-  assert.equal(progressBar(-Infinity), "");
+test("progressBar: 숫자 아님·NaN·Infinity는 '확인하지 못했어요'", () => {
+  for (const pct of ["50", null, undefined, NaN, Infinity, -Infinity]) {
+    assert.equal(progressBar(pct), "확인하지 못했어요");
+  }
+});
+
+test("progressBar: 99.6%는 막대 한 칸이 비고 99%", () => {
+  assert.equal(progressBar(99.6), "█████████░ 99%");
+  assert.equal(progressBar(95), "█████████░ 95%");
+});
+
+test("progressBar: 0.4%는 막대가 비고 1%", () => {
+  assert.equal(progressBar(0.4), "░░░░░░░░░░ 1%");
 });
 
 test("progressBar: 음수·100 초과는 잘라서 계산", () => {
