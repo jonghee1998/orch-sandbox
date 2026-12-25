@@ -57,7 +57,7 @@ jobs:
             --tools "Read,Write,Glob,Grep,Bash,Agent"
             --allowedTools "Read,Glob,Grep,Write,Task,Agent,Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(npm test:*),Bash(npm run:*),Bash(npx tsc:*),Bash(node:*),Bash(pytest:*),Bash(python -m pytest:*),Bash(python3:*),Bash(ls:*),Bash(mkdir:*)"
         run: |
-          K="${{ matrix.k }}"; node "$RUNNER_TEMP/one/oneshot.mjs" prompt "$([ "${K#*:}" = b ] && echo compare || echo review)"
+          K="${{ matrix.k }}"; [ "${K#*:}" != n ] || export PLAIN_REVIEW=1; node "$RUNNER_TEMP/one/oneshot.mjs" prompt "$([ "${K#*:}" = b ] && echo compare || echo review)"
           eval "claude -p --max-turns 40 $MODEL $TOOLS --output-format stream-json --verbose" < "$RUNNER_TEMP/prompt.md" > "$RUNNER_TEMP/ai.jsonl" || echo "::warning::종료 $?"
           jq -s . "$RUNNER_TEMP/ai.jsonl" > "$RUNNER_TEMP/ai.json"; node "$RUNNER_TEMP/orch/tokens.mjs" oneshot-review "$RUNNER_TEMP/ai.json"
       - name: 판정

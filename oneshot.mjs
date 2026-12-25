@@ -39,7 +39,7 @@ const cmds = {
     if (mode === "review") {
       const comments = E.PR ? await api(`/issues/${E.PR}/comments?per_page=100`) : [];
       text = C.reviewPrompt(plan, 1, `origin/${BASE}`, { previous: E.PREV ? JSON.parse(fs.readFileSync(E.PREV, "utf8")).findings.map((x) => ({ ...x, sha: "앞 커밋" })) : C.previousFailFindings(comments, E.SHA) })   // 엔진 정식 검수와 같은 지시문
-        + "\n\n" + CHECK;
+        + (E.PLAIN_REVIEW ? "" : "\n\n" + CHECK);   // PLAIN_REVIEW: 지금 엔진의 검수 그대로
     } else if (mode === "compare") {   // 두 번째 검수: 부탁을 모른 채 옛 코드와 견주기
       const full = C.reviewPrompt(plan, 1, `origin/${BASE}`), i = full.indexOf("## 셸 명령");
       if (i < 0) throw new Error("셸 명령 절을 못 찾음");
