@@ -1,0 +1,114 @@
+name: ci
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0   # 바뀐 파일로 데이터 테스트가 필요한지 판단
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: jonghee1998/ai-orchestrator/.github/actions/orch-engine@engine-canary
+      - name: 데이터 테스트가 필요한지
+        id: need
+        env:
+          BASE: origin/${{ github.base_ref || 'main' }}
+        run: |
+          if [ ! -f "$RUNNER_TEMP/orch/tests-needed.mjs" ]; then echo "판단 도구 없음 — 전체 테스트"; echo "full=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          node "$RUNNER_TEMP/orch/tests-needed.mjs" "$BASE"
+      - run: npm test
+      # 퀀트 흉내: 데이터 테스트(약 4분)는 데이터를 건드린 PR에서만(엔진 2.101.0, 후 측정용 2026-12-18)
+      - if: steps.need.outputs.full != 'false'
+        run: npm run test:data
+
+  # 2026-12-18 시험장 측정(엔진 2.102.0) 뒤: 옛 방식(py-before)은 뺐다(측정: 문서만 바꾼 PR 45초 → 8초).
+  # py-light = 퀀트와 같은 모양: 고른 파이썬 테스트는 light-pytest, 전체 테스트일 때만 requirements 전체 설치.
+  py-light:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: jonghee1998/ai-orchestrator/.github/actions/orch-engine@engine-canary
+      - id: need
+        env:
+          BASE: origin/${{ github.base_ref || 'main' }}
+        run: node "$RUNNER_TEMP/orch/tests-needed.mjs" "$BASE"
+      - uses: actions/setup-python@v5
+        if: steps.need.outputs.full != 'false' || steps.need.outputs.tests != ''
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: requirements.txt
+      - name: 전체 설치 (전체 테스트일 때만)
+        if: steps.need.outputs.full != 'false'
+        run: python -m pip install -r requirements.txt
+      - name: 고른 파이썬 테스트 (light-pytest)
+        if: steps.need.outputs.full == 'false' && steps.need.outputs.tests != ''
+        env:
+          TESTS: ${{ steps.need.outputs.tests }}
+        run: node "$RUNNER_TEMP/orch/light-pytest.mjs"
+
+  # 엔진 2.141.0 화면 시안 먼저 시험: src/ui/page.mjs를 크롬 390, 사파리(WebKit) 390·360으로 찍는다.
+  # 화면과 무관한 파일만 바뀐 PR은 단계만 건너뛴다(screensSkipPaths). playwright는 CI에서만 받는다(저장소 의존성에 넣지 않음).
+  screens:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: jonghee1998/ai-orchestrator/.github/actions/orch-engine@engine-canary
+      - id: need
+        env:
+          BASE: origin/${{ github.base_ref || 'main' }}
+        run: node "$RUNNER_TEMP/orch/screens-needed.mjs" "$BASE"
+      - if: steps.need.outputs.run != 'false'
+        run: npm install --no-save --no-package-lock @playwright/test@1.66.0
+      # 엔진 2.178.0: 브라우저용 시스템 패키지(.deb)도 보관(우분투 미러가 느리면 webkit용 140MB를 못 받아 실패 — 퀀트 #671). 못 꺼내도 설치는 그대로.
+      - name: 시스템 패키지 보관함 열쇠
+        id: aptkey
+        if: steps.need.outputs.run != 'false'
+        run: echo "key=orch-apt-${ImageOS:-x}-${ImageVersion:-x}-$(uname -m)" >> "$GITHUB_OUTPUT"
+      - name: 시스템 패키지 보관함
+        if: steps.need.outputs.run != 'false'
+        continue-on-error: true
+        uses: actions/cache@v4
+        with:
+          path: ~/.orch-apt
+          key: ${{ steps.aptkey.outputs.key }}-wk-${{ hashFiles('package-lock.json') }}
+          restore-keys: ${{ steps.aptkey.outputs.key }}-
+      # 엔진 2.170.0: 설치는 엔진 공통 pw-install.sh(6분에 끊고, 남은 apt-get·dpkg 정리 뒤 한 번 더). 엔진이 그 전 판이면 예전 명령.
+      - name: Playwright 브라우저 설치
+        if: steps.need.outputs.run != 'false'
+        timeout-minutes: 15
+        env:
+          PW_APT_CACHE: ~/.orch-apt
+        run: if [ -f "$RUNNER_TEMP/orch/pw-install.sh" ]; then bash "$RUNNER_TEMP/orch/pw-install.sh" chromium webkit; else npx playwright install --with-deps chromium webkit; fi
+      - if: steps.need.outputs.run != 'false'
+        run: npm run screens
+        env:
+          SCREENS_DIR: .screens
+      - if: steps.need.outputs.run != 'false'
+        run: node "$RUNNER_TEMP/orch/screens-proof.mjs" .screens
+      - name: 사진을 로그에 찍기
+        if: always() && steps.need.outputs.run != 'false' && github.event_name == 'pull_request'
+        run: node "$RUNNER_TEMP/orch/screens-log.mjs" out .screens
