@@ -25,3 +25,9 @@ export function clampNumber(x, lo, hi) {
   const r = x < lo ? lo : x > hi ? hi : x;
   return r === 0 ? 0 : r;
 }
+
+// 정수가 아니면 min. min·max는 정수이고 min <= max라고 본다(검사하지 않음).
+export function clampInt(value, min, max) {
+  if (!Number.isInteger(value) || value < min) return min;
+  return value > max ? max : value;
+}
