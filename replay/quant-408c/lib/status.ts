@@ -4,9 +4,14 @@ import {
   REQUIRED_SOURCES_SQL, STREAK_DAYS_SQL, buildSources, dayOk, judgePhase1, kstToday, statusCacheKey, streakWindow,
   type Day, type Phase1, type RunRow, type SourceStatus,
 } from './streak';
+import { MACRO_DAYS_SQL, judgeMacro, type MacroFresh, type MacroRow } from './macroFresh';
 
 export type { SourceStatus } from './streak';
-export type DataStatus = { sources: SourceStatus[]; dbBytes: number | null; briefDate: string | null; aiAt: string | null; phase1: Phase1 | null };
+export type DataStatus = {
+  sources: SourceStatus[]; dbBytes: number | null; briefDate: string | null; aiAt: string | null; phase1: Phase1 | null;
+  /** 지표별 마지막 기준일·멈춤. null = 조회 실패 */
+  macro: MacroFresh[] | null;
+};
 
 const NAMES: Record<string, string> = {
   tiingo: '미국 시세 (Tiingo)', fred: '미국 경제 지표 (FRED)', 'data.go.kr': '한국 시세·지수 (data.go.kr)',
@@ -67,9 +72,13 @@ async function readStatus(today: string): Promise<DataStatus | null> {
       const rows = (await sql.query(REQUIRED_SOURCES_SQL, [])) as { source: string }[];
       required = rows.map((r) => r.source);
     } catch (e) { console.error('getStatus: 필수 소스 조회 실패', e instanceof Error ? e.name : 'unknown'); required = null; }
+    let macro: MacroFresh[] | null = null;
+    try {
+      macro = judgeMacro((await sql.query(MACRO_DAYS_SQL, [today])) as MacroRow[], today);
+    } catch (e) { console.error('getStatus: 지표 날짜 조회 실패', e instanceof Error ? e.name : 'unknown'); }
     const sources = buildSources(runs, streakDays, today);
     const phase1 = streakDays && required ? judgePhase1(required, streakDays, today) : null;
-    return { sources, dbBytes, briefDate: brief?.d ?? null, aiAt: brief?.ai ?? null, phase1 };
+    return { sources, dbBytes, briefDate: brief?.d ?? null, aiAt: brief?.ai ?? null, phase1, macro };
   } catch (e) {
     console.error('getStatus: DB 읽기 실패', e instanceof Error ? e.name : 'unknown');
     return null;
