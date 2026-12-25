@@ -58,11 +58,11 @@ export function sentenceCount(s) {
   return count;
 }
 
-/** Top n most frequent words (lowercased, punctuation stripped; ' or ’ between letters/digits stays, normalized to '; combining marks after a letter/digit stay in the word, not normalized). Ties sorted alphabetically. */
+/** Top n most frequent words (lowercased, punctuation stripped; ' or ’ between letters/digits stays, normalized to '). Ties sorted alphabetically. */
 export function topWords(text, n = 3) {
   if (!Number.isInteger(n) || n <= 0) return [];
   if (typeof text !== "string") return [];
-  const words = text.toLowerCase().match(/[\p{L}\p{N}][\p{L}\p{N}\p{M}]*(?:['’][\p{L}\p{N}][\p{L}\p{N}\p{M}]*)*/gu) ?? [];
+  const words = text.toLowerCase().match(/[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)*/gu) ?? [];
   const counts = new Map();
   for (const raw of words) {
     const w = raw.replace(/’/g, "'");
