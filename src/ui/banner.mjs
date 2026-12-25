@@ -16,13 +16,18 @@ export function badge(label, count) {
   return `${l} (${count > 99 ? "99+" : count})`;
 }
 
-/** 진행 막대. pct는 0~100으로 자름. 숫자가 아니면 ''. width가 1 이상 정수가 아니면 10. */
+/**
+ * 진행 막대. pct는 0~100으로 자름. 숫자가 아니면 '확인하지 못했어요'. width가 1 이상 정수가 아니면 10.
+ * 100이 되기 전에는 막대를 적어도 한 칸 비우고(한 칸짜리 막대는 제외), 0과 100 사이의 숫자는 1~99%로 보인다.
+ */
 export function progressBar(pct, width = 10) {
-  if (typeof pct !== "number" || !Number.isFinite(pct)) return "";
+  if (typeof pct !== "number" || !Number.isFinite(pct)) return "확인하지 못했어요";
   const w = Number.isInteger(width) && width >= 1 ? width : 10;
   const p = Math.min(100, Math.max(0, pct));
-  const filled = Math.round((p / 100) * w);
-  return `${"█".repeat(filled)}${"░".repeat(w - filled)} ${Math.round(p)}%`;
+  const done = p === 100;
+  const filled = done ? w : Math.min(Math.max(1, w - 1), Math.round((p / 100) * w));
+  const shown = p === 0 || done ? p : Math.min(99, Math.max(1, Math.round(p)));
+  return `${"█".repeat(filled)}${"░".repeat(w - filled)} ${shown}%`;
 }
 
 /** 앞뒤 공백을 지우고 max가 양의 정수이면 앞 max 글자만 감싼다. */
