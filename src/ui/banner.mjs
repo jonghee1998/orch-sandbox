@@ -8,6 +8,14 @@ export function banner(title, sub) {
   return s ? `[${t}] ${s}` : `[${t}]`;
 }
 
+/** 'YYYY-MM-DD' 글자를 'M월 D일 기준'으로 바꾼다. 모양이 다르거나 달력에 없는 날짜면 '날짜 없음'. */
+export function dateLine(iso) {
+  const m = typeof iso === "string" ? /^\d{4}-(\d{2})-(\d{2})$/.exec(iso) : null;
+  // 2월 30일 같은 날은 Date가 다음 달로 넘기므로 일(日)이 그대로인지 본다.
+  if (!m || new Date(`${iso}T00:00:00Z`).getUTCDate() !== Number(m[2])) return "날짜 없음";
+  return `${Number(m[1])}월 ${Number(m[2])}일 기준`;
+}
+
 /** 라벨 뒤에 개수를 붙인다. 99 초과는 '99+'. count가 0 이상 정수가 아니면 라벨만. */
 export function badge(label, count) {
   const l = String(label ?? "").trim();

@@ -1,6 +1,30 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { banner, footer, badge, progressBar } from "../src/ui/banner.mjs";
+import { banner, footer, badge, progressBar, dateLine } from "../src/ui/banner.mjs";
+
+test("dateLine: YYYY-MM-DD이면 'M월 D일 기준'", () => {
+  for (const [iso, want] of [
+    ["2026-12-25", "12월 25일 기준"],
+    ["2026-01-05", "1월 5일 기준"],
+    ["2026-12-31", "12월 31일 기준"],
+    ["2024-02-29", "2월 29일 기준"],
+    ["2000-02-29", "2월 29일 기준"],
+  ]) {
+    assert.equal(dateLine(iso), want, iso);
+  }
+});
+
+test("dateLine: 모양이 다르거나 달력에 없는 날짜면 '날짜 없음'", () => {
+  for (const iso of [
+    undefined, null, "", "  ", 20261225, new Date("2026-12-25"), ["2026-12-25"],
+    "2026-1-5", "2026/12/25", "20261225", "12-25", " 2026-12-25", "2026-12-25\n",
+    "2026-12-25T00:00:00Z", "2026-12-250", "x2026-12-25",
+    "2026-00-10", "2026-13-01", "2026-12-00", "2026-12-32",
+    "2026-04-31", "2026-02-29", "1900-02-29",
+  ]) {
+    assert.equal(dateLine(iso), "날짜 없음", String(iso));
+  }
+});
 
 test("banner: 제목을 대괄호로 감쌈", () => {
   assert.equal(banner("시장"), "[시장]");
