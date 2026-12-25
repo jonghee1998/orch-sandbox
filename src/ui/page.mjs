@@ -19,8 +19,8 @@ ${CSS}</style></head><body>
   <section class="card" data-testid="todo">${esc(badge("할 일", todo))}</section>
   <section class="card" data-testid="week">
     <h2 class="week-title">이번 주 요약</h2>
-    <p class="week-line">끝낸 일 12개</p>
     <p class="week-line">남은 일 3개</p>
+    <p class="week-line">끝낸 일 12개</p>
     <p class="week-line">가장 오래 걸린 일: 화면 검사 6분</p>
   </section>
   <section class="card"><div class="bar" data-testid="progress">${esc(progressBar(pct))}</div></section>
