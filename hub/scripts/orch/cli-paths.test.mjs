@@ -228,6 +228,48 @@ test("2.203.0 plan-revise: 고친 곳을 넣어 올리고, 맞지 않으면 쓰�
   assert.match(envOf("publish"), /GITHUB_TOKEN: \$\{\{ github\.token \}\}/);
 });
 
+test("2.244.0 plan-revise publish 실제 실행: 짧은 이름만 채워도 본문에 넣고, 새 감사를 기다리지 않고 바로 시작한다. 이름을 못 넣어도 계획은 시작한다", async () => {
+  const { reviewComment, planHash, decide } = await import("./plan-review.mjs");
+  const plan = { goal: "g", phase: "9", steps: [1, 2, 3].map((id) => ({ id, title: "t", task: `일 ${id}`, done_when: ["d"] })) }, bodyOf = (p) => "앞글\n```json\n" + JSON.stringify(p) + "\n```", hash = planHash(C.parsePlan(bodyOf(plan)).plan);
+  const it = (p) => ({ number: 5, state: "open", title: "[plan] x", labels: [], user: { login: "o" }, body: bodyOf(p) });
+  const audit = { user: { id: 41898282, type: "Bot", login: "github-actions[bot]" }, created_at: "2026-12-23T00:00:00Z", body: reviewComment({ round: 1, hash, reviewer: "claude", review: { verdict: "REVISE", summary: "s", findings: [{ step: 1, severity: "high", body: "지적" }] } }) };
+  const go = ({ before = plan, after = before, out, patch = 200 }) => {
+    const env = { ISSUE: "5", ORCH_AUTO: "on", RUNNER_TEMP: fs.mkdtempSync(path.join(tmp, "plain-")), GITHUB_TOKEN: "wf", REVISE_MODE: "false", ORCH_REDISPATCH_WAIT_MS: "0" };
+    const routes = (issue) => [{ method: "GET", path: "^/issues/5$", body: issue }, { method: "GET", path: "^/issues/5/comments$", body: [audit] }, { method: "PATCH", path: "^/issues/5$", status: patch, body: {} }, { method: "POST", path: "^/(issues/5/(comments|labels)|actions/.*/dispatches)$", status: 201, body: {} }];
+    assert.match(runCli("plan-revise.mjs", ["prepare"], routes(it(before)), { env }).out, /skip=false/);
+    const r = runCli("plan-revise.mjs", ["publish"], routes(it(after)), { files: { ".orch/PLAN_REVISED.json": JSON.stringify(out), ".orch/PLAN_REVISE_NOTES.md": "- 고칠 것 없음" }, env });
+    assert.equal(r.status, 0, r.out);
+    return { r, body: sent(r.calls, "PATCH", /^\/issues\/5$/).at(-1)?.body.body, go: sent(r.calls, "POST", /labels$/).length, again: sent(r.calls, "POST", /dispatches$/).length };
+  };
+  const raw = (b) => JSON.parse(C.planBlockRe().exec(b)[1]), name = "가짜 급락 표시 고치기";
+  for (const out of [{ partial: true, plain: name }, { ...plan, partial: false, plain: name }]) {
+    const x = go({ out });
+    assert.deepEqual(raw(x.body), { ...plan, plain: name }, "이름만 더하고 나머지는 원문 그대로");
+    assert.deepEqual([x.go, x.again], [1, 0]);
+    assert.match(sent(x.r.calls, "POST", /comments$/)[0].body.body, new RegExp(hash), "시작할 계획의 지문이 그대로");
+    assert.match(decide({ issue: { ...it(plan), body: x.body }, comments: [audit], env: { GITHUB_REPOSITORY: "o/r", ORCH_OPUS: "true" }, hasCodexKey: false }).reason, /이미 감사함/);
+  }
+  // 이름이 없거나 틀려도, 넣다가 GitHub가 거절해도 계획은 시작한다
+  const none = go({ out: { partial: true } });
+  assert.deepEqual([none.body, none.go], [undefined, 1]);
+  assert.match(none.r.out, /plain=없음/);
+  const down = go({ out: { partial: true, plain: name }, patch: 422 });
+  assert.equal(down.go, 1);
+  assert.match(down.r.out, /짧은 이름을 넣지 못함/);
+  // 고치는 사이 사람이 이름을 적었으면 덮어쓰지 않고, 감사가 안 열리므로 지금 계획으로 다시 고친다(phase와 같음)
+  const human = go({ after: { ...plan, plain: "사람이 적은 이름" }, out: { partial: true, plain: name } });
+  assert.deepEqual([human.body, human.go, human.again], [undefined, 0, 1]);
+});
+
+test("2.244.0 pm-unblock publish 실제 실행: [PM 지시]를 붙여도 본문의 phase와 plain이 남는다", () => {
+  const issue = { ...blockedIssue(14), body: blockedIssue(14).body.replace(JSON.stringify(unblockPlan), JSON.stringify({ phase: "9", plain: "가짜 급락 표시 고치기", ...unblockPlan })) };
+  const r = runCli("pm-unblock.mjs", ["publish"], [{ method: "GET", path: "^/issues/14$", body: issue }, { method: "PATCH", path: "^/issues/14$", body: {} }, { method: "POST", path: "^/issues/14/labels$", body: {} }, ...unblockRoutes(14)], {
+    files: { ".orch/PM_DECISION.json": JSON.stringify({ action: "resume", cause: "c", notes: [{ step: 1, text: "범위 좁힘" }] }) }, env: { ORCH_AUTO: "on", ISSUE: "14" } });
+  assert.equal(r.status, 0, r.out);
+  const saved = JSON.parse(C.planBlockRe().exec(sent(r.calls, "PATCH", /^\/issues\/14$/)[0].body.body)[1]);
+  assert.deepEqual([saved.phase, saved.plain, /범위 좁힘/.test(saved.steps[0].task)], ["9", "가짜 급락 표시 고치기", true]);
+});
+
 test("경로 점검(12-13) A4: plan-next publish — 계획 쓰기 실패는 첫 번째면 10분, 3시간 안 연속이면 60분 뒤 다시", () => {
   const bad = { ".orch/NEXT_PLAN.md": "계획을 쓰지 못했습니다 (한도)\n" };
   const first = runCli("plan-next.mjs", ["publish"], planNextRoutes(), { files: bad, env: { ORCH_AUTO: "on" } });

@@ -1,0 +1,19 @@
+{
+  "version": "2.244.0",
+  "date": "2026-12-25",
+  "engine": true,
+  "title": "계획마다 처음 보는 사람도 아는 짧은 이름 남기기 (엔진 2.244.0)",
+  "items": [
+    "계기: 상황판의 작업 이름이 계획의 목표 문장 그대로라 기술 용어뿐이고 무슨 일인지 알기 어려웠어요.",
+    "이제 AI가 계획을 쓸 때 \"가짜 급락 표시 고치기\"처럼 한국어 20자 안의 짧은 이름을 같이 남겨요. 이름이 없거나 규칙에 안 맞는 계획은 감사 지적을 고칠 때 채워요.",
+    "이름을 더하거나 고쳐도 감사를 다시 하지 않고, 이름이 없거나 틀려도 계획이 멈추지 않아요. 사람이 쓴 이름은 AI가 계획을 고쳐도 남아요.",
+    "멈춘 계획에 자동 PM이 지시를 붙일 때 로드맵 단계 표시가 지워지던 것도 고쳤어요.",
+    "화면에 이름을 보여 주는 것은 다음 일이에요. 지금은 계획에 남기기만 해요.",
+    "재발 방지: 이름을 바꿔도 감사 통과 표시가 그대로인지, 계획을 고쳐 쓰는 길마다 이름과 단계가 남는지, 이름이 틀려도 계획이 시작되는지 시험해요."
+  ],
+  "dev": "새 파일 plain.mjs: PLAIN_RULE(plan-next·plan-revise 지시 공용), plainProblem·plainNote(고치는 AI에게 알림), rawFields(원문의 phase·plain, 옛 rawPhase), keepRaw(replacePlan·checkRevised·applyChanges), withPlain(이름만 채운 저장 — changed로 세지 않고 바로 시작). pm-unblock은 replacePlan을 거쳐 phase·plain이 남음. parsePlan은 그대로라 해시가 안 바뀜. 테스트: plain.test.mjs, cli-paths.test.mjs 2.244.0 두 개.",
+  "docs": [
+    "docs/ORCH_MANUAL.md",
+    "docs/NEW_PROJECT.md"
+  ]
+}

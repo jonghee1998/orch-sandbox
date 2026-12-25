@@ -91,7 +91,7 @@
 1. `docs/roadmap.json`을 만듭니다(형식은 [ORCH_MANUAL 10장](ORCH_MANUAL.md#10-모바일-상황판-ai-orchestrator-앱)).
    - `setup`: 인프라 체크리스트 — 1단계에서 한 일(저장소·엔진·토큰·Codex·CI 등)을 항목마다 done·doing·todo·na로.
    - `phases`: 프로젝트 단계. 각 단계 `note`에 **'AI: … · 나: …'**(AI 팀이 할 일과 사용자가 할 일), 사용자 몫의 세부 할 일은 `tasks`(owner `me`·`ai`).
-2. 작업 연결: 계획 JSON 최상위에 `"phase": "단계 id"`를 적으면 그 단계 묶음에 들어갑니다. `phase`로만 이어진 단계는 자동 완료되지 않으므로 끝나면 PM이 `status`를 done으로 바꿉니다.
+2. 작업 연결: 계획 JSON 최상위에 `"phase": "단계 id"`를 적으면 그 단계 묶음에 들어갑니다. `phase`로만 이어진 단계는 자동 완료되지 않으므로 끝나면 PM이 `status`를 done으로 바꿉니다. 처음 보는 사람도 아는 짧은 이름 `"plain": "가짜 급락 표시 고치기"`(한국어 한 줄, 20자 안)도 같이 적습니다.
 
 ## 3. 아키텍처 확인
 

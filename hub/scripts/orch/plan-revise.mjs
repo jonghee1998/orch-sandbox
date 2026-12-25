@@ -18,6 +18,7 @@ import { authFailed, limitUntil } from "./limit.mjs";
 import { codexOpen } from "./codex-memo.mjs";
 import { bashRule, PLAN_BASH } from "./bash-rule.mjs";
 import { planBase, baseNote, prewritten } from "./prewrite.mjs";
+import { PLAIN_RULE, plainNote, plainProblem, rawFields, keepRaw, withPlain } from "./plain.mjs";   // 2.244.0 짧은 이름
 import { PM_REVISE_MARK as NOTE_MARK } from "./reconcile.mjs"; export { NOTE_MARK };
 
 
@@ -35,12 +36,7 @@ export function decideRevise({ issue, comments, owner, auto }) {
   if (!last || last.verdict !== "REVISE") return { skip: true, reason: "최근 감사가 수정 필요가 아님" };
   const done = comments.some((c) => (c.body ?? "").startsWith(NOTE_MARK) && (c.body ?? "").includes(`round:${last.round}`));
   if (done) return { skip: true, reason: `감사 ${last.round}라운드 지적은 이미 반영함` };
-  const phase = rawPhase(issue.body);
-  return { skip: false, plan: { ...parsed.plan, ...(phase !== undefined ? { phase } : {}) }, review: last, final: last.round >= capAfter(parsed.plan, last) };   // 감사·순찰과 같은 판단(capAfter)
-}
-/** 계획 본문의 phase(로드맵 단계). parsePlan은 엔진이 쓰는 칸만 남기므로 따로 읽는다 — 상황판이 이 값으로 단계를 묶는다(#918 검수 지적: 고치면 사라졌음). */
-function rawPhase(body) {
-  try { return JSON.parse(C.planBlockRe().exec(body ?? "")?.[1] ?? "null")?.phase ?? undefined; } catch { return undefined; }
+  return { skip: false, plan: { ...parsed.plan, ...rawFields(issue.body) }, review: last, final: last.round >= capAfter(parsed.plan, last) };   // 감사·순찰과 같은 판단(capAfter)
 }
 
 /** 2.203.0: 고친 곳만 적는 법(applyChanges가 읽는 모양). */
@@ -50,7 +46,7 @@ export const CHANGES_RULE = [
   "   - `edits`: 긴 글이나 목록 한 항목의 일부를 바꾼다. `find`는 그 칸에서 **딱 한 번만** 나오게 앞뒤 글을 넉넉히, 글자 그대로 옮긴다. 덧붙일 때는 바로 앞 문장을 find로 잡고 replace에 그 문장과 새 문장을 함께 쓴다. 계획 맨 위 칸(`context` 등)은 step을 null로.",
   "   - `edits` 하나하나는 **지금 계획**에서 찾는다(앞에 적은 고침이 들어간 글이 아님). 같은 자리를 두 번 적거나 겹치게 적지 않는다. 한 문장에 지적이 둘 걸리면 고침 하나로 묶는다.",
   "   - `steps`: 칸 하나를 통째로 바꿀 때 **지금 계획에 있는 id**와 바꿀 칸만 적는다(목록 칸은 전체 목록). 맨 위 칸을 통째로 바꾸려면 `\"goal\":\"…\"`처럼 바로 적는다. `model`을 빼려면 null. 바꾸지 않는 칸은 적지 않는다. 같은 칸을 `edits`와 `steps`에 함께 적지 않는다.",
-  '   - 고칠 것이 하나도 없으면 `{"partial":true}`만 적는다.',
+  '   - 고칠 것이 하나도 없으면 `{"partial":true}`만 적는다(`plain`을 새로 적어야 하면 그 칸만 더한다).',
   "   - 하나라도 맞지 않으면(find가 없거나 두 번 나옴, 없는 id, 모르는 칸, 적은 것이 하나도 바꾸지 않음) 아무것도 넣지 않고 처음부터 다시 쓰게 된다.",
   "   - **스텝을 넣거나 빼거나 순서를 바꾸면, 또는 한 스텝을 처음부터 다시 쓰면** 고친 계획 전체를 적고 맨 앞에 `\"partial\":false`를 넣는다(`edits` 없이).",
 ].join("\n");
@@ -74,7 +70,9 @@ export function revisePrompt({ plan, review, final, whole = false, codex = false
     "- **같은 종류는 계획 전체에서(2.91.0)**: 지적 하나를 고칠 때 같은 종류(같은 명령·같은 경로·같은 문서·같은 약한 기준·같은 빠진 경우)가 다른 스텝에도 있는지 찾아 함께 고친다. 지적된 자리만 고치면 다음 라운드가 같은 종류로 다시 '고쳐 와'를 낸다.",
     "- `.github/`·`scripts/orch/` 수정, push·PR 생성을 스텝에 넣지 않는다(구현 Claude가 할 수 없음).",
     "- **이미 된 일(2.95.2)**: 저장소를 읽어 보니 계획의 일이 이미 main에 들어가 있거나 열린 PR이 하고 있으면, '확인만 하고 닫기'처럼 코드를 안 바꾸는 계획으로 고치지 않는다(엔진은 커밋이 없는 스텝을 '변경 사항 없이 끝남'으로 멈춰 사람을 부른다). 대신 `.orch/PLAN_ALREADY_DONE.md`에 근거(열어 본 파일·줄, 또는 PR 번호)를 두세 줄로 쓰고 `.orch/PLAN_REVISED.json`은 쓰지 않는다. 엔진이 계획을 '이미 됨'으로 닫는다. 일부만 되어 있으면 남은 부분만 하는 계획으로 고친다.",
-    "- 계획 형식: goal, steps(최대 10개, 각 id·title·task·done_when, 선택 stop_if·model·paths·needs), 선택 phase·context·max_retries(0~3)·auto_merge·try. 기존 필드는 유지한다. paths(스텝이 바꿀 파일·폴더)·needs(먼저 끝나야 할 스텝 id, 없으면 [])가 빠진 스텝은 채우고, 스텝을 고치면 그 paths·needs도 맞춘다(동시 실행 판단에 쓰임).",
+    "- 계획 형식: goal, steps(최대 10개, 각 id·title·task·done_when, 선택 stop_if·model·paths·needs), 선택 phase·plain·context·max_retries(0~3)·auto_merge·try. 기존 필드는 유지한다. paths(스텝이 바꿀 파일·폴더)·needs(먼저 끝나야 할 스텝 id, 없으면 [])가 빠진 스텝은 채우고, 스텝을 고치면 그 paths·needs도 맞춘다(동시 실행 판단에 쓰임).",
+    PLAIN_RULE,
+    plainNote(plan),
     ...C.planSelfCheckBlock(),
     ...(codex ? [] : [bashRule(PLAN_BASH)]),
     "## 결과 (둘 다 반드시 작성 — 이미 된 일이면 위 규칙대로 PLAN_ALREADY_DONE.md 하나만)",
@@ -83,10 +81,10 @@ export function revisePrompt({ plan, review, final, whole = false, codex = false
   ].join("\n\n");
 }
 
-/** Replace the first ```json block of the Issue body with the revised plan. Returns null if the body has no block. */
+/** Replace the first ```json block of the Issue body with the revised plan. Returns null if the body has no block. 원문의 phase·plain은 plan에 없어도 잇는다(2.244.0 — pm-unblock은 정규화한 계획을 넘겨 둘 다 지워졌음). */
 export function replacePlan(body, plan) {
   if (!C.planBlockRe().test(body ?? "")) return null;   // 2.160.0: 계획 블록 정규식은 core 한 곳
-  const block = "```json\n" + JSON.stringify(plan, null, 2) + "\n```";
+  const block = "```json\n" + JSON.stringify(keepRaw(plan, rawFields(body)), null, 2) + "\n```";
   return body.replace(C.planBlockRe(), () => block);
 }
 
@@ -103,6 +101,12 @@ export function normalizeModels(plan) {
   return plan;
 }
 
+/** AI가 적은 짧은 이름: 맨 위 칸이 먼저, 없으면 edits로 적은 것(지금 이름의 일부를 바꾼 것이거나, 지금 이름이 없으면 replace 그대로). */
+function writtenPlain(named, edits, old) {
+  const part = (e) => (typeof e.replace !== "string" ? null : typeof old === "string" && typeof e.find === "string" && e.find ? old.replace(e.find, () => e.replace) : e.replace);
+  return [named, ...edits.map(part)].find((x) => typeof x === "string" && x.trim());
+}
+
 const TOP_FIELDS = ["goal", "context", "model", "max_retries", "auto_merge", "try", "after"];
 const STEP_FIELDS = ["title", "task", "done_when", "stop_if", "model", "paths", "needs"];
 /**
@@ -114,9 +118,11 @@ const STEP_FIELDS = ["title", "task", "done_when", "stop_if", "model", "paths", 
  */
 export function applyChanges(oldPlan, part) {
   const plan = structuredClone(oldPlan), err = (error) => ({ ok: false, error });
-  const { partial: _partial, steps = [], edits = [], ...top } = part;
+  const { partial: _partial, plain: named, steps = [], edits: written = [], ...top } = part;
   if (Array.isArray(top.remove) && !top.remove.length) delete top.remove;
-  if (!Array.isArray(steps) || !Array.isArray(edits)) return err("steps·edits가 목록이 아님");
+  if (!Array.isArray(steps) || !Array.isArray(written)) return err("steps·edits가 목록이 아님");
+  // 2.244.0: plain은 틀려도 다른 고침을 막지 않는다 — 아래 검사와 '바뀌는 것이 없음'에서 빼고, 쓸 수 있는 것만 keepRaw가 고른다
+  const isPlain = (e) => e?.field === "plain", edits = written.filter((e) => !isPlain(e)), plain = writtenPlain(named, written.filter(isPlain), oldPlan.plain);
   const stepOf = (id) => plan.steps.find((s) => s.id === (typeof id === "string" && /^\d+$/.test(id) ? Number(id) : id));
   const isBlank = (v) => v === null || v === undefined || (typeof v === "string" && !v.trim());
   /** 칸 하나를 바꾼다. 못 바꾸면 이유. model만 비울 수 있다(자동 선택으로 돌림). */
@@ -174,7 +180,7 @@ export function applyChanges(oldPlan, part) {
   }
   if ((edits.length || steps.length || Object.keys(top).length) && samePlan(plan, oldPlan)) return err("적은 것이 있는데 바뀌는 것이 없음");
   const v = C.validatePlan(normalizeModels(structuredClone(plan)));
-  return v.ok ? { ok: true, plan } : err(v.error);
+  return v.ok ? { ok: true, plan: keepRaw({ ...plan, plain }, oldPlan) } : err(v.error);
 }
 
 /** 정규화한 계획이 같은가. 글자로 비교하면 엔진이 채운 빈 칸(model: null)만으로 '바뀜'이 되어, 고칠 것이 없는데 다음 감사를 기다리며 멈췄다(2.200.0). */
@@ -206,7 +212,7 @@ export function checkRevised(text, oldPlan, { final = true, whole = true } = {})
   }
   if (raw && typeof raw === "object") {
     for (const k of ["partial", "edits", "remove"]) delete raw[k];   // 적는 법에만 쓰는 칸
-    if (raw.phase === undefined && oldPlan.phase !== undefined) raw.phase = oldPlan.phase;   // AI가 빠뜨려도 단계를 이어받음
+    raw = keepRaw(raw, oldPlan);   // AI가 빠뜨리거나 비워도 단계와 짧은 이름을 이어받음
   }
   normalizeModels(raw);
   const v = C.validatePlan(raw);
@@ -317,8 +323,8 @@ async function publish() {
   const read = (f) => { try { return fs.readFileSync(f, "utf8"); } catch { return ""; } };
   const seen = read(seenFile());   // 없으면(기록 실패) 예전처럼 진행
   if (seen && seen !== seenOf(d)) {
-    // 바뀐 본문이 다음 감사를 연다. 열어 줄 감사가 없으면 — 마지막 라운드, 또는 plan-review가 보는 글(phase 뺌)이 이미 감사한 것 — 지금 계획으로 다시 고친다
-    const { phase: _phase, ...audited } = d.plan, revise = d.final || planHash(audited) === d.review.hash;
+    // 바뀐 본문이 다음 감사를 연다. 열어 줄 감사가 없으면 — 마지막 라운드, 또는 plan-review가 보는 글(phase·plain 뺌)이 이미 감사한 것 — 지금 계획으로 다시 고친다
+    const revise = d.final || planHash(C.parsePlan(issue.body).plan) === d.review.hash;
     if (revise && !(await again(n, String(d.final)))) await gh.post(`/issues/${n}/comments`, { body: "### 🤖 PM 자동 반영 — 멈춤\n\n고치는 사이 계획이 바뀌어 덮어쓰지 않았고, 바뀐 계획으로 다시 고치는 작업도 시작하지 못했습니다. Actions에서 `plan-revise`를 이 Issue 번호로 다시 실행하면 이어집니다." });
     return console.log(`[plan-revise] #${n}: AI가 고치는 사이 계획이 바뀜 — 덮어쓰지 않음${revise ? ", 지금 계획으로 다시 고침" : ""}`);
   }
@@ -345,6 +351,9 @@ async function publish() {
   if (r.ok && !samePlan(r.plan, d.plan)) {
     const body = replacePlan(issue.body, r.plan);
     if (body) { await gh.patch(`/issues/${n}`, { body }); changed = true; saved = body; }   // owner PAT → issues.edited → next audit round
+  } else if (r.ok) {   // 2.244.0: 짧은 이름만 채움 — 해시가 그대로라 새 감사가 열리지 않으므로 '바뀜'으로 세지 않고 아래에서 바로 시작한다. 못 넣어도 계획은 이어 간다
+    const body = withPlain(issue.body, r.plan.plain);
+    if (body !== issue.body) try { await gh.patch(`/issues/${n}`, { body }); saved = body; } catch (e) { console.log(`::warning::[plan-revise] #${n}: 짧은 이름을 넣지 못함(계획은 그대로 진행) — ${e.message}`); }
   }
   // Start now: last round (no more audits), or PM decided nothing needs changing. A broken result before the
   // last round stops here for a person.
@@ -352,7 +361,7 @@ async function publish() {
   const extra = r.ok ? "" : `\n\n⚠️ 고친 계획을 쓰지 못했습니다: ${r.error}`;
   await gh.post(`/issues/${n}/comments`, { body: noteComment({ round: d.review.round, final: d.final, notes: notes + extra, changed, start, hash: ((p) => (p.ok ? planHash(p.plan) : null))(C.parsePlan(saved)) }) });
   if (start) await gh.post(`/issues/${n}/labels`, { labels: [C.LABELS.go] });   // owner label → the engine starts
-  console.log(`[plan-revise] #${n} round ${d.review.round} changed=${changed} final=${d.final}`);
+  console.log(`[plan-revise] #${n} round ${d.review.round} changed=${changed} final=${d.final} plain=${plainProblem(rawFields(saved).plain) ?? "ok"}`);
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
