@@ -85,3 +85,9 @@ export function truncateMiddle(s, max) {
   const tail = max - 1 - head;
   return chars.slice(0, head).join("") + "…" + chars.slice(chars.length - tail).join("");
 }
+
+/** Repeat text n times. Non-strings or a bad count return null. */
+export function repeatText(s, n) {
+  if (typeof s !== "string" || !Number.isInteger(n) || n < 0) return null;
+  return s.repeat(n);
+}

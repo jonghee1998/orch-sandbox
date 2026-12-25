@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { wordCount, charCount, topWords, squashSpaces, truncateText, reverseText, countWords, sentenceCount, truncateMiddle } from "../src/text.mjs";
+import { wordCount, charCount, topWords, squashSpaces, truncateText, reverseText, countWords, sentenceCount, truncateMiddle, repeatText } from "../src/text.mjs";
 
 const table = (fn, rows) => {
   for (const [input, expected] of rows) assert.equal(fn(input), expected, JSON.stringify(input));
@@ -261,6 +261,7 @@ test("truncateMiddle shorter than max", () => {
   assert.equal(truncateMiddle("", 3), "");
   assert.equal(truncateMiddle("ab", 3), "ab");
   assert.equal(truncateMiddle(" a ", 5), " a ");
+  assert.equal(truncateMiddle("  ", 3), "  ");
   assert.equal(truncateMiddle("abc", Number.MAX_SAFE_INTEGER), "abc");
 });
 
@@ -298,4 +299,8 @@ test("truncateMiddle emoji", () => {
 test("truncateMiddle result length is exactly max when cut", () => {
   const s = "가a😀나b😎다c🎉";
   for (let max = 0; max < charCount(s); max++) assert.equal(charCount(truncateMiddle(s, max)), max, String(max));
+});
+
+test("repeatText", () => {
+  table((x) => repeatText(...x), [[["ab", 2], "abab"], [["ab", 0], ""], [[1, 2], null], [["a", -1], null]]);
 });
