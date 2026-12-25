@@ -65,9 +65,25 @@ test("badge: 0은 표시", () => {
   assert.equal(badge("알림", 0), "알림 (0)");
 });
 
-test("badge: 99는 그대로, 100은 99+", () => {
-  assert.equal(badge("알림", 99), "알림 (99)");
-  assert.equal(badge("알림", 100), "알림 (99+)");
+test("badge: 전체 수를 천 단위 쉼표와 함께 표시", () => {
+  for (const [count, shown] of [
+    [99, "99"],
+    [100, "100"],
+    [999, "999"],
+    [1000, "1,000"],
+    [1234, "1,234"],
+    [1234567, "1,234,567"],
+    [1e21, "1,000,000,000,000,000,000,000"],
+    [-0, "0"],
+  ]) {
+    assert.equal(badge("알림", count), `알림 (${shown})`);
+  }
+});
+
+test("badge: 1000 이상이어도 0 이상 정수가 아니면 label만", () => {
+  for (const count of [-1234, 1234.5, "1234", 1234n]) {
+    assert.equal(badge("알림", count), "알림");
+  }
 });
 
 test("badge: label 앞뒤 공백을 지움", () => {
@@ -103,6 +119,27 @@ test("progressBar: 반올림 경계", () => {
   assert.equal(progressBar(50, 5), "███░░ 50%");
 });
 
+test("progressBar: 100 미만이면 100%나 꽉 찬 막대로 보이지 않음", () => {
+  for (const [pct, width, shown] of [
+    [94.9, 10, "█████████░ 95%"],
+    [95, 10, "█████████░ 95%"],
+    [99, 10, "█████████░ 99%"],
+    [99.5, 10, "█████████░ 99%"],
+    [99.6, 10, "█████████░ 99%"],
+    [99.999999, 10, "█████████░ 99%"],
+    [99.6, 4, "███░ 99%"],
+    [99.6, 1, "░ 99%"],
+    [100, 1, "█ 100%"],
+  ]) {
+    assert.equal(progressBar(pct, width), shown);
+  }
+});
+
+test("progressBar: 0보다 큰데 0%로 보이는 것은 그대로", () => {
+  assert.equal(progressBar(0.4), "░░░░░░░░░░ 0%");
+  assert.equal(progressBar(0.5), "░░░░░░░░░░ 1%");
+});
+
 test("progressBar: width 이상값은 10", () => {
   const ten = "█████░░░░░ 50%";
   assert.equal(progressBar(50), ten);
@@ -111,5 +148,5 @@ test("progressBar: width 이상값은 10", () => {
   assert.equal(progressBar(50, 2.5), ten);
   assert.equal(progressBar(50, "4"), ten);
   assert.equal(progressBar(50, NaN), ten);
-  assert.equal(progressBar(50, 1), "█ 50%");
+  assert.equal(progressBar(50, 1), "░ 50%");
 });
