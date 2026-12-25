@@ -1,7 +1,7 @@
 // 시험장: 모의 주문 수량(진짜 주문은 없음).
 
 /** 한 종목에 쓸 수 있는 가장 큰 비율(가진 돈의 %). */
-const MAX_PCT = 30;
+const MAX_PCT = 30; // (시험) 충돌 내기
 
 /** 가진 돈 cash의 pct%(많아야 30%)로 price짜리를 몇 주 살지(반올림, 30%를 넘기면 그 안에 드는 만큼만). 살 수 없으면 0. */
 export function orderSize({ cash, price, pct }) {
