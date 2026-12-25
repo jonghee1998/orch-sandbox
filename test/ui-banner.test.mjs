@@ -86,41 +86,44 @@ test("progressBar: 숫자 아님·NaN·Infinity는 '확인하지 못했어요'",
 });
 
 test("progressBar: 99.6%는 막대 한 칸이 비고 99%", () => {
-  assert.equal(progressBar(99.6), "█████████░ 99%");
-  assert.equal(progressBar(95), "█████████░ 95%");
+  assert.equal(progressBar(99.6), "███████████████████░ 99%");
+  assert.equal(progressBar(95), "███████████████████░ 95%");
 });
 
 test("progressBar: 0.4%는 막대가 비고 1%", () => {
-  assert.equal(progressBar(0.4), "░░░░░░░░░░ 1%");
+  assert.equal(progressBar(0.4), "░░░░░░░░░░░░░░░░░░░░ 1%");
 });
 
 test("progressBar: 음수·100 초과는 잘라서 계산", () => {
-  assert.equal(progressBar(-5), "░░░░░░░░░░ 0%");
-  assert.equal(progressBar(150), "██████████ 100%");
+  assert.equal(progressBar(-5), "░░░░░░░░░░░░░░░░░░░░ 0%");
+  assert.equal(progressBar(150), "████████████████████ 100%");
 });
 
 test("progressBar: 0과 100", () => {
-  assert.equal(progressBar(0), "░░░░░░░░░░ 0%");
-  assert.equal(progressBar(100), "██████████ 100%");
+  assert.equal(progressBar(0), "░░░░░░░░░░░░░░░░░░░░ 0%");
+  assert.equal(progressBar(100), "████████████████████ 100%");
   assert.equal(progressBar(100, 4), "████ 100%");
 });
 
 test("progressBar: 반올림 경계", () => {
-  assert.equal(progressBar(14.9), "█░░░░░░░░░ 15%");
-  assert.equal(progressBar(15), "██░░░░░░░░ 15%");
-  assert.equal(progressBar(42), "████░░░░░░ 42%");
-  assert.equal(progressBar(42.4), "████░░░░░░ 42%");
-  assert.equal(progressBar(42.5), "████░░░░░░ 43%");
+  assert.equal(progressBar(14.9), "███░░░░░░░░░░░░░░░░░ 15%");
+  assert.equal(progressBar(15), "███░░░░░░░░░░░░░░░░░ 15%");
+  assert.equal(progressBar(42), "████████░░░░░░░░░░░░ 42%");
+  assert.equal(progressBar(42.4), "████████░░░░░░░░░░░░ 42%");
+  assert.equal(progressBar(42.5), "█████████░░░░░░░░░░░ 43%");
   assert.equal(progressBar(50, 5), "███░░ 50%");
 });
 
-test("progressBar: width 이상값은 10", () => {
+test("progressBar: 직접 준 width가 이상값이면 10", () => {
   const ten = "█████░░░░░ 50%";
-  assert.equal(progressBar(50), ten);
   assert.equal(progressBar(50, 0), ten);
   assert.equal(progressBar(50, -3), ten);
   assert.equal(progressBar(50, 2.5), ten);
   assert.equal(progressBar(50, "4"), ten);
   assert.equal(progressBar(50, NaN), ten);
   assert.equal(progressBar(50, 1), "█ 50%");
+});
+
+test("progressBar: 칸 수를 안 주면 20칸, 40%는 8칸이 참", () => {
+  assert.equal(progressBar(40), "████████░░░░░░░░░░░░ 40%");
 });
