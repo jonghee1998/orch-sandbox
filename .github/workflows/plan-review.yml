@@ -13,7 +13,7 @@ permissions: {}
 
 jobs:
   engine:
-    uses: jonghee1998/ai-orchestrator/.github/workflows/engine-plan-review.yml@1a0194a843400c4250a4d165239a92fbd3a00cde
+    uses: jonghee1998/ai-orchestrator/.github/workflows/engine-plan-review.yml@c3da9ebbefe13be412411f5b565ddbe2e186e608
     permissions:
       actions: write
       contents: read
@@ -24,5 +24,5 @@ jobs:
       CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
       CODEX_AUTH_KEY: ${{ secrets.CODEX_AUTH_KEY }}
     with:
-      engine_ref: 1a0194a843400c4250a4d165239a92fbd3a00cde
+      engine_ref: c3da9ebbefe13be412411f5b565ddbe2e186e608
       issue: ${{ inputs.issue }}
