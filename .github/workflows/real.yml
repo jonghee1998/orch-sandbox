@@ -21,6 +21,7 @@ jobs:
           echo "cases=$(jq -c . cases/run.json)" >> "$GITHUB_OUTPUT"; echo "fix=$(jq -c . cases/fix.json)" >> "$GITHUB_OUTPUT"
   review:
     needs: list
+    if: needs.list.outputs.cases != '[]'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy: { fail-fast: false, max-parallel: 10, matrix: { k: "${{ fromJSON(needs.list.outputs.cases) }}" } }
@@ -97,7 +98,7 @@ jobs:
         working-directory: ${{ runner.temp }}/w
         env:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          MODEL: ${{ steps.mk.outputs.args }}
+          ARGS: ${{ steps.mk.outputs.args }}
           ONE_BASE: base
           TOOLS: >-
             --tools "Read,Write,Edit,Glob,Grep,Bash"
@@ -106,9 +107,9 @@ jobs:
         run: |
           O=$RUNNER_TEMP/one/oneshot.mjs; node $O prompt make; mv "$RUNNER_TEMP/prompt.md" "$RUNNER_TEMP/a.md"; node $O prompt fix
           { cat "$RUNNER_TEMP/a.md"; printf '\n\n# 지금 상태\n이 저장소의 마지막 커밋이 위 부탁을 만든 코드다(git show로 본다). 처음부터 다시 만들지 말고 아래만 고친다.\n\n'; cat "$RUNNER_TEMP/prompt.md"; } > "$RUNNER_TEMP/p.md"
-          eval "claude -p --max-turns 100 $MODEL $TOOLS --output-format stream-json --verbose" < "$RUNNER_TEMP/p.md" > "$RUNNER_TEMP/ai.jsonl" || echo "::warning::종료 $?"
+          eval "claude -p --max-turns 100 $ARGS $TOOLS --output-format stream-json --verbose" < "$RUNNER_TEMP/p.md" > "$RUNNER_TEMP/ai.jsonl" || echo "::warning::종료 $?"
           jq -s . "$RUNNER_TEMP/ai.jsonl" > "$RUNNER_TEMP/ai.json"; node "$RUNNER_TEMP/orch/tokens.mjs" oneshot-fix "$RUNNER_TEMP/ai.json"
-          cat .orch/SUMMARY.md; git rm -rq --cached .orch 2>/dev/null; rm -r .orch; git add -A; git -c user.name=o -c user.email=o@users.noreply.github.com commit -qm "지적 고침"; git show --format= HEAD
+          cat .orch/SUMMARY.md; rm -r .orch; git add -A; git -c user.name=o -c user.email=o@users.noreply.github.com commit -qm "지적 고침"; git show --format= HEAD
       - id: model
         run: node "$RUNNER_TEMP/orch/models.mjs" step-review
       - name: 독립 검수

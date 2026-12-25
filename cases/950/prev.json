@@ -1,0 +1,22 @@
+{
+ "verdict": "FAIL",
+ "summary": "기본 모양(조각 하나 설치 실패 + 모으는 검사, 조각 둘 + 모으는 검사)은 부탁대로 동작하고 core.test 141개, flow.test 관련 13개가 통과했다. 그러나 같은 실행에서 다른 설치 실패·시간 초과가 모으는 검사보다 늦게 끝나면 여전히 '코드 실패가 섞임'으로 읽혀 고치기를 맡긴다(.orch/check.mjs로 재현). 또 버전 번호 일괄 치환 실수로 이 스텝과 무관한 두 줄의 'VERSION'이 '2.220.0ION'으로 망가졌다.\n참고: hasNoCheckout은 이름에 'checkout'·'내려받기'가 있을 때만 알아봐서 단계 이름이 'Check out code'면 코드를 받은 잡도 '안 받음'으로 본다(설치 실패 뒤에 시작한 잡이면 코드 실패인데 한 번 더 돌린 뒤 고치기로 감).\n참고: flow.test의 가짜 rerun-failed-jobs는 db.failRerun을 보지 않아, 실행째 다시 돌리기가 거절될 때 고치기로 가는 경로는 시험되지 않는다(코드로는 맞음).\n참고: 전체 npm test는 돌리지 않았다(CI 확인 몫). 퀀트·티칭의 실제 워크플로 파일은 이 저장소에 없어 직접 보지 못했다.",
+ "findings": [
+  {
+   "path": "scripts/orch/core.mjs",
+   "line": 1247,
+   "body": "경우 표에 없던 경우: 같은 실행에 원인 검사가 둘 이상이고 그중 하나가 모으는 검사보다 늦게 끝남. collectorFailed가 `same.every(completed_at <= start)`로 같은 실행의 모든 원인이 모으는 검사 시작 전에 끝났기를 요구한다. 모으는 검사는 자기가 기다리는 조각만 끝나면 시작하므로, 관계없는 다른 잡이 나중에 설치 실패·시간 초과로 끝나면 모으는 검사로 인정되지 않고 infraRerun이 '코드 실패(failure)가 섞임'을 돌려줘 고칠 것 없는 고치기를 맡긴다. 부탁 1번('설치만 실패했으면 고치기를 맡기지 않고')과 어긋난다. core 함수들을 main.rerunInfraChecks와 같은 순서로 불러 재현한 반례 셋: (a) test-part 설치 실패(0~3분) + 모으는 test 실패(6~7분) + 별도 screens 설치 실패(0~17분) → ok:false. (b) (a)에서 screens가 timed_out(0~25분) → ok:false. (c) 나눈 묶음이 둘(test-part→test, screens-part→screens)이고 두 번째 묶음이 늦게 끝남 → ok:false. 같은 입력에서 screens가 5분에 끝나면 ok:true라 끝난 순서만으로 결과가 갈린다. 패키지 미러가 느려 여러 잡이 같이 넘어지는 때에 실제로 나올 수 있는 모양이다. 기대: 세 경우 모두 고치기 대신 rerun-failed-jobs 한 번. 예를 들어 같은 실행의 원인 중 하나라도 모으는 검사 시작 전에 끝났으면 인정한다(코드를 내려받은 잡의 코드 실패는 main의 break가 이미 막는다). core.test·flow.test에 이 순서들을 더하고 ORCH_MANUAL 154줄의 '실패한 작업이 모두 끝난 뒤 시작한 것' 설명과 docs/changes/2.220.0.json의 dev 설명도 맞춘다."
+  },
+  {
+   "path": "scripts/orch/core.mjs",
+   "line": 285,
+   "body": "스텝과 무관한 plansDisjoint 주석의 `scripts/orch/VERSION`이 `scripts/orch/2.220.0ION`으로 바뀌었다('VERS'를 버전 번호로 일괄 치환한 실수). 없는 파일 이름이 되어 설명이 틀리고, 엔진을 함께 쓰는 저장소들에 그대로 퍼진다. 원래대로 `scripts/orch/VERSION`으로 되돌린다."
+  },
+  {
+   "path": "scripts/orch/core.test.mjs",
+   "line": 1866,
+   "body": "같은 치환 실수로 스텝과 무관한 2.191.0 테스트의 단언 설명 '둘 다 VERSION을 올림'이 '둘 다 2.220.0ION을 올림'으로 망가졌다. 원래 문구로 되돌린다."
+  }
+ ],
+ "asks": []
+}
