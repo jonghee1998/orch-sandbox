@@ -1,0 +1,66 @@
+# 실제 지적 다시 보기(이 갈래에만): 예전에 첫 검수에서 지적받은 코드에 검수만 돌린다. 예전 지적 글은 여기에 없다. PR·댓글 없음.
+name: oneshot-real
+on:
+  push:
+    branches: [orch/oneshot-real]
+    paths: [cases/run.json]
+permissions: { contents: read }
+env:
+  CLI: '2.1.341'
+  ENGINE: 087af90ad2ad53f442e1ba796b70fdd2228135af
+  CLAUDE_CODE_PROMPT_CACHE_TTL: 5m
+  CLAUDE_CODE_DISABLE_BUNDLED_SKILLS: '1'
+jobs:
+  list:
+    runs-on: ubuntu-latest
+    outputs: { cases: "${{ steps.l.outputs.cases }}" }
+    steps:
+      - uses: actions/checkout@v4
+      - id: l
+        run: echo "cases=$(jq -c . cases/run.json)" >> "$GITHUB_OUTPUT"
+  review:
+    needs: list
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy: { fail-fast: false, max-parallel: 10, matrix: { k: "${{ fromJSON(needs.list.outputs.cases) }}" } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/cache@v4
+        with: { path: ~/.orch-cli/claude, key: "orch-cli-claude-2.1.341-${{ runner.os }}-${{ runner.arch }}" }
+      - name: 준비 (심은 자료는 검수가 못 보게 지움)
+        env: { K: "${{ matrix.k }}" }
+        run: |
+          [ -x ~/.orch-cli/claude/bin/claude ] || npm i -g --prefix ~/.orch-cli/claude "@anthropic-ai/claude-code@$CLI" >/dev/null 2>&1 &
+          echo "$HOME/.orch-cli/claude/bin" >> "$GITHUB_PATH"
+          T=$RUNNER_TEMP; git init -q $T/eng; git -C $T/eng fetch -q --depth 1 https://github.com/jonghee1998/ai-orchestrator.git "$ENGINE"; git -C $T/eng checkout -q FETCH_HEAD -- scripts/orch; mv $T/eng/scripts/orch $T/orch; rm -rf $T/eng
+          mkdir $T/one; cp oneshot.mjs cases/$K/ask.json $T/one/; B=$(jq -r .base cases/$K/meta.json); H=$(jq -r .head cases/$K/meta.json)
+          git init -q $T/hub; git -C $T/hub fetch -q --depth 1 https://github.com/jonghee1998/ai-orchestrator.git $B $H
+          C="git -c user.name=o -c user.email=o@users.noreply.github.com"; mkdir $T/w; cd $T/w; git init -q .
+          export GIT_INDEX_FILE=$T/idx
+          t() { git -C $T/hub archive $1 | tar x -C $2; }
+          mkdir $T/b; t $B $T/b; git --work-tree=$T/b add -A; $C commit -qm base; git update-ref refs/remotes/origin/base HEAD
+          t $H $T/w; git add -A
+          printf '%s\n\n## 변경 요약\n부탁대로 코드와 테스트를 만들었다.\n\n## 부탁과 다르게 정한 것\n없음\n\n## 완료 기준 확인\n- ✅ 모두 충족, 이어진 테스트 통과\n' "$(jq -r .plain $T/one/ask.json)" > $T/m; git -c user.name=o -c user.email=o@users.noreply.github.com commit -qF $T/m
+          unset GIT_INDEX_FILE; git reset -q; git show --stat --format=%h | tail -12; npm ci --ignore-scripts >/dev/null 2>&1 || echo 'npm ci 실패'; git status --short | head -3; wait
+      - id: model
+        run: node "$RUNNER_TEMP/orch/models.mjs" step-review
+      - name: 독립 검수
+        working-directory: ${{ runner.temp }}/w
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          MODEL: ${{ steps.model.outputs.args }}
+          ONE_BASE: base
+          TOOLS: >-
+            ${{ vars.ORCH_CMD_LOCK != 'off' && '--permission-mode dontAsk' || '' }}
+            --tools "Read,Write,Glob,Grep,Bash,Agent"
+            --allowedTools "Read,Glob,Grep,Write,Task,Agent,Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(npm test:*),Bash(npm run:*),Bash(npx tsc:*),Bash(node:*),Bash(pytest:*),Bash(python -m pytest:*),Bash(python3:*),Bash(ls:*),Bash(mkdir:*)"
+        run: |
+          node "$RUNNER_TEMP/one/oneshot.mjs" prompt review
+          eval "claude -p --max-turns 40 $MODEL $TOOLS --output-format stream-json --verbose" < "$RUNNER_TEMP/prompt.md" > "$RUNNER_TEMP/ai.jsonl" || echo "::warning::종료 $?"
+          jq -s . "$RUNNER_TEMP/ai.jsonl" > "$RUNNER_TEMP/ai.json"; node "$RUNNER_TEMP/orch/tokens.mjs" oneshot-review "$RUNNER_TEMP/ai.json"
+      - name: 판정
+        if: always()
+        working-directory: ${{ runner.temp }}/w
+        run: echo "[verdict] $(jq -c . .orch/REVIEW.json)"
