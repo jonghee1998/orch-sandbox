@@ -30,7 +30,7 @@ permissions: {}
 
 jobs:
   engine:
-    uses: jonghee1998/ai-orchestrator/.github/workflows/engine-orchestrator.yml@orch/short-two
+    uses: jonghee1998/ai-orchestrator/.github/workflows/engine-orchestrator.yml@engine-canary
     permissions:
       actions: write
       checks: read
@@ -43,6 +43,6 @@ jobs:
       CODEX_AUTH_KEY: ${{ secrets.CODEX_AUTH_KEY }}
     with:
       check_secrets: true
-      engine_ref: orch/short-two
+      engine_ref: engine-canary
       pr: ${{ inputs.pr }}
       review_run: ${{ inputs.review_run }}

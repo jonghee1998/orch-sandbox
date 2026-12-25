@@ -13,7 +13,7 @@ permissions: {}
 
 jobs:
   engine:
-    uses: jonghee1998/ai-orchestrator/.github/workflows/engine-plan-review.yml@orch/short-two
+    uses: jonghee1998/ai-orchestrator/.github/workflows/engine-plan-review.yml@engine-canary
     permissions:
       actions: write
       contents: read
@@ -24,5 +24,5 @@ jobs:
       CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
       CODEX_AUTH_KEY: ${{ secrets.CODEX_AUTH_KEY }}
     with:
-      engine_ref: orch/short-two
+      engine_ref: engine-canary
       issue: ${{ inputs.issue }}
