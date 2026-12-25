@@ -1,4 +1,5 @@
 import 'server-only';
+import { MACRO_FRESH_SQL, buildMacroFresh, type MacroFresh, type MacroFreshRow } from './macroFresh';
 import { memo } from './memo';
 import {
   REQUIRED_SOURCES_SQL, STREAK_DAYS_SQL, buildSources, dayOk, judgePhase1, kstToday, statusCacheKey, streakWindow,
@@ -6,11 +7,17 @@ import {
 } from './streak';
 
 export type { SourceStatus } from './streak';
-export type DataStatus = { sources: SourceStatus[]; dbBytes: number | null; briefDate: string | null; aiAt: string | null; phase1: Phase1 | null };
+export type DataStatus = {
+  sources: SourceStatus[]; dbBytes: number | null; briefDate: string | null; aiAt: string | null; phase1: Phase1 | null;
+  /** 지표 계열별 최신 기준일·멈춤(값 없음). null = 조회 실패 */
+  macro: MacroFresh[] | null;
+};
 
 const NAMES: Record<string, string> = {
   tiingo: '미국 시세 (Tiingo)', fred: '미국 경제 지표 (FRED)', 'data.go.kr': '한국 시세·지수 (data.go.kr)',
   google_news: '뉴스 (구글 뉴스)', finnhub: '미국 뉴스 (Finnhub)', sec: '미국 재무 (SEC)', naver: '한국 뉴스 (네이버)',
+  westmetall: '구리 (Westmetall)', opendart: '한국 재무 (OpenDART)', ecos: '한국 경제 지표 (한국은행 ECOS)',
+  opendart_filings: '한국 공시 목록 (OpenDART)', sec_filings: '미국 공시 목록 (SEC)',
 };
 export const sourceName = (s: string) => NAMES[s] ?? s;
 
@@ -67,9 +74,15 @@ async function readStatus(today: string): Promise<DataStatus | null> {
       const rows = (await sql.query(REQUIRED_SOURCES_SQL, [])) as { source: string }[];
       required = rows.map((r) => r.source);
     } catch (e) { console.error('getStatus: 필수 소스 조회 실패', e instanceof Error ? e.name : 'unknown'); required = null; }
+    // 지표 계열별 최신 기준일: 문장·판정은 lib/macroFresh.ts. 실패해도 위 값들은 그대로 보인다.
+    let macro: MacroFresh[] | null = null;
+    try {
+      const rows = (await sql.query(MACRO_FRESH_SQL, [today])) as MacroFreshRow[];
+      macro = buildMacroFresh(rows, today);
+    } catch (e) { console.error('getStatus: 지표 날짜 조회 실패', e instanceof Error ? e.name : 'unknown'); macro = null; }
     const sources = buildSources(runs, streakDays, today);
     const phase1 = streakDays && required ? judgePhase1(required, streakDays, today) : null;
-    return { sources, dbBytes, briefDate: brief?.d ?? null, aiAt: brief?.ai ?? null, phase1 };
+    return { sources, dbBytes, briefDate: brief?.d ?? null, aiAt: brief?.ai ?? null, phase1, macro };
   } catch (e) {
     console.error('getStatus: DB 읽기 실패', e instanceof Error ? e.name : 'unknown');
     return null;

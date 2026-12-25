@@ -356,3 +356,27 @@ test('수집 연속 판정 문서·화면이 lib/streak.ts 상수와 맞다', as
   const page = read('app/data/page.tsx');
   for (const w of ['streakLabel(', '1단계 2주 연속', '미달(완료 기록 없음)', '최근 7일 수집 기록이 없어요.']) assert.ok(page.includes(w), w);
 });
+
+test('지표 최신 날짜 문서가 lib/macroFresh.ts 상수와 맞다', async () => {
+  const { FRESH_WINDOW_DAYS, FRESH_MIN_LIMIT_DAYS, FRESH_GAP_MULT } = await import('../lib/macroFresh.ts');
+  const HEAD = '## 지표 최신 날짜(멈춤 점검)';
+  const doc = read('docs/DATA_SOURCES.md');
+  // 수집 연속 판정 절(끝의 순이익 문단 포함) 뒤, 공시 목록 절 바로 앞
+  const heads = doc.split('\n').filter((l) => l.startsWith('## ')).map((l) => l.trim());
+  const at = heads.indexOf(HEAD);
+  assert.ok(at > 0, '지표 최신 날짜 절이 있어야 한다');
+  assert.deepEqual([heads[at - 1], heads[at + 1]], ['## 수집 연속 판정(1단계 완료 조건)', '## 공시 목록(filings)']);
+  const rest = doc.slice(doc.indexOf(`\n${HEAD}`) + 1);
+  const sec = rest.slice(0, rest.indexOf('\n## '));
+  assert.ok(!sec.includes('순이익 계정 이름'), '순이익 문단은 앞 절에 그대로 둔다');
+  const want = [FRESH_WINDOW_DAYS, FRESH_MIN_LIMIT_DAYS, FRESH_GAP_MULT];
+  const m = sec.match(/^- 기준: 창 (\d+)일 · 최소 (\d+)일 · (\d+) × 평소 간격 \(FRESH_WINDOW_DAYS·FRESH_MIN_LIMIT_DAYS·FRESH_GAP_MULT, replay\/quant-408b\/lib\/macroFresh\.ts\)$/m);
+  assert.ok(m, '기준 줄이 있어야 한다');
+  assert.deepEqual(m.slice(1).map(Number), want);
+  // 풀어 쓴 줄의 숫자도 기준 줄과 같다
+  const win = sec.match(/오늘부터 거꾸로 (\d+)일/);
+  const limit = sec.match(/max\((\d+), (\d+) × 평소 간격\)/);
+  assert.ok(win && limit, '평소 간격·멈춤 줄이 있어야 한다');
+  assert.deepEqual([win[1], limit[1], limit[2]].map(Number), want);
+  for (const w of ['macro_series', 'ref_date', '주기 모름', '목록에서 빼지 않고 멈춤으로']) assert.ok(sec.includes(w), w);
+});
