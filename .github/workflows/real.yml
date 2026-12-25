@@ -22,7 +22,7 @@ jobs:
     needs: list
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    strategy: { fail-fast: false, max-parallel: 12, matrix: { k: "${{ fromJSON(needs.list.outputs.cases) }}" } }
+    strategy: { fail-fast: false, max-parallel: 19, matrix: { k: "${{ fromJSON(needs.list.outputs.cases) }}" } }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
