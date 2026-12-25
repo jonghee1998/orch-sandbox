@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { clampNumber, roundTo } from '../src/num.mjs';
+import { clampInt, clampNumber, roundTo } from '../src/num.mjs';
 
 test('roundTo: 숫자 아님·digits 범위 밖은 null', () => {
   for (const bad of ['1', '', ' ', null, undefined, {}, [], true, NaN, Infinity, -Infinity]) {
@@ -94,4 +94,28 @@ test('clampNumber: -0은 0', () => {
 test('clampNumber: 아주 큰 값', () => {
   assert.equal(clampNumber(Number.MAX_VALUE, -Number.MAX_VALUE, 1), 1);
   assert.equal(clampNumber(Number.MIN_VALUE, 0, 1), Number.MIN_VALUE);
+});
+
+test('clampInt: 정수가 아니면 min', () => {
+  for (const bad of [5.5, 99.5, '5', '', null, undefined, {}, [], [5], true, 5n, NaN, Infinity, -Infinity]) {
+    assert.equal(clampInt(bad, 2, 10), 2);
+  }
+});
+
+test('clampInt: 정수는 min~max로 제한', () => {
+  for (const [value, min, max, want] of [
+    [1, 2, 10, 2], // min보다 작음
+    [-99, -5, 5, -5],
+    [11, 2, 10, 10], // max보다 큼
+    [Number.MAX_VALUE, 2, 10, 10],
+    [5, 2, 10, 5], // 사이
+    [-3, -5, 5, -3],
+    [0, -5, 5, 0],
+    [-0, -5, 5, -0], // 그대로 돌려준다
+    [2, 2, 10, 2], // 경계
+    [10, 2, 10, 10],
+    [4, 3, 3, 3], // min과 max가 같음
+  ]) {
+    assert.equal(clampInt(value, min, max), want, `clampInt(${value}, ${min}, ${max})`);
+  }
 });
