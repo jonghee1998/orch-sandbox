@@ -504,12 +504,23 @@ try {
       if (!/text-danger/.test((await cardOf("orch-fourth").getByTestId("arch-note").getAttribute("class")) ?? "")) problems.push("[architecture] 구조 읽기 실패 문구가 danger 색이 아님");
       // 자기 카드를 펼친다: 기존 구조 탭 문구 5개 + 구조도
       await tog(SELF).click();
-      for (const text of ["아키텍처", "배포 · 비밀값", "보조 도구", "Impeccable", "Playwright", "매시 7·27·47분", "멈추면 바로", "자동 모드·Codex 켜짐일 때 Codex PM", "자동으로 풀 수 있으면", "사람 판단 요청", "최종 PR 문제·3회 소진", "재감사 없이 시작", "deploy 워크플로"]) {
+      for (const text of ["아키텍처", "배포 · 비밀값", "보조 도구", "Impeccable", "Playwright", "매시 7·27·47분", "멈추면 바로", "자동 모드일 때 PM AI(Codex, 못 쓰면 Opus)", "자동으로 풀 수 있으면", "사람 판단 요청", "최종 PR 문제·3회 소진", "재감사 없이 시작", "deploy 워크플로", "orch:screen-ok", "지킴이가 3시간마다"]) {
         try { await page.getByText(text, { exact: false }).first().waitFor({ timeout: 15000 }); }
         catch { problems.push(`[architecture] 자기 카드를 펼쳐도 '${text}' 가 보이지 않음`); }
       }
       if ((await page.getByText("20분마다", { exact: false }).count()) || (await page.getByText("예약 작업", { exact: false }).count())) problems.push("[architecture] 옛 순찰·점검 문구가 남아 있음");
       if (!(await page.getByTestId("arch-diagram").count())) problems.push("[architecture] 자기 카드를 펼쳐도 arch-diagram 이 없음");
+      // 2.243.1: 자기 구조 그림(고정 SVG 4개)의 글자가 그림 밖이나 자기 상자 밖으로 나가지 않는다(글을 고칠 때 폭 확인)
+      const spill = await cardOf(SELF).locator("svg[role=img]").evaluateAll((svgs) => svgs.flatMap((svg) => {
+        const vb = svg.viewBox.baseVal, rects = [...svg.querySelectorAll("rect")].map((r) => r.getBBox());
+        return [...svg.querySelectorAll("text")].flatMap((t) => {
+          const b = t.getBBox(), cx = b.x + b.width / 2, cy = b.y + b.height / 2;
+          const box = rects.filter((r) => cx > r.x && cx < r.x + r.width && cy > r.y && cy < r.y + r.height).sort((p, q) => p.width * p.height - q.width * q.height)[0] ?? vb;
+          return b.x < box.x - 0.5 || b.x + b.width > box.x + box.width + 0.5 || b.y < box.y - 0.5 || b.y + b.height > box.y + box.height + 0.5
+            ? [`'${t.textContent}' x ${b.x.toFixed(1)}~${(b.x + b.width).toFixed(1)} y ${b.y.toFixed(1)}~${(b.y + b.height).toFixed(1)} (상자 x ${box.x}~${box.x + box.width} y ${box.y}~${box.y + box.height})`] : [];
+        });
+      }));
+      for (const x of spill) problems.push(`[architecture] 구조 그림 글자가 상자 밖: ${x}`);
       // orch-second 를 펼친다: 섹션 2개, 표, svg, 글자는 같은 g 의 rect 안
       await tog("orch-second").click();
       const sec2 = cardOf("orch-second");
