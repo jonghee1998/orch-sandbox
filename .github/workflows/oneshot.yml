@@ -1,0 +1,121 @@
+# 한 번에 만드는 짧은 길(시험, 이 갈래에만 있음 — main·엔진과 무관). 부탁 파일을 올리면 make가, PR이 열리거나 고쳐지면 review가 돈다.
+name: oneshot
+run-name: "oneshot ${{ github.event_name == 'push' && 'make' || 'review' }}"
+on:
+  push:
+    branches: [orch/oneshot-base]
+    paths: [.oneshot/ask.json]
+  pull_request:
+    branches: [orch/oneshot-base]
+    types: [opened, synchronize]
+permissions:
+  contents: read
+env:
+  CLI: '2.1.341'
+  ENGINE: 087af90
+  CLAUDE_CODE_PROMPT_CACHE_TTL: 5m
+  CLAUDE_CODE_DISABLE_BUNDLED_SKILLS: '1'
+  BASH_DEFAULT_TIMEOUT_MS: '600000'
+jobs:
+  make:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions: { contents: read, issues: read, pull-requests: read, checks: read, actions: read }
+    env:
+      READ_TOKEN: ${{ github.token }}
+      TOOLS: >-
+        --tools "Read,Write,Edit,Glob,Grep,Bash"
+        --allowedTools "Edit,Write,Read,Glob,Grep,LS,Bash(npm:*),Bash(npx:*),Bash(node:*),Bash(python3:*),Bash(python:*),Bash(ls:*),Bash(cat:*),Bash(mkdir:*),Bash(echo:*),Bash(printf:*),Bash(head:*),Bash(tail:*),Bash(grep:*),Bash(wc:*),Bash(cd:*),Bash(git status:*),Bash(git diff:*),Bash(git log:*)"
+        --permission-mode acceptEdits --disallowedTools "ScheduleWakeup,CronCreate,Bash(rm:*),Bash(rmdir:*),Bash(mv:*),Bash(cp:*)"
+    steps:
+      - &checkout
+        uses: actions/checkout@v4
+        with: { ref: "${{ github.event.pull_request.head.sha || github.sha }}", fetch-depth: "${{ github.event_name == 'push' && 1 || 0 }}", persist-credentials: false }
+      - &node
+        uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - &cache
+        uses: actions/cache@v4
+        with: { path: ~/.orch-cli/claude, key: "orch-cli-claude-2.1.341-${{ runner.os }}-${{ runner.arch }}" }
+      - &setup
+        name: 도구 준비 (AI 실행기, 엔진의 검수 지시문)
+        run: |
+          [ -x ~/.orch-cli/claude/bin/claude ] || npm i -g --prefix ~/.orch-cli/claude "@anthropic-ai/claude-code@$CLI" >/dev/null 2>&1
+          echo "$HOME/.orch-cli/claude/bin" >> "$GITHUB_PATH"
+          git clone -q --filter=blob:none --no-checkout https://github.com/jonghee1998/ai-orchestrator.git "$RUNNER_TEMP/eng"
+          git -C "$RUNNER_TEMP/eng" checkout -q "$ENGINE" -- scripts/orch && mv "$RUNNER_TEMP/eng/scripts/orch" "$RUNNER_TEMP/orch"
+          cp -r .oneshot "$RUNNER_TEMP/one"
+      - &model
+        name: 모델 (엔진 정책)
+        id: model
+        run: node "$RUNNER_TEMP/orch/models.mjs" step-review
+        env: { ORCH_SONNET: "${{ vars.ORCH_SONNET }}", ORCH_OPUS: "${{ vars.ORCH_OPUS }}", ORCH_FABLE: "${{ vars.ORCH_FABLE }}" }
+      - name: 계획하고 끝까지 만들기
+        env: { CLAUDE_CODE_OAUTH_TOKEN: "${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}", MODEL: "${{ steps.model.outputs.args }}" }
+        run: &ai |
+          M=${MODE:-make}; node "$RUNNER_TEMP/one/oneshot.mjs" prompt $M
+          eval "env -u READ_TOKEN claude -p ${RESUME:+--continue} --max-turns ${TURNS:-150} $MODEL $TOOLS --output-format stream-json --verbose" < "$RUNNER_TEMP/prompt.md" > "$RUNNER_TEMP/ai.jsonl" || echo "::warning::AI 종료 코드 $?"
+          jq -s . "$RUNNER_TEMP/ai.jsonl" > "$RUNNER_TEMP/ai.json"
+          node "$RUNNER_TEMP/orch/tokens.mjs" "oneshot-$M" "$RUNNER_TEMP/ai.json"
+          jq -e '[.[]|select(.type=="result")]|last|.is_error==false' "$RUNNER_TEMP/ai.json"
+      - name: 올리고 검수·자동 검사 기다리기
+        id: w1
+        env: { BOT_PAT: "${{ secrets.BOT_PAT }}" }
+        run: &wait node "$RUNNER_TEMP/one/oneshot.mjs" publish && node "$RUNNER_TEMP/one/oneshot.mjs" wait
+      - name: 고치기 1 (같은 대화)
+        if: steps.w1.outputs.ok == 'false'
+        env: { CLAUDE_CODE_OAUTH_TOKEN: "${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}", MODEL: "${{ steps.model.outputs.args }}", MODE: fix, RESUME: '1' }
+        run: *ai
+      - name: 다시 올리고 기다리기 1
+        id: w2
+        if: steps.w1.outputs.ok == 'false'
+        env: { BOT_PAT: "${{ secrets.BOT_PAT }}" }
+        run: *wait
+      - name: 고치기 2 (같은 대화)
+        if: steps.w2.outputs.ok == 'false'
+        env: { CLAUDE_CODE_OAUTH_TOKEN: "${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}", MODEL: "${{ steps.model.outputs.args }}", MODE: fix, RESUME: '1' }
+        run: *ai
+      - name: 다시 올리고 기다리기 2
+        id: w3
+        if: steps.w2.outputs.ok == 'false'
+        env: { BOT_PAT: "${{ secrets.BOT_PAT }}" }
+        run: *wait
+      - name: 시험 갈래에 합치기
+        if: steps.w1.outputs.ok == 'true' || steps.w2.outputs.ok == 'true' || steps.w3.outputs.ok == 'true'
+        env: { BOT_PAT: "${{ secrets.BOT_PAT }}" }
+        run: node "$RUNNER_TEMP/one/oneshot.mjs" merge
+
+  review:
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions: { contents: read, issues: write, pull-requests: write }
+    env:
+      READ_TOKEN: ${{ github.token }}
+      PR: ${{ github.event.pull_request.number }}
+      SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - *checkout
+      - *node
+      - *cache
+      - *setup
+      - *model
+      - name: 독립 검수 (읽기 전용, 엔진과 같은 지시문·권한)
+        id: ai
+        continue-on-error: true
+        env:
+          READ_TOKEN: ${{ github.token }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          MODEL: ${{ steps.model.outputs.args }}
+          MODE: review
+          TURNS: '40'
+          TOOLS: >-
+            ${{ vars.ORCH_CMD_LOCK != 'off' && '--permission-mode dontAsk' || '' }}
+            --tools "Read,Write,Glob,Grep,Bash,Agent"
+            --allowedTools "Read,Glob,Grep,Write,Task,Agent,Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(npm test:*),Bash(npm run:*),Bash(npx tsc:*),Bash(node:*),Bash(pytest:*),Bash(python -m pytest:*),Bash(python3:*),Bash(ls:*),Bash(mkdir:*)"
+        run: *ai
+      - name: 판정 남기기
+        if: always()
+        env: { OUTCOME: "${{ steps.ai.outcome }}" }
+        run: node "$RUNNER_TEMP/one/oneshot.mjs" verdict
