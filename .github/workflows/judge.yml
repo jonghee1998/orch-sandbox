@@ -16,4 +16,4 @@ jobs:
           [ -x ~/.orch-cli/claude/bin/claude ] || npm i -g --prefix ~/.orch-cli/claude "@anthropic-ai/claude-code@2.1.341" >/dev/null 2>&1
           echo "$HOME/.orch-cli/claude/bin" >> "$GITHUB_PATH"
       - env: { CLAUDE_CODE_OAUTH_TOKEN: "${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}" }
-        run: node judge.mjs claude-opus-5-6 claude-haiku-5-5
+        run: node judge.mjs claude-opus-5-6
