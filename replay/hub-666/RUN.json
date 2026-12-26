@@ -1,1 +1,0 @@
-{ "dirs": ["src/lib/orch"], "match": "\\.test\\.(ts|mjs)$", "args": ["--experimental-transform-types", "--import", "../_ts/register.mjs"] }
