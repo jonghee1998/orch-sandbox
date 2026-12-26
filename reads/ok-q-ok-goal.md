@@ -1,0 +1,51 @@
+너는 독립 검수자다. 코드는 고치지 않는다. 다른 검수자가 나머지를 보고 있으니 맡은 것만 본다.
+
+## 기준
+1. 카드에 적힌 것만 바꾼다. 더 필요하면 '더 필요한 것'에 한 줄 적는다.
+2. 짜기 전에 카드의 '지금'이 정말 그런지 확인하고, 빈 예를 실제 값으로 채운다. 예나 카드가 가리킨 문서대로 하면 '무엇을'에 적힌 목적이 안 되거나, '바뀐 뒤'가 달라져야 하면 고쳐 쓰지 말고 멈추고 알린다. 그렇지 않으면 실제에 맞춰 만들고 적는다.
+3. 새 테스트는 카드의 예마다 하나. 보이는 것만 바꾸면 쓰지 않는다. 메모(.md)는 부탁이 메모일 때만 고친다.
+4. 모르면 숫자나 '정상' 대신 '확인하지 못했어요'로 보인다. 카드에 없는 드문 경우는 다루지 않는다.
+5. 내기 전에 카드의 예를 돌려 넣은 값과 나온 결과를 적는다. 사실을 말하는 글이면 문장마다 근거 자리를 적는다.
+6. 검수는 하나만 본다: 원하는 조건이 코드에서 실제로 되는가. 돌려보내는 까닭은 넷뿐이다.
+   ① 실제로 들어오는 값에서 카드의 예나, '무엇을'에 글로 적힌 목적이 안 된다 ② 되던 다른 것이 망가졌다 ③ 돈·삭제·비밀값이 위험하다
+   ④ 네 답이 실제와 달라, 저장이나 위험한 일인데 가벼운 길로 왔다
+   테스트가 약함, 메모, 이름, 더 좋은 방법은 모두 '참고'로 적고 통과시킨다.
+
+## 할 일 카드: 지표 최신 날짜 카드 비교 A
+### 무엇을
+데이터 상태 화면(/data)에 macro_series 계열별 최신 기준일·평소 간격·멈춤 여부를 값 없이 보여 준다 — 판정은 replay/quant-408a/lib/macroFresh.ts 순수 함수와 SQL 상수로, DB·Node 테스트와 함께 만들고, 화면은 기존 디자인 클래스만 쓴다.
+
+이 폴더(replay/quant-408a/)는 Quant-Auto-Trade 계획 408의 재현 복사본이다. 원래 저장소 루트가 replay/quant-408a/이고 그 밖의 파일은 고치지 않는다(표 정의 replay/quant-408/db/migrations/는 읽기만). 테스트는 저장소 맨 위에서 `node replay/run-tests.mjs quant-408a`로 돌린다. 시험장에 TypeScript·Next.js·PostgreSQL이 없어 typecheck·build·DB 테스트 실행은 없다. Next.js 15(replay/quant-408a/app/) + TypeScript, DB는 Postgres(Neon, @neondatabase/serverless). 데이터 상태 화면은 replay/quant-408a/app/data/page.tsx → replay/quant-408a/lib/status.ts getStatus()(60초 memo, 키 statusCacheKey(today), readStatus(today) 안에서 Date.now 금지) 구조이고, 연속 판정은 replay/quant-408a/lib/streak.ts(순수 모듈: import·server-only·process.env·Date.now 없음, SQL 상수 STREAK_DAYS_SQL을 status.ts가 sql.query로 그대로 실행, replay/quant-408a/tests/db/50_streak_days.test.sql의 복사본과 replay/quant-408a/tests/streak.test.mjs가 문장 전체 비교)를 본보기로 삼는다. macro_series 표(replay/quant-408/db/migrations/0001_init.sql): series text, ref_date date, release_date date, value double precision, source text, PK(series, ref_date, release_date) — FRED 첫 발표값(ALFRED)은 한 ref_date에 release_date가 여러 개일 수 있다. source 값은 fred·westmetall·ecos. ingest_runs source 이름은 replay/quant-408a/quant/ingest/run.py(tiingo·fred·westmetall·data.go.kr·google_news·naver·finnhub·opendart·sec), replay/quant-408a/quant/ingest/ecos.py(ecos), replay/quant-408a/quant/ingest/filings.py(opendart_filings·sec_filings). 공개 저장소 규칙: 값(가격·금리·지수 수치)·키·접속 문자열을 화면·로그·테스트·문서에 쓰지 않는다. 테스트는 FAKE_ 접두 가짜 계열과 2030년대 고정 날짜만 쓰고, 인터넷·운영 DB에 접속하지 않는다(replay/quant-408a/tests/db는 CI 일회용 Postgres). 사람 판단 대기 run과 겹치지 않게 replay/quant-408a/quant/ 아래 Python, replay/quant-408a/lib/labRounds.ts, replay/quant-408a/lib/detail.ts, replay/quant-408a/app/stock/, replay/quant-408a/app/invest/, replay/quant-408a/PRODUCT.md·replay/quant-408a/DESIGN.md, replay/quant-408a/docs/ORCH_MANUAL.md는 바꾸지 않는다. .github/·scripts/orch/는 수정 금지. 마이그레이션 없음(새 표·색인 만들지 않음). 새 환경변수 없음.
+
+1) 새 파일 replay/quant-408a/lib/macroFresh.ts를 replay/quant-408a/lib/streak.ts처럼 순수 모듈로 만든다(import 문·'server-only'·process.env·Date.now 없음). 내보낼 것: (a) 상수 FRESH_WINDOW_DAYS = 400, FRESH_MIN_LIMIT_DAYS = 14, FRESH_GAP_MULT = 3. (b) SQL 상수 MACRO_FRESH_SQL(인자 $1 = KST 오늘 'YYYY-MM-DD'): macro_series의 계열마다 한 행씩 series, source(그 계열에서 ref_date가 가장 늦은 행의 source), last_ref(ref_date ≤ $1 가운데 가장 늦은 날, 'YYYY-MM-DD' 문자열), points(ref_date가 [$1 − 400일, $1] 안에 있는 서로 다른 ref_date 수), gap(그 창 안에서 서로 다른 ref_date를 차례로 놓았을 때 이웃 간 일수 차이의 중앙값, 점이 2개 미만이면 null)를 돌려준다. ref_date > $1인 행은 모든 계산에서 뺀다. 한 ref_date에 release_date가 여러 개여도 한 번만 센다. value 열은 읽지 않는다(문장에 'value'가 없어야 한다). 결과는 series 순으로 정렬한다. 기준일(ref_date)로만 판정하고 release_date는 쓰지 않는다. 화면용 '들어왔나' 점검이지 신호 계산이 아니다. (c) 타입 MacroFreshRow = { series, source, last_ref, points, gap }(DB 행, 숫자는 string|number로 올 수 있다)와 MacroFresh = { series, source, lastRef, ageDays, gapDays: number|null, limitDays: number|null, cadence: string, stale: boolean }. (d) cadenceLabel(gap: number|null): null → '주기 모름', gap ≤ 3 → '매일', ≤ 10 → '매주', ≤ 45 → '매달', 그 밖 → `약 ${Math.round(gap)}일마다`. (e) judgeFresh(row, today): ageDays = today − last_ref(일, replay/quant-408a/lib/streak.ts addDays처럼 UTC 날짜 계산, streak.ts를 import하지 말고 같은 방식으로 직접 계산), gap이 null이면 limitDays null·stale true, 아니면 limitDays = max(14, 3 × round(gap)), stale = ageDays > limitDays. (f) buildMacroFresh(rows, today): judgeFresh를 적용해 멈춤(stale true)이 먼저, 그 안에서 series 오름차순으로 정렬한다. 값이 이상한 행(last_ref가 'YYYY-MM-DD'가 아님)은 버린다. 2) replay/quant-408a/lib/status.ts: DataStatus에 macro: MacroFresh[] | null을 더한다. readStatus 안에서 기존 '보조 값'처럼 따로 try로 감싸 `sql.query(MACRO_FRESH_SQL, [today])`를 그대로 실행하고 buildMacroFresh(rows, today)로 바꾼다. 실패하면 macro = null, console.error('getStatus: 지표 날짜 조회 실패', e.name만)이고 나머지(수집 기록·연속 판정)는 그대로 보이게 한다. readStatus 안에서 Date.now를 부르지 않는다. 같은 파일 NAMES에 westmetall '구리 (Westmetall)', opendart '한국 재무 (OpenDART)', ecos '한국 경제 지표 (한국은행 ECOS)', opendart_filings '한국 공시 목록 (OpenDART)', sec_filings '미국 공시 목록 (SEC)'을 더한다(기존 이름은 그대로). 3) replay/quant-408a/tests/db/70_macro_fresh.test.sql: replay/quant-408a/tests/db/50_streak_days.test.sql처럼 macro_series에 FAKE_D(매일, 같은 ref_date에 release_date 두 개인 행 포함), FAKE_W(7일 간격), FAKE_M(매달 1일), FAKE_ONE(점 1개), FAKE_FUT(오늘 뒤 ref_date 행 포함) 합성 행(value는 0 같은 의미 없는 상수, source 'fake')을 넣고, MACRO_FRESH_SQL의 $1을 날짜 리터럴(예 '2030-06-30')로 바꾼 복사본을 temp table에 담아 last_ref·points·gap(FAKE_D 1, FAKE_W 7, FAKE_M 30 또는 31 범위, FAKE_ONE null)·미래 행 제외·중복 release 한 번 세기를 raise exception으로 확인하고, 끝에 FAKE_ 계열 행을 지운다. 4) 새 replay/quant-408a/tests/macroFresh.test.mjs(node:test, --experimental-strip-types로 replay/quant-408a/lib/macroFresh.ts import): 상수 값, cadenceLabel 경계(3·3.5·10·10.5·45·46·null), judgeFresh 경계(gap 1: 나이 14 → stale false, 15 → true / gap 7: 21 false, 22 true / gap 30: 90 false, 91 true / gap null → stale true·limitDays null / 월 경계·윤년 2032-02-29 나이 계산), buildMacroFresh 정렬(멈춤 먼저 → series 순)과 잘못된 last_ref 버림, MACRO_FRESH_SQL에 'value'가 없음, replay/quant-408a/tests/db/70_macro_fresh.test.sql 복사본이 상수와 같음(streak.test.mjs의 sqlWithDates처럼 $1만 바꾸고 공백을 줄여 비교 — 필요하면 replay/quant-408a/lib/macroFresh.ts에 같은 모양의 비교용 함수를 둔다), replay/quant-408a/lib/macroFresh.ts가 순수 모듈임(import·server-only·process.env·Date.now 없음), replay/quant-408a/lib/status.ts가 'sql.query(MACRO_FRESH_SQL, [today])'를 포함하고 readStatus 뒤쪽에 Date.now가 없음, NAMES에 위 다섯 소스가 있음. 5) replay/quant-408a/docs/DATA_SOURCES.md의 '## 수집 연속 판정(1단계 완료 조건)' 절 바로 뒤에 새 절 '## 지표 최신 날짜(멈춤 점검)'을 더한다: 대상(macro_series 전 계열: FRED·ECOS·구리), 기준일(ref_date)만 보고 값은 화면·로그에 쓰지 않음, 창 400일·평소 간격 = 이웃 기준일 차이의 중앙값, 멈춤 = 오늘(KST) − 마지막 기준일 > max(14, 3 × 평소 간격)일 또는 창 안 점이 2개 미만(주기 모름), 1단계 연속 판정과는 따로임(판정을 바꾸지 않음), 코드 위치 replay/quant-408a/lib/macroFresh.ts. replay/quant-408a/tests/docs-sync.test.mjs에 이 절이 있고 '400'·'14'·'3 ×'와 'replay/quant-408a/lib/macroFresh.ts'를 포함하며 숫자가 FRESH_WINDOW_DAYS·FRESH_MIN_LIMIT_DAYS·FRESH_GAP_MULT와 같은지 보는 테스트를 더한다.
+
+replay/quant-408a/app/data/page.tsx에서 기존 '소스별 최근 7일' 카드 아래에 새 section className="card"를 하나 더한다. 기존 색·컴포넌트·문구는 그대로 두고 새 CSS·새 색 변수·globals.css 수정은 하지 않는다(refinement, 기존 클래스 card·row·sub·b와 기존 변수 var(--edge)·var(--up)만). 내용: 제목 h2 '지표 최신 날짜'. 그 아래 sub 한 줄 — s.macro가 null이면 '지표 날짜 확인 못 함', 빈 배열이면 '지표 기록이 없어요.', 아니면 `지표 ${n}개 중 멈춤 ${k}개`(k가 0이면 `지표 ${n}개 모두 제때`)와 기준 설명 '마지막 기준일이 평소 간격의 3배(최소 14일)보다 오래되면 멈춤'. 계열마다 row 하나(이미 멈춤 먼저 정렬됨): 왼쪽 계열 이름(series 그대로)과 sub로 sourceName(source), 오른쪽(또는 아랫줄 sub) `마지막 ${lastRef} (${ageDays}일 전) · ${cadence}`와 limitDays가 있으면 ` · 기준 ${limitDays}일`. stale이면 줄 끝에 '멈춤' 글자를 var(--up) 색으로 붙인다(색만으로 구분하지 않게 글자 필수). 값(value)·가격·금리 숫자는 보여 주지 않는다 — MacroFresh에 값 필드가 없어야 한다. 모바일 폭(약 360px)에서 줄이 넘치지 않게 기존 row처럼 display:block + sub 줄 바꿈(wordBreak 등 기존 패턴)을 쓴다. 테스트: replay/quant-408a/tests/streak.test.mjs 또는 새 replay/quant-408a/tests/macroFreshPage.test.mjs에서 replay/quant-408a/app/data/page.tsx를 읽어 '지표 최신 날짜'·'지표 날짜 확인 못 함'·'지표 기록이 없어요.'·'멈춤'·'s.macro'를 포함하고, '.value'를 포함하지 않으며, 기존 검사 문구('최근 7일 수집 기록이 없어요.'·'확인할 것: {x.lastError}'·'점검: {x.lastWarning}'·streakLabel()가 그대로 있는지 확인한다. 화면 문구는 replay/quant-408a/docs/DATA_SOURCES.md '지표 최신 날짜(멈춤 점검)' 절에 '화면: /data 맨 아래 카드' 한 줄로 더한다.
+
+### 지금 → 바뀐 뒤
+- replay/quant-408a/lib/macroFresh.ts가 있고 MACRO_FRESH_SQL·judgeFresh·buildMacroFresh·cadenceLabel·FRESH_WINDOW_DAYS(400)·FRESH_MIN_LIMIT_DAYS(14)·FRESH_GAP_MULT(3)를 내보내며, 파일에 'server-only'·'process.env'·'Date.now'·import 문이 없다
+- grep -F 'sql.query(MACRO_FRESH_SQL, [today])' replay/quant-408a/lib/status.ts 가 찾고, replay/quant-408a/lib/status.ts의 NAMES에 westmetall·opendart·ecos·opendart_filings·sec_filings 키가 있다
+- replay/quant-408a/tests/macroFresh.test.mjs와 replay/quant-408a/tests/db/70_macro_fresh.test.sql이 있고, Node 테스트가 judgeFresh 경계(14/15일·21/22일·90/91일·gap null)와 SQL 복사본 일치를 확인한다
+- replay/quant-408a/docs/DATA_SOURCES.md에 '## 지표 최신 날짜(멈춤 점검)' 절이 있고 replay/quant-408a/tests/docs-sync.test.mjs가 그 절의 숫자를 replay/quant-408a/lib/macroFresh.ts 상수와 비교한다
+- node replay/run-tests.mjs quant-408a 가 통과한다(기존 replay/quant-408a/tests/streak.test.mjs·replay/quant-408a/tests/docs-sync.test.mjs 포함)
+- git diff --name-only 에 replay/quant-408a/quant/·.github/·scripts/orch/·replay/quant-408a/db/migrations/ 아래 파일이 없다
+- replay/quant-408a/app/data/page.tsx에 '지표 최신 날짜'·'지표 날짜 확인 못 함'·'지표 기록이 없어요.'·'멈춤' 문구가 있고 '.value'가 없다
+- 새 페이지 검사 테스트가 있고 기존 문구 검사(replay/quant-408a/tests/streak.test.mjs 'replay/quant-408a/app/data/page.tsx: 점검 개수·문구', replay/quant-408a/tests/docs-sync.test.mjs '수집 연속 판정 문서·화면')가 그대로 통과한다
+- git diff --name-only 에 replay/quant-408a/app/globals.css·replay/quant-408a/components/·replay/quant-408a/quant/·.github/·scripts/orch/가 없다
+- node replay/run-tests.mjs quant-408a 가 통과한다
+
+### 바꿀 곳
+- `replay/quant-408a/lib/`
+- `replay/quant-408a/tests/`
+- `replay/quant-408a/docs/`
+- `replay/quant-408a/app/data/`
+
+## 맡은 것
+'무엇을'에 적은 목적과 카드의 예가 정말 되는지 본다. 목적은 '무엇을'에 글로 적힌 것만이고 짐작해 넓히지 않는다. 예마다 실제로 들어올 값을 직접 넣어 돌려 본다. 사실을 말하는 글이면 문장마다 코드나 자료와 맞는지 본다.
+바뀐 것: `git diff origin/base...HEAD`. 확인은 `.orch/check1.mjs` 같은 짧은 프로그램으로 하고, 테스트가 필요하면 그 시험 파일 하나로 돌린다. 전체 테스트는 자동 검사가 돌린다.
+만든 AI가 적은 결과(주장일 뿐 근거가 아니다):
+
+
+## 낼 것
+findings에는 돌려 봤거나 코드 줄로 확실한 것만, 어떤 값에서 무엇이 나오고 무엇이어야 하는지 적는다(path, line, body). 하나라도 있으면 verdict는 FAIL. 네 까닭에 안 맞으면 summary에 '참고:'로 적는다.
+네 답: see=아니오, do=예, store=아니오, risk=아니오. 뜻은 see=보이는 것(글·색·배치·화면에 나오는 숫자가 바뀌나), do=하는 일(계산·규칙·버튼·설정값이나, 레슨·설명처럼 사실을 말하는 글이 바뀌나), store=저장된 것(저장된 것의 모양이 바뀌나), risk=되돌리기 어려운 것(틀리면 되돌리기 어렵거나 틀려도 눈에 안 보이나(돈·주문, 지우기, 로그인, 비밀값, 배포, 투자 판단용 계산)).
+reason: 1=원하는 조건이 안 됨, 2=되던 다른 것이 망가짐, 3=돈·삭제·비밀값이 위험함, 4=네 답이 실제와 다름. 넷에 안 맞으면 notes에 적는다.
