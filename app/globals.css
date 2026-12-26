@@ -39,7 +39,7 @@ p { margin:0; }
 .up { color:var(--up); } .down { color:var(--down); } .flat { color:var(--sub); }
 .b { font-weight:600; }
 .grid2 { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
-.cmp { display:grid; grid-template-columns:96px repeat(2,minmax(0,1fr)); gap:6px 8px; font-size:13px; }
+.cmp { display:grid; grid-template-columns:96px repeat(2,minmax(0,1fr)); gap:6px 8px; font-size:13px; line-height:1.7; }
 .bar { flex:1; height:8px; background:var(--line); border-radius:4px; position:relative; }
 /* 아래 탭: 화면 맨 밑에 붙이지 않고 조금 띄운 알약 모양(엄지가 닿기 쉬운 높이) */
 .tabbar { position:fixed; left:0; right:0; bottom:calc(18px + env(safe-area-inset-bottom)); display:flex; justify-content:center; padding:0 16px; pointer-events:none; }
