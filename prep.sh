@@ -4,7 +4,10 @@ set -euo pipefail
 K=$1; D=$2; S=$PWD; C="git -c user.name=o -c user.email=o@users.noreply.github.com"; mkdir -p $D/one $D/w; ln -s $RUNNER_TEMP/orch $D/orch
 cp oneshot.mjs compare.txt table.txt $D/one/; git init -q $D/w
 msg() { printf '%s\n\n## 변경 요약\n부탁대로 코드와 테스트를 만들었다.\n\n## 부탁과 다르게 정한 것\n없음\n\n## 완료 기준 확인\n- ✅ 모두 충족, 이어진 테스트 통과\n' "$(jq -r .plain $D/one/ask.json)"; }
-if [ -d planted/$K ]; then
+if [ -f reads/$K.json ]; then
+  m=reads/$K.json; cp reads/$K.md $D/prompt.md; B=$(jq -r '.base // empty' $m); H=$(jq -r .head $m); R=$(jq -r .repo $m)
+  cd $D/w; git fetch -q --depth 1 https://github.com/jonghee1998/$R.git $B $H; [ -n "$B" ] && b=$($C commit-tree -m base "$B^{tree}") || b=$($C commit-tree -m empty "$(git hash-object -t tree -w /dev/null)"); h=$($C commit-tree -m change -p $b "$H^{tree}")
+elif [ -d planted/$K ]; then
   cp planted/$K/ask.json $D/one/; cd $D/w; git fetch -q --depth 1 https://github.com/$GITHUB_REPOSITORY.git "$(jq -r .base $S/planted/$K/meta.json)"; git checkout -q --detach FETCH_HEAD
   rm -rf .oneshot .github/workflows/oneshot.yml; git add -A; b=$($C commit-tree -m base "$(git write-tree)"); git checkout -q --detach $b; git apply --index $S/planted/$K/change.patch; h=$(msg | $C commit-tree -p $b "$(git write-tree)")
 else

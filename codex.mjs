@@ -14,9 +14,9 @@ const rpc = (method, params = {}) => new Promise((ok) => {
 });
 const schema = path.join(T, "schema.json"), obj = (properties) => ({ type: "object", additionalProperties: false, required: Object.keys(properties), properties });
 fs.writeFileSync(schema, JSON.stringify(obj({ verdict: { type: "string", enum: ["PASS", "FAIL"] }, summary: { type: "string" }, findings: { type: "array", items: obj({ path: { type: "string" }, line: { type: ["integer", "null"] }, body: { type: "string" } }) } })));
-const exec = (cwd, out, prompt, { m, e }) => new Promise((ok) => {
-  const t = Date.now(), args = ["exec", "--json", "-s", "workspace-write", "--skip-git-repo-check", ...(m ? ["-m", m] : []), ...(e ? ["-c", `model_reasoning_effort="${e}"`] : []), "--output-schema", schema, "-o", out, "-"];
-  const p = spawn("codex", args, { cwd, env, stdio: ["pipe", "pipe", "pipe"] }), kill = setTimeout(() => p.kill("SIGKILL"), (run.minutes ?? 20) * 60_000); let text = "", err = "";
+const exec = (cwd, out, prompt, x) => new Promise((ok) => {
+  const { m, e } = x, t = Date.now(), args = ["exec", "--json", "-s", "workspace-write", "--skip-git-repo-check", ...(m ? ["-m", m] : []), ...(e ? ["-c", `model_reasoning_effort="${e}"`] : []), "--output-schema", schema, "-o", out, "-"];
+  const p = spawn("codex", args, { cwd, env, stdio: ["pipe", "pipe", "pipe"] }), kill = setTimeout(() => p.kill("SIGKILL"), (x.minutes ?? run.minutes ?? 20) * 60_000); let text = "", err = "";
   p.stdin.end(prompt); p.stdout.on("data", (d) => { text += d; }); p.stderr.on("data", (d) => { err += d; });
   p.on("close", (code) => {
     clearTimeout(kill); const ev = text.split("\n").flatMap((l) => { try { return [JSON.parse(l)]; } catch { return []; } });
@@ -32,11 +32,11 @@ if (run.probe) {
 }
 const items = (run.items ?? []).map((x, i) => ({ ...x, i, dir: path.join(T, `i${i}`) }));
 for (const x of items) { const r = spawnSync("bash", ["prep.sh", x.k, x.dir], { encoding: "utf8" }); say("준비", { k: x.k, code: r.status, out: (r.stdout + r.stderr).trim().slice(-200) }); x.bad = r.status !== 0; }
-for (const f of ["cases", "planted"]) fs.rmSync(f, { recursive: true, force: true });
+for (const f of ["cases", "planted", "reads"]) fs.rmSync(f, { recursive: true, force: true });
 async function review(x) {
   if (x.bad) return;
   const w = path.join(x.dir, "w"), out = path.join(x.dir, "verdict.json");
-  const p = spawnSync(process.execPath, [path.join(x.dir, "one/oneshot.mjs"), "prompt", x.b ? "compare" : "review"], { cwd: w, encoding: "utf8", env: { ...env, RUNNER_TEMP: x.dir, ONE_BASE: "base", CMP: "./table.txt" } });
+  const p = fs.existsSync(path.join(x.dir, "prompt.md")) ? { status: 0 } : spawnSync(process.execPath, [path.join(x.dir, "one/oneshot.mjs"), "prompt", x.b ? "compare" : "review"], { cwd: w, encoding: "utf8", env: { ...env, RUNNER_TEMP: x.dir, ONE_BASE: "base", CMP: "./table.txt" } });
   if (p.status) return say("결과", { ...x, dir: undefined, error: p.stderr.slice(-300) });
   const r = await exec(w, out, `${fs.readFileSync(path.join(x.dir, "prompt.md"), "utf8")}\n\n판정은 파일로 쓰지 않는다. 마지막 답 하나로 위 JSON(verdict, summary, findings)만 낸다.`, x);
   let v = null; try { v = JSON.parse(fs.readFileSync(out, "utf8")); } catch { /* 판정 없음 */ }
