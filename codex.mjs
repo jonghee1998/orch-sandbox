@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 const T = process.env.RUNNER_TEMP, run = JSON.parse(fs.readFileSync("run.json", "utf8")), { readLimits } = await import(path.join(T, "orch/codex-limits.mjs"));
 const env = { ...process.env }; for (const k of ["CODEX_AUTH_KEY", "BOT_PAT", "GITHUB_TOKEN"]) delete env[k];
-const say = (k, v) => console.log(`[${k}] ${JSON.stringify(v)}`), limits = async (k) => say(k, await readLimits().catch((e) => ({ error: e.message })));
+const say = (k, v) => console.log(`[${k}] ${JSON.stringify(v)}`), limits = async (k) => { const l = await readLimits().catch((e) => ({ error: e.message })); say(k, l); return l; };
 /** app-server에 한 번 묻는다. */
 const rpc = (method, params = {}) => new Promise((ok) => {
   const p = spawn("codex", ["app-server"], { env, stdio: ["pipe", "pipe", "ignore"] }), send = (m) => p.stdin.write(`${JSON.stringify(m)}\n`), end = (v) => { clearTimeout(t); p.kill(); ok(v); }, t = setTimeout(() => end({ error: "시간 넘음" }), 45_000);
@@ -42,6 +42,9 @@ async function review(x) {
   let v = null; try { v = JSON.parse(fs.readFileSync(out, "utf8")); } catch { /* 판정 없음 */ }
   say("결과", { k: x.k, b: !!x.b, m: x.m, e: x.e, ...r, verdict: v });
 }
-const line = [...items], many = async () => { for (let x; (x = line.shift());) await review(x); };
-await Promise.all(Array.from({ length: run.together ?? 1 }, many));
-await limits("한도 뒤");
+// 무리(g)마다 한도를 읽어 모델마다 얼마나 쓰는지 가르고, 5시간 한도가 stop%에 닿으면 남은 무리는 안 돈다.
+for (const g of [...new Set(items.map((x) => x.g ?? 0))]) {
+  const line = items.filter((x) => (x.g ?? 0) === g), many = async () => { for (let x; (x = line.shift());) await review(x); };
+  await Promise.all(Array.from({ length: run.together ?? 1 }, many));
+  const l = await limits(`한도 뒤 ${g}`); if (l?.fiveHour?.pct >= (run.stop ?? 80)) { console.log(`[멈춤] ${g} 뒤 ${l.fiveHour.pct}%`); break; }
+}
