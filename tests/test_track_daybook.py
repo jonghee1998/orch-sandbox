@@ -56,7 +56,7 @@ def test_no_signal_equals_bench():
         pack = BD.build(raw(bars, **kw))
         res = go(pack, "S", None, start, end)
         assert res["trades"] == [] and res["signals"] == 0 and res["stock_weight"] == 0.0
-        assert res["liq"] == pytest.approx(B.bench_window(pack.rets[["SPX"]], pack.fx, pack.div, start, end), rel=1e-12)
+        assert res["liq"] == pytest.approx(B.bench_window(pack.rets[["SPX"]], pack.fx, pack.div, start, end), rel=1e-6)       # 배당세 환산은 전 거래일 환율(C5)이라 끝자리만 다르다
 
 
 # ---------------------------------------------------------------- 미국: 손계산
@@ -216,9 +216,10 @@ def test_us_cut_symbol_is_liquidated():
     pack = us_pack(bars)
     res = go(pack)
     f, = of(res, "US_TEST01", "sell")
-    assert (f["date"], f["price"], f["why"]) == (US_IDX[S + 5], pytest.approx(100.0), "끊긴 종목")
-    assert pack.delist == {"US_TEST01": US_IDX[S + 4]} and pack.counts["끊긴 종목"] == 1
-    assert [t["why"] for t in res["trades"]] == ["끊긴 종목", "구간 끝"]
+    assert (f["date"], f["price"], f["why"]) == (US_IDX[S + 25], pytest.approx(70.0), "사라짐 처리")      # 줄 없는 날 20일 뒤(L+21) 평가값(100 × (1 − 30%))
+    assert pack.gone[0] == S + 25 and pack.counts["사라짐 처리 종목"] == 1
+    assert [t["why"] for t in res["trades"]] == ["사라짐 처리", "구간 끝"]
+    assert not [f for f in of(res, "US_TEST01", "sell") if f["date"] < US_IDX[S + 25]]                      # 그 전에는 팔지 않는다(마지막 날을 미리 알고 팔지 않음)
 
 
 # ---------------------------------------------------------------- 한국
@@ -296,24 +297,21 @@ def test_kr_halt_and_limit_down_defer_sale():
     lock = kb().flat(K + 3, 98.0).bar(K + 2, o=85.0, h=85.0, l=85.0, c=85.0)                # 종일 하한가(−15%): 손절선을 지났지만 못 판다
     res = kgo(kr_pack({"900100": lock, **OTHER}))
     f, = of(res, "KS_900100", "sell")
-    assert (f["date"], f["price"] * 96, f["why"]) == (KR_IDX[K + 3], pytest.approx(98.0), "손절")    # 다음 날 시가가 손절선 위여도 판다
-    fall = kb().flat(K + 3, 98.0).bar(K + 2, o=85.0, h=86.0, l=85.0, c=85.0)                # 하한가로 끝났지만 값이 움직인 날은 팔 수 있다
+    assert (f["date"], f["price"] * 96, f["why"]) == (KR_IDX[K + 3], pytest.approx(85.0), "손절")    # 다음 날 시가가 손절선 위여도 판다, 체결 값 = min(그 시가, 잠긴 첫날의 시가)
+    fall = kb().flat(K + 3, 98.0).bar(K + 2, o=85.0, h=86.0, l=85.0, c=85.0)                # 시가가 하한가면 그날 고저를 보지 않고(시가만으로) 미룬다 — 종일 잠겼는지는 시가 시점에 모른다(C4)
     f, = of(kgo(kr_pack({"900100": fall, **OTHER})), "KS_900100", "sell")
-    assert (f["date"], f["price"] * 96) == (KR_IDX[K + 2], pytest.approx(85.0))
+    assert (f["date"], f["price"] * 96) == (KR_IDX[K + 3], pytest.approx(85.0))                  # 시가가 같은 두 날(장중에 풀림 / 종일 잠김)의 시가 단계 결과가 같다
     stopped = kb().halt(K + 2).flat(K + 3, 94.0)
     f, = of(kgo(kr_pack({"900100": stopped, **OTHER})), "KS_900100", "sell")
     assert (f["date"], f["price"] * 96, f["why"]) == (KR_IDX[K + 3], pytest.approx(94.0), "손절")
 
 
-def test_kr_delist_last_close_and_zero_variant():
+def test_kr_gone_stock_is_sold_at_marked_value_after_20_blank_days():
     pack = kr_pack({"900100": kb().bar(K + 4, h=101.0, c=101.0).cut(K + 5), **OTHER})
-    res, zero = kgo(pack), kgo(pack, variant=DB.Variant(delist_zero=True))
+    res = kgo(pack)
     f, = of(res, "KS_900100", "sell")
-    assert (f["date"], f["price"] * 96, f["why"]) == (KR_IDX[K + 5], pytest.approx(101.0), "끊긴 종목")
-    z, = of(zero, "KS_900100", "sell")
-    t, = zero["trades"]
-    assert (z["date"], z["price"], z["krw"]) == (KR_IDX[K + 5], 0.0, 0.0) and t["pnl"] == pytest.approx(-t["paid"])
-    assert res["liq"] - zero["liq"] == pytest.approx(f["krw"])
+    assert (f["date"], f["price"] * 96, f["why"]) == (KR_IDX[K + 25], pytest.approx(101.0 * 0.5), "사라짐 처리")     # L+21일 시가 단계에 평가값(깎기 50%)으로
+    assert not [x for x in of(res, "KS_900100", "sell") if x["date"] < KR_IDX[K + 25]]
 
 
 def test_kr_sell_tax_only():
@@ -360,7 +358,7 @@ def test_random_rival_matches_days_counts_widths_and_seed():
     again = DB.run_random(pack, tab, US_START, US_END, real, 0, costs=ZERO)
     assert names(again) == names(runs[0]) and again["liq"] == runs[0]["liq"]
     assert len({tuple(names(r)) for r in runs}) > 1
-    plan = lambda p, n: go(p, "S", plan={S: [0.05] * n}, rng=np.random.default_rng(1))  # noqa: E731
+    plan = lambda p, n: go(p, "S", plan={"orders": {S: n}, "widths": {S + 1: [0.05] * n}, "buys": {S + 1: n}}, rng=np.random.default_rng(1))  # noqa: E731
     few = plan(us_pack({f"TEST{i}": Bars(US_IDX) for i in range(10, 16)}), 8)               # 후보가 모자라면 있는 만큼만, 건수로 센다
     assert len({t["asset"] for t in few["trades"]}) == len(few["trades"]) == 6 and few["skips"] == {"후보 모자람": 2}
     full = plan(pack, 12)
@@ -594,7 +592,7 @@ def test_kr_pending_sale_waits_through_limit_down():
     x = round(b.c[K + 26] * 0.85, 2)
     b.bar(K + 27, o=x, h=x, l=x, c=x).flat(K + 28, 97.0)
     f, = of(kgo(kr_pack({"900100": b, **OTHER}), "PA"), "KS_900100", "sell")
-    assert (f["date"], f["price"] * 96, f["why"]) == (KR_IDX[K + 28], pytest.approx(97.0), "추세선")
+    assert (f["date"], f["price"] * 96, f["why"]) == (KR_IDX[K + 28], pytest.approx(x), "추세선")      # 시가 하한가로 잠긴 첫날의 시가가 체결 값
     two = kb().bar(K + 2, o=85.0, h=85.0, l=85.0, c=85.0).bar(K + 3, o=72.0, h=72.0, l=72.0, c=72.0).flat(K + 4, 70.0)      # 이틀 이어 종일 하한가
     f, = of(kgo(kr_pack({"900100": two, **OTHER})), "KS_900100", "sell")
     assert (f["date"], f["price"] * 96, f["why"]) == (KR_IDX[K + 4], pytest.approx(70.0), "손절")
@@ -634,15 +632,21 @@ def test_random_rival_skips_held_and_untradable():
     bars = {f"TEST{i}": Bars(US_IDX) for i in range(10, 14)}
     pack = us_pack(bars)
     for k in range(6):
-        res = rival(pack, {S: [0.05] * 2, S + 1: [0.05] * 2}, k)
+        res = rival(pack, {"orders": {S: 2, S + 1: 2}, "widths": {S + 1: [0.05] * 2, S + 2: [0.05] * 2}, "buys": {S + 1: 2, S + 2: 2}}, k)
         assert len(res["trades"]) == len({t["asset"] for t in res["trades"]}) == 4 and res["skips"] == {}      # 이틀 연속 2개씩, 겹치지 않음
-    bars["TEST10"].drop(S + 1)                                                              # 신호일에는 후보지만 다음 날 줄이 없음
+    bars["TEST10"].drop(S + 1)                                                              # 신호일에는 후보지만 다음 날 줄이 없음 — 맞수는 다음 날 거래 여부를 모르고 고른다(C6)
     gone = us_pack(bars)
     assert 0 in gone.candidates(US_IDX[S])
-    for k in range(6):
-        res = rival(gone, {S: [0.05] * 4}, k)
-        assert {t["asset"] for t in res["trades"]} == {"US_TEST11", "US_TEST12", "US_TEST13"} and res["skips"] == {"후보 모자람": 1}
-        assert len(rival(gone, {S: [0.05] * 3}, k)["trades"]) == 3                          # 거래되는 3개로 매수 수를 지킨다
+    plan = lambda n, bought: {"orders": {S: n}, "widths": {S + 1: [0.05] * bought}, "buys": {S + 1: bought}}  # noqa: E731
+    seen = set()
+    for k in range(12):
+        res = rival(gone, plan(3, 3), k)
+        seen.add(len(res["trades"]))
+        assert len(res["trades"]) in (2, 3) and {t["asset"] for t in res["trades"]} <= {f"US_TEST{i}" for i in range(10, 14)}      # 못 산 몫은 사지 않고 SPX로 돌아간다
+        assert (len(res["trades"]) == 2) == (res["skips"].get("거래 없음") == 1)
+    assert seen == {2, 3}                                                                  # 맞수의 선택이 다음 날 거래 여부에 달려 있지 않다: 어떤 씨앗은 빠진 종목을 고른다
+    cap = rival(gone, plan(3, 1), 0)
+    assert len(cap["trades"]) == 1 and cap["skips"].get("진짜 판이 안 산 몫", 0) + cap["skips"].get("매수 불가", 0) == 2     # 진짜 판이 그 시가에 산 수에서 멈춘다
 
 
 def test_equal_hold_kr_blocked_sale_waits():
@@ -669,3 +673,17 @@ def test_run_days_rejects_unknown_inputs():
     bad.spx_open.iloc[S + 1] = np.nan                                                      # 살 날의 SPX 시가를 모르면 오류(모름은 실패)
     with pytest.raises(ValueError):
         go(bad)
+
+
+def test_equal_hold_end_day_haircut_only_at_liquidation():
+    """구간 끝 날에만 쉬는 종목: 끝 날 청산 때만 깎기 전 값 × 0.7(미국). 끝 날이 아닌 구간은 그대로."""
+    def liq(halt_last, end):
+        bars = {"TEST01": Bars(US_IDX), "TEST02": Bars(US_IDX)}
+        if halt_last:
+            bars["TEST01"].halt(E)                                     # 구간 끝 날(미국 마지막 거래일)에만 줄은 있으나 거래가 없다
+        spells = [M.Spell(t, "1996-01-02", None) for t in bars]
+        return DB.equal_hold_window(us_pack(bars, spells=spells), US_START, end, costs=ZERO)
+    plain, halted = liq(False, US_END), liq(True, US_END)
+    assert halted < plain                                              # 끝 날 청산에서만 깎인다
+    day_before = US_IDX[E - 1]
+    assert liq(True, day_before) == pytest.approx(liq(False, day_before))      # 끝 날이 구간 밖이면 깎이지 않는다

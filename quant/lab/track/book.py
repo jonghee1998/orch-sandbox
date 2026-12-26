@@ -145,6 +145,12 @@ class _Acct:
         self.cost_kind = defaultdict(float)     # 보고만: 종류별 매매 비용(수수료·호가·환전)
         self.fee_before = fee_before
         self._costs = costs
+        self.kr_tax = None                      # 보고만: 연도별 한국 거래세(연도 → 세율). None이면 R.KR_SELL_TAX 그대로
+        self._d = None
+
+    def ktx(self) -> float:
+        """지금 날짜의 한국 주식 매도 거래세율."""
+        return R.KR_SELL_TAX if self.kr_tax is None or self._d is None else float(self.kr_tax(pd.Timestamp(self._d).year))
 
     def _tk(self, t) -> str:
         return self.kinds[t] if t in self.hh.krw else "foreign"
@@ -155,6 +161,7 @@ class _Acct:
 
     def at(self, d) -> None:
         """이 날짜 체결에 쓸 수수료를 맞춘다(fee_before가 없으면 아무것도 하지 않음)."""
+        self._d = d
         if self.fee_before is None:
             return
         cut, fee = self.fee_before
@@ -191,7 +198,7 @@ class _Acct:
             b.cash += net
             self._sell_cost(t, q0 - b.q.get(t, 0.0), row, rate)
             if self.kinds[t] in R.KR_SELL_KINDS:
-                tx = net * R.KR_SELL_TAX
+                tx = net * self.ktx()
                 b.cash -= tx
                 b.taxes += tx
                 self._tx("kr_free", self._tk(t), tx)
@@ -248,7 +255,7 @@ class _Acct:
             self._tx(self._cls(t), self._tk(t), tx)
             b.basis[t] += gross
 
-    def year_end(self, row, rate, d, waits=()) -> None:
+    def year_end(self, row, rate, d, waits=(), skip=()) -> None:
         """해외 상장 그해 손익 통산·공제·22%(household.year_end). 모자란 현금은 보유분 비례 매도로 마련하되,
         그 매도의 실현손익·즉시 세금도 같은 해에 넣어 다시 계산한다(필요한 현금이 채워질 때까지 되풀이).
         waits = 매수 대기 중인 칸의 {'amt'} 목록(살 돈을 현금으로 들고 있음). 그 돈은 보유분처럼 비례로만 줄이고(amt도 함께),
@@ -259,7 +266,7 @@ class _Acct:
             due = max(0.0, b.realized_year - TAX["deduction"]) * TAX["foreign"]
             reserved = sum(w["amt"] for w in waits)
             need = due - (b.cash - reserved)
-            hold = {t: self.val(t, row, rate) * q for t, q in b.q.items()}
+            hold = {t: self.val(t, row, rate) * q for t, q in b.q.items() if t not in skip}      # skip = 빈 날 종목(설계 C9): 비례 매도에서 뺀다
             tot = sum(hold.values()) + reserved
             if need <= 0.005 or tot <= 0:
                 break
@@ -308,7 +315,7 @@ class _Acct:
             self._sell_cost(t, q, row, rate)
         for t, q in parts["kr_free"].items():
             net = self._net(t, q, row, rate)
-            tx = net * R.KR_SELL_TAX if self.kinds[t] in R.KR_SELL_KINDS else 0.0
+            tx = net * self.ktx() if self.kinds[t] in R.KR_SELL_KINDS else 0.0
             self._tx("kr_free", self._tk(t), tx)
             total += net - tx
         return total
@@ -385,21 +392,22 @@ def bench_window(rets, fx, div_yield, start, end, *, costs: Costs5 | None = None
     return a.liquidation(px.iloc[-1], float(rate.iloc[-1]), W[-1])
 
 
-def bench_window_harvest(rets, fx, div_yield, start, end, *, costs: Costs5 | None = None) -> float:
+def bench_window_harvest(rets, fx, div_yield, start, end, *, costs: Costs5 | None = None, no_fx: bool = False) -> float:
     """보고만 기준(세금 맞춘 기준): bench_window와 같은 SPX·계좌·비용인데, 구간 안 매년 마지막 거래일(끝 날 제외)에
     SPX 전량을 팔아 그해 이익을 실현하고(공제·세금은 year_end 규칙 그대로) 같은 날 같은 종가로 다시 산다(매매·환전 비용 그대로).
-    끝 날 청산 세후를 돌려준다. 판정에 쓰지 않는다."""
+    끝 날 청산 세후를 돌려준다. 판정에 쓰지 않는다. no_fx=True면 해마다 팔았다 되사는 데 환전비를 내지 않는다(실제로는 달러로 팔아 달러로 되산다, 설계 C8·④의 더 엄격한 기준)."""
     W, px, rate, kinds, costs, _ = _setup(rets, fx, start, end, lambda c: None, costs, R.FEE_GAP)
     a = _Acct({SPX: "spx"}, costs)
     a.buy(SPX, R.CAPITAL, px.iloc[0], float(rate.iloc[0]), W[0])
     yl, n = _year_last(W), len(W)
+    kw = {"no_fx": True} if no_fx else {}
     for i in range(1, n):
         d, row, rt = W[i], px.iloc[i], float(rate.iloc[i])
         a.dividends(px.iloc[i - 1], d, rt, div_yield)
         if i < n - 1 and d in yl:
-            a.sell(SPX, row, rt, d)                # 전량 매도 → 그해 이익 실현
+            a.sell(SPX, row, rt, d, **kw)       # 전량 매도 → 그해 이익 실현
             a.year_end(row, rt, d)                     # 공제 뒤 22%를 현금에서 낸다
-            a.buy(SPX, a.b.cash, row, rt, d)           # 같은 날 같은 종가로 다시 산다
+            a.buy(SPX, a.b.cash, row, rt, d, **kw)   # 같은 날 같은 종가로 다시 산다
     return a.liquidation(px.iloc[-1], float(rate.iloc[-1]))
 
 
@@ -407,7 +415,8 @@ def bench_window_harvest(rets, fx, div_yield, start, end, *, costs: Costs5 | Non
 
 def run_window(rets, fx, div_yield, start, end, decide, n_e, n_s, rebal, kind_of, *,
                costs: Costs5 | None = None, fee_gap: float = R.FEE_GAP, fee_before=None, delay: int = 0,
-               kr_buy_lag: int = 0, tradable: pd.DataFrame | None = None, stock_stop: bool = True, on_day=None) -> dict:
+               kr_buy_lag: int = 0, tradable: pd.DataFrame | None = None, stock_stop: bool = True, on_day=None,
+               no_stop: pd.DataFrame | None = None, end_scale: dict | None = None) -> dict:
     """구간 하나. (보고만 비용 검사용 기본값 꺼짐: fee_before=None = 날짜별 수수료 없음, delay=0 = 결정 다음 거래일 체결. delay=k>0이면
     결정은 그대로 두고 체결만 k거래일 뒤 종가로, 구간 끝을 넘으면 마지막 날에.) decide(d) 또는 decide(d, held) → {자산: 점수}(SPX 포함). held = 결정 날 지금 들고 있는 자산 목록
     (칸 순서, 중복 없음, 빈 칸 제외; 구간 첫날 결정은 []). 둘째 인자를 받지 않는 decide는 예전처럼 부른다. 돌려주는 값: liq·nav·trades·stops·taxes_by_class·swaps
@@ -420,6 +429,8 @@ def run_window(rets, fx, div_yield, start, end, decide, n_e, n_s, rebal, kind_of
       구간 끝 청산과 연말 세금용 비례 매도는 미루지 않는다. 매수 대기 칸은 교체일 결정이 목표를 바꾸면 그 돈으로 새 목표를 다음 거래일에 사고,
       연말 세금은 대기 돈도 보유분처럼 비례로 낸다.
     - stock_stop=False: 주식 묶음만 손절을 끈다(ETF 묶음 손절 그대로).
+    - no_stop: 날짜×자산 불리언 표. True인 날은 그 자산의 −10%p 손절을 판단하지 않는다(깎은 상태: 하루 구멍에 손절이 켜지지 않게). 기본 None = 지금과 같음.
+    - end_scale: {자산: 배율}. 구간 끝 청산 값에만 곱한다(끝 날 거래 없는 종목을 깎기 전 값 × (1 − 깎기)로). 기본 None = 지금과 같음.
     - on_day(d, 보유 수량 사전, 그날 가격 줄, 환율, 순자산): 보고만 — 매일 마지막에 부른다(기본 None = 아무것도 안 함, 장부 결과에 영향 없음)."""
     if int(kr_buy_lag) != kr_buy_lag or kr_buy_lag not in (0, 1):
         raise ValueError("kr_buy_lag는 0 또는 1")
@@ -484,7 +495,7 @@ def run_window(rets, fx, div_yield, start, end, decide, n_e, n_s, rebal, kind_of
     def held_all():
         return {cur(sl) for ss in slots.values() for sl in ss if cur(sl) not in (None, SPX)}
 
-    def flagged_slots(row, rt):
+    def flagged_slots(row, rt, d=None):
         out = []
         for s, ss in slots.items():
             if s == "stock" and not stock_stop:
@@ -495,6 +506,8 @@ def run_window(rets, fx, div_yield, start, end, decide, n_e, n_s, rebal, kind_of
                     continue
                 if not _num(row[a]):
                     raise ValueError(f"{a}: 보유 중 가격 없음")
+                if no_stop is not None and d in no_stop.index and a in no_stop.columns and bool(no_stop.at[d, a]):
+                    continue
                 rel = (acct.val(a, row, rt) / sl["buy"] - 1.0) - (acct.val(SPX, row, rt) / sl["spx"] - 1.0)
                 if rel < R.STOP_REL - 1e-9:                    # 정확히 -10%p는 손절 아님(부동소수점 오차 흡수)
                     out.append((s, j, a))
@@ -610,7 +623,7 @@ def run_window(rets, fx, div_yield, start, end, decide, n_e, n_s, rebal, kind_of
             ready = [op for op in pending if op["due"] <= i]
             pending = [op for op in pending if op["due"] > i]
             execute(i, d, row, rt, ready)
-        flagged = flagged_slots(row, rt)
+        flagged = flagged_slots(row, rt, d)
         if d in rebal_days:
             stopped = {a for _, _, a in flagged}
             read(d)
@@ -650,7 +663,11 @@ def run_window(rets, fx, div_yield, start, end, decide, n_e, n_s, rebal, kind_of
         if on_day is not None:
             on_day(d, b.q, row, rt, nav[-1])
 
-    liq = acct.liquidation(px.iloc[-1], float(rate.iloc[-1]), W[-1])
+    end_row = px.iloc[-1].copy()
+    for a, f in (end_scale or {}).items():
+        if a in end_row.index and a in b.q:
+            end_row[a] = end_row[a] * f
+    liq = acct.liquidation(end_row, float(rate.iloc[-1]), W[-1])
     return {"liq": liq, "nav": pd.Series(nav, index=W), "trades": acct.hh.trades, "stops": stops,
             "taxes_by_class": dict(acct.tax), "swaps": swaps,
             "taxes_by_kind": dict(acct.tax_kind), "costs_by_kind": dict(acct.cost_kind)}

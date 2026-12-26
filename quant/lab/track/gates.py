@@ -13,6 +13,7 @@ import numpy as np
 import pandas as pd
 
 from quant.lab.track import book as B
+from quant.lab.track import cutcheck as CP
 from quant.lab.track import rules as R
 from quant.lab.track import run as TR
 from quant.lab.track import schedule as SC
@@ -506,6 +507,11 @@ def _oos_note(t) -> str:
     return f" · 확인 때 {TR.WAIT}: {', '.join(pub)}" if pub else ""
 
 
+def no_link_cut() -> dict:
+    """연결 함수가 없는 줄기의 누수 관문 칸: 통과할 수 없다(설계 #816 G6). 시험에서는 '연결된 줄기'를 흉내 내려고 이 함수를 바꾼다."""
+    return {"ok": False, "version": CP.VERSION, "why": "연결 함수 없음 — 실행 불가"}
+
+
 def run(conn, store, sha, out, log=print, clock=time.monotonic, code=None) -> int:
     """모든 등록 테스트의 관문을 재고 gates.json에 쓴다. 장부(experiments)에는 아무것도 쓰지 않는다(시도 0).
     gates.json의 sha 자리에는 실행기가 비교하는 코드 지문(code, None이면 sha)을, commit에는 커밋 번호를 적는다.
@@ -523,6 +529,8 @@ def run(conn, store, sha, out, log=print, clock=time.monotonic, code=None) -> in
         except Exception as e:  # noqa: BLE001 — 모르면 실패
             tests[sid] = {"pass": False, "reasons": [f"관문 오류({type(e).__name__})"]}
             rc = TR.CALC_ERROR
+        if "cut" not in tests[sid]:                       # G6: '가공 전 자료 → t까지의 결정'을 주는 연결 함수가 없는 줄기는 누수 관문을 통과할 수 없다(실행 불가)
+            tests[sid]["cut"] = no_link_cut()
         log(f"{sid} 관문: {'통과' if tests[sid]['pass'] else '실패 — ' + '; '.join(tests[sid]['reasons'])}" + _oos_note(tests[sid]) + (BG.note(tests[sid]) if TB.is_bo(sid) else ""))
     js = TR._clean({"sha": sha if code is None else code, "commit": sha, "limit_min": LIMIT_MIN, "trials": 0, "tests": tests})
     store.put_json("lab/track/gates.json", js)

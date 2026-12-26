@@ -228,18 +228,20 @@ def test_queries_only_spy_and_fx(us):
 
 # ---------------------------------------------------------------- 후보·날짜 경계
 
-def test_membership_edges_and_reused_symbol_dropped():
+def test_membership_edges_and_reused_symbol_kept():
     bars = {f"TEST0{i}": Bars(US_IDX) for i in range(1, 5)}
     a, z = "2003-03-03", "2003-06-02"
     gap = lambda n: str((D("2002-01-10") + pd.Timedelta(days=n)).date())  # noqa: E731
     spells = [M.Spell("TEST01", a, z), M.Spell("TEST02", "1996-01-02", "2002-01-10"), M.Spell("TEST02", gap(365), None),
               M.Spell("TEST03", "1996-01-02", "2002-01-10"), M.Spell("TEST03", gap(366), None), M.Spell("TEST04", "2001-01-02", None)]
     pack = BD.build_us(us_raw(bars, spells=spells))
-    assert "TEST03" not in pack.codes and "TEST02" in pack.codes and pack.counts["기호 다시 씀"] == 1
+    assert "TEST03" in pack.codes and "TEST02" in pack.codes and pack.counts["지수 구간 둘 이상 기호"] == 2      # 뒤 구간을 보고 앞 구간을 빼지 않는다(C7): 구간마다 그 날짜대로 후보
     on = lambda d: {pack.codes[j] for j in pack.candidates(d)}  # noqa: E731
     before = US_IDX[US_IDX < D(a)][-1], US_IDX[US_IDX < D(z)][-1]
     assert "TEST01" not in on(before[0]) and "TEST01" in on(a) and "TEST01" in on(before[1]) and "TEST01" not in on(z)      # 편입일은 후보, 편출일은 아님
-    assert "TEST02" not in on("2002-06-03") and "TEST02" in on(gap(365))
+    assert "TEST02" not in on("2002-06-03") and "TEST02" in on(gap(365)) and "TEST03" in on("2003-01-13")
+    late = BD.build_us(us_raw(bars, spells=[*spells, M.Spell("TEST01", "2023-01-03", None)]))                        # 2022년 뒤에 시작하는 구성 줄은 앞 구간 후보를 안 바꾼다
+    assert np.array_equal(late.cand, pack.cand)
     assert on(US_IDX[250]) == set() and "TEST04" in on(US_IDX[251])                          # 거래된 날 252개째부터
     assert pack.candidates("2000-01-03") == []
     b = Bars(US_IDX)
@@ -252,7 +254,7 @@ def test_rows_after_end_are_dropped(us):
     pack, st, _ = us
     assert st.frames["prices/TEST01.parquet"]["date"].max() > "2023-03-01"
     assert pack.cal[-1] <= BD.US_LAST and max(x.index.max() for x in pack.raw["px"].values()) <= BD.US_LAST
-    assert pack.rets.index[-1] <= BD.US_LAST and pack.delist == {}                           # 2022년 끝까지 줄이 있으면 끊긴 것이 아님
+    assert pack.rets.index[-1] <= BD.US_LAST and not pack.dead.any() and not pack.blank[-1].any()      # 2022년 끝까지 줄이 있으면 사라진 것이 아님
     late = pd.bdate_range("2010-01-04", "2025-09-30")
     kr, bad = BD.load(Conn(pd.bdate_range("2000-01-03", "2025-09-30")), kr_store(kr_long({"900100": Bars(late)})), "kr")
     assert bad == [] and kr.cal[-1] <= R.LAST and kr.rets.index[-1] <= R.LAST and kr.fx.index[-1] <= R.LAST
@@ -305,19 +307,22 @@ def test_cut_symbol_tables():
     up = Bars(KR_IDX).halt(50).bar(60, o=0.0)                                                 # 60번째 날은 거래는 있지만 시가가 깨짐
     pack = BD.build_kr(kr_raw({"900100": dead, "900110": up}))
     gone = KR_IDX[cut - 1]
-    assert pack.delist == {"KS_900100": gone} and list(pack.end) == [cut - 1, -1]
-    after = pack.rets.index > gone
-    assert (pack.rets.loc[after & (pack.rets.index <= KR_IDX[-1]), "KS_900100"] == 0.0).all()
-    assert pack.tradable["sell"].loc[after, "KS_900100"].all() and not pack.tradable["buy"].loc[after, "KS_900100"].any()
+    assert list(pack.gone) == [cut + 20, len(KR_IDX)] and pack.dead[cut + 20, 0] and not pack.dead[cut + 19, 0]      # 줄 없는 날 20일 뒤(L+21)가 사라짐 처리 날
+    after = pack.rets.index > KR_IDX[cut + 19]
+    assert (pack.rets.loc[after & (pack.rets.index <= KR_IDX[-1]), "KS_900100"] == 0.0).all()                      # 죽은 뒤 수익 0
+    assert pack.tradable["sell"].loc[KR_IDX[cut + 20]:, "KS_900100"].loc[lambda s: s.index.isin(KR_IDX)].all()
+    assert not pack.tradable["buy"].loc[KR_IDX[cut + 20]:, "KS_900100"].any() and pack.val[cut, 0] == pytest.approx(pack.last[cut, 0] * 0.5)      # 빈 날부터 평가는 깎기 전 × (1 − 깎기)
+    assert pack.val[cut - 2, 0] == pytest.approx(pack.last[cut - 2, 0]) and pack.off[cut - 1, 0] == 1 and pack.off[cut, 0] == 2 and pack.blank[cut, 0]
     assert not pack.tradable["sell"].loc[gone, "KS_900100"] and not pack.tradable["buy"].loc[KR_IDX[50], "KS_900110"]
+    assert pack.off[50, 1] == 1 and pack.off[51, 1] == 0 and pack.val[50, 1] == pytest.approx(pack.last[50, 1])      # 정지 하루는 거래 없는 날이지만 깎지 않는다(21일째부터)
     assert not pack.tradable["buy"].loc[KR_IDX[60], "KS_900110"] and pack.tradable["buy"].loc[KR_IDX[61], "KS_900110"]
     closed = [d for d in KR_US_IDX if d not in KR_IDX]
     assert closed and not pack.tradable["buy"].loc[closed].to_numpy().any()                  # 한국 휴장일은 못 사고판다
     assert 0 not in [j for d in KR_IDX[cut:cut + 40] for j in pack.candidates(d)]
     us = BD.build_us(us_raw({"TEST01": Bars(US_IDX).cut(700), "TEST02": Bars(US_IDX).drop(700)}))
-    assert us.delist == {"US_TEST01": US_IDX[699]} and (us.rets["US_TEST01"].iloc[700:] == 0.0).all()
-    assert us.tradable["sell"]["US_TEST01"].iloc[700:].all() and not us.tradable["buy"]["US_TEST01"].iloc[700:].any()
-    assert not us.tradable["sell"]["US_TEST02"].iloc[700] and us.last[700, 1] == 96.0
+    assert us.gone[0] == 720 and us.gone[1] == len(US_IDX) and (us.rets["US_TEST01"].iloc[720:] == 0.0).all()
+    assert us.tradable["sell"]["US_TEST01"].iloc[720:].all() and not us.tradable["buy"]["US_TEST01"].iloc[720:].any()
+    assert not us.tradable["sell"]["US_TEST02"].iloc[700] and us.last[700, 1] == 96.0 and us.val[700, 1] == pytest.approx(96.0 * 0.7)       # 하루 빈 날: 값은 앞 값, 평가는 깎음
 
 
 def test_kr_scale_lock_and_gate():
@@ -331,7 +336,7 @@ def test_kr_scale_lock_and_gate():
     k.iloc[600:] = 50.0
     pack = BD.build_kr(kr_raw({"900100": b}, k=k))
     assert pack.c[399, 0] == pytest.approx(pack.c[400, 0]) and pack.o[401, 0] == pytest.approx(1.0)
-    assert pack.lock[500, 0] and not pack.lock[501, 0] and pack.lock.sum() == 1                # −16.7%이고 고가 = 저가인 날만 종일 하한가
+    assert pack.limit_open[500, 0] and pack.limit_open.sum() == 2                              # 시가가 기준가보다 15% 넘게 낮은 날만 시가 하한가(그날 시가와 기준가만으로 안다)
     assert not pack.gate[198] and pack.gate[199] and pack.gate[599] and not pack.gate[600]     # 값 200개째부터 열릴 수 있고, 평균 아래면 닫힘
     holes = k.drop(k.index[300])
     assert not BD.build_kr(kr_raw({"900100": b}, k=holes)).gate[300]                          # 그날 지수 값을 모르면 닫힘
@@ -358,3 +363,17 @@ def test_panel_open_is_last_optional_field():
 
 def test_common_helper_matches_loader_shape():
     assert set(common(US_IDX)) == set(BD.load_common(Conn(), us_store(), "us")[0])            # 시험용 원자료가 실제 읽기와 같은 칸을 갖는다
+
+
+def test_kr_end_on_holiday_judges_last_kr_trading_day():
+    """구간 끝 날이 한국 휴장일이면 그 앞 마지막 한국 거래일로 판단: 그날 거래한 종목은 그대로, 쉰 종목은 × 0.5."""
+    last = len(KR_IDX) - 1
+    stop = Bars(KR_IDX).halt(last)                                                            # 마지막 한국 거래일에 거래정지(줄은 있음)
+    gap = Bars(KR_IDX).drop(last)                                                             # 마지막 한국 거래일에 줄 없음
+    pack = BD.build_kr(kr_raw({"900100": Bars(KR_IDX), "900110": stop, "900120": gap}))
+    holiday = [d for d in KR_US_IDX if d > KR_IDX[last]]
+    end = holiday[0] if holiday else KR_IDX[last] + pd.Timedelta(days=1)                      # 한국 달력 밖의 끝 날
+    got = pack.end_factor(end)
+    assert got == {"KS_900110": 0.5}                                                           # 쉰 종목(줄은 있음)은 청산 때 100 → 50, 거래한 종목은 100 그대로
+    i, j = pack.pos(end), pack.cols.index("KS_900120")
+    assert i == last and pack.blank[i, j] and pack.val[i, j] == pytest.approx(pack.last[i, j] * 0.5)      # 줄이 없던 종목은 평가가 이미 깎여 있다(100 → 50)

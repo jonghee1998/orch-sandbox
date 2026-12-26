@@ -344,8 +344,9 @@ def bo_pack(market="us", **kw):
 class BoStore:
     """R2 흉내: 관문 결과(gates.json)를 돌려주고, 저장한 것은 puts에 차례로는 log에 남긴다."""
 
-    def __init__(self, gates=None, boom=(), fail_put=()):
+    def __init__(self, gates=None, boom=(), fail_put=(), blobs=None, boom_get=()):
         self.gates, self.boom, self.fail_put, self.puts, self.log = gates, set(boom), set(fail_put), {}, []
+        self.blobs, self.boom_get, self.order = dict(blobs or {}), set(boom_get), []        # 바이트 파일(앞 결과 보관용)과 읽고 쓴 순서
 
     def get_json(self, key, default=None):
         if key in self.boom:
@@ -353,7 +354,14 @@ class BoStore:
         return self.gates if key == "lab/track/gates.json" else self.puts.get(key, default)
 
     def get(self, key):
-        return None
+        self.order.append(("get", key))
+        if key in self.boom_get:
+            raise RuntimeError("읽기 실패(가짜)")
+        return self.blobs.get(key)
+
+    def put(self, key, data):
+        self.order.append(("put", key))
+        self.blobs[key] = data
 
     def get_frame(self, key):
         return None
@@ -361,9 +369,13 @@ class BoStore:
     def put_json(self, key, obj):
         if key in self.fail_put:
             raise OSError("저장 실패(가짜)")
+        self.order.append(("put_json", key))
         self.puts[key] = json.loads(json.dumps(obj))
         self.log.append((key, self.puts[key]))
 
 
+from quant.lab.track import cutcheck as CP  # noqa: E402
+
+
 def gates_ok(*ids, n_random=200, code="CODE"):
-    return {"sha": code, "tests": {i: {"pass": True, "time": {"ok": True, "n_random": n_random}} for i in ids}}
+    return {"sha": code, "tests": {i: {"pass": True, "cut": {"ok": True, "version": CP.VERSION}, "time": {"ok": True, "n_random": n_random}} for i in ids}}

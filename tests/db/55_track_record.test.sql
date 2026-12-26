@@ -21,9 +21,10 @@ select distinct on (strategy) strategy, period,
   case when jsonb_typeof(params->'knobs') = 'object'
     then (select count(*) from jsonb_object_keys(params->'knobs'))::int end as knobs,
   metrics->'mean' as mean,
-  coalesce(metrics->'error' = 'null'::jsonb, false) as clean
+  coalesce(metrics->'error' = 'null'::jsonb, false) as clean,
+  metrics->>'void' as void, metrics->>'cut_version' as cut_version
   from experiments
-  where not final and period in ('disc', 'oos_us', 'oos_kr')
+  where not final and period in ('disc', 'oos_us', 'oos_kr', 'oos_mix')
   and strategy like 'TK!_%' escape '!' and strategy not like '%!_LOCK' escape '!'
   order by strategy, id desc;
 

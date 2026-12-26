@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import dataclasses as _dc
+import json
 import math
 import os
 import time
@@ -20,6 +21,7 @@ from quant.lab.registry import DbRegistry, Experiment
 from quant.lab.track import bodata as BD
 from quant.lab.track import book as B
 from quant.lab.track import breakout as BK
+from quant.lab.track import cutcheck as CP
 from quant.lab.track import daybook as DB
 from quant.lab.track import mixrun as MX
 from quant.lab.track import report as RP
@@ -31,9 +33,13 @@ from quant.lab.track import windows3 as W3
 from quant.lab.windows import max_drawdown
 
 PERIOD = "oos_mix"
+VOID_NOTE = "계산 오류로 무효"
+# 설계 #816 (라): 미래 정보 누수로 앞 14줄이 무효가 됐다. 새 기준으로 다시 재는 것은 id마다 딱 한 번만 허용한다(앞 숫자를 보지 않고).
+APPROVED_RERUN = {"ids": ("TK_RULE_10", "TK_RULE_11"), "reason": "미래 정보 고침, 앞 숫자 안 봄", "date": "2026-12-25", "design": 816}
 BUDGET_SEC = 160 * 60.0                  # 시작부터 이 초를 넘으면 남은 계산을 하지 않고 저장한다
 N_RANDOM_OK = (DB.N_RANDOM, 100)         # 관문이 적을 수 있는 맞수 수
 P90 = 90
+SLIP = 0.002                             # 손절 미끄러짐 판: 손절 체결 값을 0.2% 더 불리하게(낙관 가정 점검, 보고만)
 BEST_PCT = 5                             # '가장 좋은 거래 5%'
 NARROW = 0.01                            # 손절폭 1% 미만 거래 비율(보고만)
 MIN_POSITIVE, MIN_T = 4, 1.5             # 딱지 문턱: 이웃 양수 4개, 안 겹치는 구간 t 1.5
@@ -43,6 +49,9 @@ US_LOST = "탈락 — 유리하게 치우친 자료에서도 못 이김"
 KR_MET = "규칙상 충족 · 기준 밖(매일 신호·장중 손절)"
 HOLD = "보류"
 B_COST, B_KNOB, B_FEW, B_LUCK = "비용에 약함", "조절값에 민감", "몇 거래 덕", "우연과 구별 안 됨"
+B_CUT_LOST, B_CUT_C2, B_CUT_C3 = "탈락(깎기 가정에 달림)", "② 깎기 가정 덕", "③ 깎기 가정 덕"     # 설계 #816 새 딱지(판정을 바꾸지 않음)
+B_SLIP, B_KRTAX, B_ID = "손절 체결에 약함", "거래세 가정 덕", "기호 정체 미확인 큼"
+ID_LIMIT = 10                            # 표본 5%: (지수 구간 둘 이상 기호 수 + 정체 제외 구간 수)가 넘으면 B_ID
 
 
 class TimeBudget(RuntimeError):
@@ -103,7 +112,7 @@ def day_rows(ctx, knobs, table, variant=DB.Variant()):
         ctx.tick()
         res = DB.run_days(ctx.p, table, a, z, knobs, variant=variant)
         rows.append(ctx.row(a, z, res, len(res["trades"]), costs))
-        runs[int(a.year)] = {k: res[k] for k in ("trades", "signals", "skips", "stock_weight")}
+        runs[int(a.year)] = {k: res[k] for k in ("trades", "signals", "skips", "stock_weight", "ordered", "buys_log")}
     return rows, runs
 
 
@@ -112,7 +121,8 @@ def leader_rows(ctx, rebal) -> list[dict]:
     p, decide, out = ctx.p, DB.leader_decide(ctx.p, ctx.base()), []
     for a, z in ctx.bounds():
         ctx.tick()
-        res = B.run_window(p.rets, p.fx, p.div, a, z, decide, 1, 10, rebal, p.kind_of, kr_buy_lag=int(p.market == "kr"), tradable=p.tradable)
+        res = B.run_window(p.rets, p.fx, p.div, a, z, decide, 1, 10, rebal, p.kind_of, kr_buy_lag=int(p.market == "kr"), tradable=p.tradable,
+                           no_stop=p.pause, end_scale=p.end_factor(z))
         out.append({**ctx.row(a, z, res, res["swaps"]), "stops": len(res["stops"])})
     return out
 
@@ -134,11 +144,12 @@ def equal_rows(ctx) -> list[dict]:
     return out
 
 
-def harvest(ctx) -> dict:
+def harvest(ctx, no_fx: bool = True) -> dict:
+    """세금 중립 기준 연율. 기본은 환전비를 뺀 기준(설계 C8, ④에 쓴다). no_fx=False는 옛 기준(환전비를 냄, 보고만)."""
     out = {}
     for a, _ in ctx.bounds():
         ctx.tick()
-        out.update(W3.harvest_bench(ctx.p.rets[[R.SPX]], ctx.p.fx, ctx.p.div, [int(a.year)], us_calendar=True))
+        out.update(W3.harvest_bench(ctx.p.rets[[R.SPX]], ctx.p.fx, ctx.p.div, [int(a.year)], us_calendar=True, no_fx=no_fx))
     return out
 
 
@@ -174,9 +185,9 @@ def neighbor_knobs() -> list[tuple]:
 
 def report_plates(market) -> list[tuple]:
     """보고만 판: (이름, 판, 변형)."""
-    own = ("fx_swap", "S", DB.Variant(fx_swap=True)) if market == "us" else ("delist_zero", "S", DB.Variant(delist_zero=True))
-    return [("cash", "S", DB.Variant(cash=True)), ("cost2", "S", DB.Variant(cost_mult=2.0)), ("at_close", "S", DB.Variant(at_close=True)), own,
-            ("post_size", "P", DB.Variant(post_size=True))]
+    own = [("fx_swap", "S", DB.Variant(fx_swap=True))] if market == "us" else [("kr_tax", "S", DB.Variant(kr_tax_years=True))]
+    return [("cash", "S", DB.Variant(cash=True)), ("cost2", "S", DB.Variant(cost_mult=2.0)), ("at_close", "S", DB.Variant(at_close=True)), *own,
+            ("post_size", "P", DB.Variant(post_size=True)), ("slip", "S", DB.Variant(slip=SLIP))]
 
 
 # ---------------------------------------------------------------- 통계
@@ -191,7 +202,7 @@ def trade_stats(rows, runs) -> dict:
     avg = lambda f: float(np.mean([f(x) for x in ts])) if ts else None  # noqa: E731
     return {"trades": n, "win_rate": avg(lambda x: bool(x["win"])), "avg_r": avg(lambda x: x["pnl_r"]), "avg_days": avg(lambda x: x["days"]),
             "narrow_share": avg(lambda x: x["width"] < NARROW), "signals": sum(int(r["signals"]) for r in runs.values()), "skips": skips,
-            "stock_weight": MX._mean([r["stock_weight"] for r in runs.values()]), "delisted_exits": sum(x["why"] == "끊긴 종목" for x in ts)}
+            "stock_weight": MX._mean([r["stock_weight"] for r in runs.values()]), "gone_exits": sum(x["why"] == DB.GONE for x in ts)}
 
 
 def plate_summary(rows, runs, n_trials) -> dict:
@@ -212,11 +223,14 @@ def plate_summary(rows, runs, n_trials) -> dict:
 
 # ---------------------------------------------------------------- 판정
 
-def evaluate(ctx, tabs, runs, n_random, errors) -> dict:
-    """대표 S의 기준 넷에 쓸 값. 못 구한 값은 None이고 errors에 종류만 적는다."""
+def evaluate(ctx, tabs, runs, n_random, errors, ctx0=None) -> dict:
+    """대표 S의 기준 넷에 쓸 값(설계 #816 통과 기준). 못 구한 값은 None이고 errors에 종류만 적는다.
+    ctx0 = 깎기 없는 판의 묶음(깎기 0%). ②는 두 판의 값 가운데 낮은 쪽, ③은 (S 평균 − 맞수 90분위) 폭이 작은 쪽을 쓴다(둘 다 넘어야 충족).
+    ④는 환전비를 뺀 세금 중립 기준. judge_bo의 rand_p90 자리에는 '대표 S 평균 − 작은 폭'을 넣는다."""
     rows = tabs.get(TB.REP)
     out = {"mean_diff": MX.mean_diff(rows) if rows else None, "eq_mean": None, "rand_p90": None, "rand_mean": None, "tax_mean": None,
-           "n_windows": len(rows or []), "expected": len(ctx.years), "rand_n": int(n_random)}
+           "n_windows": len(rows or []), "expected": len(ctx.years), "rand_n": int(n_random),
+           "eq_main": None, "eq_zero": None, "margin_main": None, "margin_zero": None, "mean_zero": None, "tax_zero": None, "tax_old": None}
 
     def sub(key, fn):
         try:
@@ -224,21 +238,60 @@ def evaluate(ctx, tabs, runs, n_random, errors) -> dict:
         except Exception as e:  # noqa: BLE001 — 종류만 남긴다
             errors[key] = type(e).__name__
 
-    def pair(key, field, other):
-        p = MX.pair_stats(rows, other)                       # 두 쪽의 시작 해가 같을 때만(다르면 모름)
+    def pair(key, field, mine, other):
+        p = MX.pair_stats(mine, other)                       # 두 쪽의 시작 해가 같을 때만(다르면 모름)
         out[field] = p["mean"] if p else None
         if p is None:
             errors[key] = "Short"
 
-    def rivals():
-        m = random_means(ctx, runs[TB.REP], n_random)
+    def rivals(c, rs):
+        m = random_means(c, rs, n_random)
         if len(m) != n_random or not all(math.isfinite(x) for x in m):
             raise ValueError("맞수 수 모자람")
-        out["rand_p90"], out["rand_mean"] = float(np.percentile(m, P90)), float(np.mean(m))
+        return float(np.percentile(m, P90)), float(np.mean(m))
+
+    def main_rivals():
+        out["rand_p90"], out["rand_mean"] = rivals(ctx, runs[TB.REP])
+        out["margin_main"] = out["mean_diff"] - out["rand_p90"]
+
+    zero = {}
+
+    def zero_tabs():
+        if ctx0 is None:
+            raise ValueError("깎기 없는 묶음 없음")
+        rows0, runs0 = day_rows(ctx0, BK.PLATES[TB.REP], ctx0.base())
+        if len(rows0) != len(ctx0.years):
+            raise ValueError("깎기 없는 판 구간 모자람")
+        zero["rows"], zero["runs"] = rows0, runs0
+        out["mean_zero"] = MX.mean_diff(rows0)
+
+    def zero_rivals():
+        p90, _ = rivals(ctx0, zero["runs"])
+        out["margin_zero"] = out["mean_zero"] - p90
+
+    def tax_pair(key, field, mine, no_fx):
+        pair(key, field, mine, [{"year": y, "strat": v} for y, v in harvest(ctx, no_fx=no_fx).items()])
     if rows:
-        sub("equal_hold", lambda: pair("equal_hold", "eq_mean", equal_rows(ctx)))
-        sub("tax_matched", lambda: pair("tax_matched", "tax_mean", [{"year": y, "strat": v} for y, v in harvest(ctx).items()]))
-        sub("random", rivals)
+        sub("equal_hold", lambda: pair("equal_hold", "eq_main", rows, equal_rows(ctx)))
+        sub("tax_matched", lambda: tax_pair("tax_matched", "tax_mean", rows, True))
+        old = {}                                                                        # 옛 ④ 값은 보고만이라 오류가 판정(측정 실패)에 번지지 않는다
+        try:
+            p_old = MX.pair_stats(rows, [{"year": y, "strat": v} for y, v in harvest(ctx, no_fx=False).items()])
+            out["tax_old"] = p_old["mean"] if p_old else None
+        except Exception as e:  # noqa: BLE001
+            old["e"] = type(e).__name__
+        sub("random", main_rivals)
+        sub("zero_cut", zero_tabs)
+        if zero:
+            sub("equal_hold_zero", lambda: pair("equal_hold_zero", "eq_zero", zero["rows"], equal_rows(ctx0)))
+            sub("tax_zero", lambda: tax_pair("tax_zero", "tax_zero", zero["rows"], True))
+            sub("random_zero", zero_rivals)
+    if _fin(out["eq_main"]) and _fin(out["eq_zero"]):
+        out["eq_mean"] = min(out["eq_main"], out["eq_zero"])
+    if _fin(out["margin_main"]) and _fin(out["margin_zero"]) and _fin(out["mean_diff"]):
+        out["rand_p90"] = out["mean_diff"] - min(out["margin_main"], out["margin_zero"])   # 맞수 선: 폭이 작은 쪽의 선
+    else:
+        out["rand_p90"] = None                                                              # 두 판 중 하나라도 모르면 ③은 미달(모름)
     out["verdict"] = V.judge_bo(out["mean_diff"], out["eq_mean"], out["rand_p90"], out["tax_mean"], out["n_windows"], out["expected"])
     return out
 
@@ -278,7 +331,29 @@ def badges(cost2, neighbors: dict, best5, t) -> tuple[list, list]:
     return on, unknown
 
 
-def report_only(ctx, runs, errors, t) -> dict:
+def cut_badges(market, ev, slip, kr_tax, counts) -> tuple[list, list]:
+    """설계 #816의 새 딱지 여섯 개 → (딱지, 못 재서 모르는 딱지). 판정은 바꾸지 않는다. 모름은 '문제 없음'으로 치지 않는다."""
+    on, unknown = [], []
+
+    def put(name, vals, hit):
+        if not all(_fin(v) for v in vals):
+            unknown.append(name)
+        elif hit():
+            on.append(name)
+    md, mz, tm, tz = ev.get("mean_diff"), ev.get("mean_zero"), ev.get("tax_mean"), ev.get("tax_zero")
+    put(B_CUT_LOST, (md, tm, mz, ev.get("eq_zero"), ev.get("margin_zero"), tz),
+        lambda: (md <= 0 or tm <= 0) and mz > 0 and ev["eq_zero"] > 0 and ev["margin_zero"] > 0 and tz > 0)
+    put(B_CUT_C2, (ev.get("eq_main"), ev.get("eq_zero")), lambda: ev["eq_main"] > 0 and ev["eq_zero"] <= 0)
+    put(B_CUT_C3, (ev.get("margin_main"), ev.get("margin_zero")), lambda: ev["margin_main"] > 0 and ev["margin_zero"] <= 0)
+    put(B_SLIP, (slip,), lambda: slip <= 0)
+    if market == "kr":
+        put(B_KRTAX, (md, kr_tax), lambda: md > 0 and kr_tax <= 0)
+    else:
+        put(B_ID, (counts.get("지수 구간 둘 이상 기호"), counts.get("정체 제외 구간")), lambda: counts["지수 구간 둘 이상 기호"] + counts["정체 제외 구간"] > ID_LIMIT)
+    return on, unknown
+
+
+def report_only(ctx, runs, errors, t, ev=None, counts=None) -> dict:
     """보고만: 이웃 6개·변형 판·가장 좋은 거래 5% 뺀 판·딱지. 판정·종료 코드에 안 쓴다. 못 만든 항목은 None, 오류는 errors에 종류만."""
     def sub(key, fn):
         try:
@@ -303,13 +378,17 @@ def report_only(ctx, runs, errors, t) -> dict:
     out["neighbors_positive"] = sum(1 for v in nei.values() if _fin(v) and v > 0)
     out["neighbors_measured"] = sum(1 for v in nei.values() if _fin(v))
     out["badges"], out["badges_unknown"] = badges(out["cost2"], nei, out["best5_out"], t)
+    if ev is not None:
+        on, unk = cut_badges(ctx.p.market, ev, out.get("slip"), out.get("kr_tax"), counts or {})
+        out["badges"], out["badges_unknown"] = out["badges"] + on, out["badges_unknown"] + unk
+        out["tax_old"] = TR._n(ev.get("tax_old"))                                          # 옛 ④ 값(환전비를 낸 세금 중립 기준 대비, 보고만)
     return out
 
 
 # ---------------------------------------------------------------- 결과 문장
 
 _NAMES = {"cash": "안 산 돈 현금 판", "cost2": "비용 2배 판(기준도 같은 비용)", "at_close": "매수를 그날 종가로 한 판", "fx_swap": "환전 넣은 판",
-          "delist_zero": "상장폐지 −100% 판", "post_size": "게시물 크기 판(P)"}
+          "slip": "손절 미끄러짐 0.2% 판", "kr_tax": "한국 연도별 거래세 판", "post_size": "게시물 크기 판(P)"}
 
 
 def _rate(x):
@@ -326,7 +405,7 @@ def _cells(name, c) -> list[str]:
     if "trades" in c:
         post = f"(게시물 {TB.POST_WIN[name] * 100:.1f}%)" if name in TB.POST_WIN else ""
         out.append(f"  - 거래 {c['trades']}건 · 승률 {_rate(c['win_rate'])}{post} · 평균 손익 {MX._f(c['avg_r'])}R · 평균 보유 {MX._f(c['avg_days'], 1)}일 · 손절폭 1% 미만 {_rate(c['narrow_share'])}"
-                   f" · 평균 주식 비중 {_rate(c['stock_weight'])} · 끊긴 종목 청산 {c['delisted_exits']}건")
+                   f" · 평균 주식 비중 {_rate(c['stock_weight'])} · 사라짐 처리 {c['gone_exits']}건")
         out.append(f"  - 신호 {c['signals']}건 · 건너뜀 " + (", ".join(f"{k} {v}건" for k, v in sorted(c["skips"].items())) or "없음"))
     return out
 
@@ -361,9 +440,10 @@ def to_md(js) -> str:
     else:
         lines.append("- 딱지: " + (" · ".join(ro["badges"]) or "없음") + (f" · 못 재서 모름: {', '.join(ro['badges_unknown'])}" if ro["badges_unknown"] else ""))
         lines.append(f"- 이웃 6개 중 양수 {ro['neighbors_positive']}개(잰 것 {ro['neighbors_measured']}개): " + ", ".join(f"{k} {MX._pct(x)}" for k, x in ro["neighbors"].items()))
-        lines += [f"- {_NAMES[k]}: {MX._pct(ro[k])}" for k, _, _ in report_plates(info.market)] + [f"- 가장 좋은 거래 5% 뺀 값: {MX._pct(ro['best5_out'])}"]
+        lines += [f"- {_NAMES[k]}: {MX._pct(ro[k])}" for k, _, _ in report_plates(info.market)] + [f"- 가장 좋은 거래 5% 뺀 값: {MX._pct(ro['best5_out'])}",
+                                                                                                  f"- 옛 ④ 값(환전비를 낸 세금 중립 기준 대비): {MX._pct(ro.get('tax_old'))}"]
     n = js["counts"]
-    lines.append(f"- 자료: 종목 {n.get('종목', 0)}개 · 뺀 기호(다른 회사가 다시 씀) {n.get('기호 다시 씀', 0)}개 · 시세 없는 종목 {n.get('시세 없음', 0)}개 · 끊긴 종목 {n.get('끊긴 종목', 0)}개")
+    lines.append(f"- 자료: 종목 {n.get('종목', 0)}개 · 정체 제외 구간 {n.get('정체 제외 구간', 0)}개 · 시세 없는 종목 {n.get('시세 없음', 0)}개 · 사라짐 처리 종목 {n.get('사라짐 처리 종목', 0)}개")
     lines.append(f"- DSR의 시도 수: 앞 누적 {js['trials']['prior']} + 이번 {js['trials']['this']}")
     if info.market == "us":
         lines.append("- 미국 배율에는 배당이 들어 있어 실제 차트와 배당만큼 다르다.")
@@ -405,6 +485,66 @@ def _checked(conn, store, market, pack, years):
         return None, [f"자료 점검 실패({type(e).__name__})"]
 
 
+def _lock_count(conn, sid) -> int:
+    """'<id>_OOS_LOCK' 줄 수(잠금은 처음 한 번 + 허용된 재측정 한 번)."""
+    with conn.cursor() as cur:
+        cur.execute("select count(*) from experiments where strategy = %s", (f"{sid}_OOS_LOCK",))
+        return int(cur.fetchone()[0])
+
+
+def approved_reason(conn, sid) -> str | None:
+    """코드에 적힌 허용 재측정의 이유. 이 id에서 아직 쓰지 않았을 때(잠금 줄이 정확히 1개)만 준다. 두 번째 재측정은 주지 않는다."""
+    if sid not in APPROVED_RERUN["ids"] or conn is None:
+        return None
+    return APPROVED_RERUN["reason"] if _lock_count(conn, sid) == 1 else None
+
+
+def keep_first_result(store, sid) -> None:
+    """앞 결과(oos.json)를 oos.void1.json으로 바이트 그대로 복사만 한다(해석하지 않는다). 읽기·쓰기가 실패하면 SystemExit — 잠그기 전에 멈춘다(앞 기록은 지우지 않는다).
+    앞 결과가 아예 없으면(저장 전에 끊김) 옮길 것이 없다. 보관본이 이미 있으면 덮어쓰지 않는다."""
+    src, dst = f"lab/track/{sid}/oos.json", f"lab/track/{sid}/oos.void1.json"
+    try:
+        raw = store.get(src)
+        if raw is not None and store.get(dst) is None:
+            store.put(dst, raw)
+    except Exception as e:  # noqa: BLE001
+        raise SystemExit(f"{sid}: 앞 결과 보관 실패({type(e).__name__}) — 잠그지 않고 멈춤(앞 기록은 지우지 않는다)") from e
+
+
+def diff_lines(old, new, market) -> list[str]:
+    """옛(무효)·새·차이 표(설계 #816 (라)). 새 판정을 저장한 뒤에만 부른다. 판정·딱지에 쓰지 않는다. 읽을 수 없으면 한 줄로 그 사실만."""
+    head = ["", "## 참고: 무효가 된 첫 실행과의 차이(판정·딱지에 쓰지 않음)", ""]
+    if not isinstance(old, dict) or not isinstance(new, dict):
+        return head + ["- 옛 결과를 읽지 못해 표를 만들지 못했어요(확인하지 못했어요)"]
+    pct = lambda x: "모름" if not _fin(x) else f"{x * 100:+.2f}%"  # noqa: E731
+    cnt = lambda x: "모름" if not _fin(x) else f"{int(x)}"  # noqa: E731
+    rows = [("열", "옛(무효)", "새", "차이"), ("---", "---", "---", "---")]
+
+    def add(label, a, b, fmt, diff=True):
+        d = fmt(b - a) if diff and _fin(a) and _fin(b) else "모름"
+        rows.append((label, fmt(a), fmt(b), d))
+    for name in TB.PLATES:
+        g = lambda j, n=name: ((j.get("plates") or {}).get(n) or {}).get("mean")  # noqa: E731
+        add(f"판 {name} 평균 차이", g(old), g(new), pct)
+    for k, c, label in (("mean_diff", "c1", "기준1 S&P 보유 대비"), ("eq_mean", "c2", "기준2 고루 들기 대비"), ("rand_p90", "c3", "기준3 맞수 상위 10% 선"), ("tax_mean", "c4", "기준4 세금 중립 대비")):
+        a, b = (old.get("values") or {}).get(k), (new.get("values") or {}).get(k)
+        add(label, a, b, pct)
+        mark = lambda j, c=c: "모름" if c not in (j.get("criteria") or {}) else ("충족" if j["criteria"][c] else "미달")  # noqa: E731
+        rows.append((f"{label} 충족 여부", mark(old), mark(new), "—"))
+    s_ = lambda j, key: ((j.get("plates") or {}).get(TB.REP) or {}).get(key)  # noqa: E731
+    add("거래 수(S)", s_(old, "trades"), s_(new, "trades"), cnt)
+    add("사라짐 처리 건수(S)", s_(old, "delisted_exits") if s_(old, "gone_exits") is None else s_(old, "gone_exits"), s_(new, "gone_exits"), cnt)
+    return head + ["| " + " | ".join(r) + " |" for r in rows]
+
+
+def void_old_lines(conn, sid) -> None:
+    """앞 줄(<id>_OOS_<판>)에 '계산 오류로 무효' 표시만 덧붙인다. 숫자는 읽지도 바꾸지도 않는다. 새 줄(_OOS2_)은 건드리지 않는다."""
+    with conn.cursor() as cur:
+        cur.execute("update experiments set metrics = metrics || %s::jsonb where period = %s and strategy like %s escape '!' and strategy not like %s escape '!' and not (metrics ? 'cut_version')",
+                    (json.dumps({"void": VOID_NOTE}), PERIOD, f"{sid.replace('_', '!_')}!_OOS!_%", "%!_LOCK"))
+    conn.commit()
+
+
 def run_oos(conn, store, spec, sha, code, out, log, *, pack=None, years=None, n_random=None, clock=time.monotonic) -> int:
     """확인 한 번. pack·years·n_random·clock은 시험용 주입. 종료 코드: 0 정상(자료 대기·관문 미통과 포함), 3 판정에 쓰는 계산의 오류·'측정 실패'.
     DB 없음·이미 잠김은 SystemExit(oneshot.acquire)."""
@@ -422,13 +562,33 @@ def run_oos(conn, store, spec, sha, code, out, log, *, pack=None, years=None, n_
     pack, wait = _checked(conn, store, info.market, pack, years)
     if wait:
         return TR._oos_wait(store, spec, out, log, wait, [])                  # 목록에는 이유·건수만 있다(bodata·data_items). 잠그기 전
+    pack0, zero_err = None, None                                              # 깎기 없는 묶음(깎기 0%): ②·③ 두 판 모두 넘는지 보려고 같은 원자료로 한 번 더 만든다
+    try:
+        if pack.raw is not None:
+            pack0 = _dc.replace(BD.build(pack.raw, cut=0.0), raw=None)
+    except Exception as e:  # noqa: BLE001
+        zero_err = type(e).__name__
     pack = _dc.replace(pack, raw=None)                                        # 원자료는 점검에만 쓴다(메모리)
     conn = TR._reopen(conn, log)                                              # 자료 읽기가 길었을 수 있다
     prior = TR._prior_trials(conn) if conn is not None else 0                 # 못 읽으면 예외 — 잠그기 전에 멈춘다(연결이 없으면 아래 acquire가 멈춘다)
     reason = os.environ.get("TK_RERUN") or None
     conn = TR._reopen(conn, log)
+    locks = _lock_count(conn, sid) if conn is not None else 0
+    guarded = sid in APPROVED_RERUN["ids"]
+    if guarded and locks >= 2:
+        raise SystemExit(f"{sid}: 같은 구간을 세 번째로 재는 길은 막혀 있다(잠금 {locks}줄: 첫 실행 + 허용된 재측정). TK_RERUN으로도 열 수 없다 — 실시간 기록으로만 본다")
+    if reason is None:
+        reason = approved_reason(conn, sid)                                   # 허용된 한 번(설계 #816 (라)). 이미 썼으면 None → acquire가 멈춘다
+    second = bool(reason) and conn is not None and locks >= 1
+    if second and guarded:
+        reason = f"{reason} · 설계 {APPROVED_RERUN['design']} · 승인 {APPROVED_RERUN['date']}"      # 잠금 줄(rerun_reason)에 설계 번호와 승인 날짜가 남는다
+    if second:
+        keep_first_result(store, sid)                                         # 실패하면 여기서 멈춘다(잠그기 전, 앞 결과는 그대로)
+        void_old_lines(conn, sid)                                             # 표시만. 앞 숫자는 읽지 않는다
+    tag = "OOS2" if second else "OOS"
     oneshot.acquire(conn, f"{sid}_OOS", plan=TB.PLAN_ISSUE, period=PERIOD, sha=sha, data_version=pack.dv, reason=reason)      # 계산 전에 잠근다
     ctx = Ctx(pack, years, clock=clock, start=start)
+    ctx0 = Ctx(pack0, years, clock=clock, start=start) if pack0 is not None else None
     n_trials = prior + TB.expected_ledger_lines()
     errors, tabs, runs, cells = {}, {}, {}, {}
     for name, hypothesis in TB.PLATES.items():
@@ -450,14 +610,16 @@ def run_oos(conn, store, spec, sha, code, out, log, *, pack=None, years=None, n_
             errors[f"plate_{name}"] = err
             cells[name] = {**cells.get(name, {}), "mean": None, "n_windows": len(tabs.get(name) or []), "error": err}
         conn = TR._reopen(conn, log)
-        DbRegistry(conn).add(Experiment(f"{sid}_OOS_{name}", hypothesis, {"id": sid, "plate": name, "plan": TB.PLAN_ISSUE, "rerun_reason": reason}, PERIOD, pack.dv, sha,
-                                        {"mean": cells[name]["mean"], "n_windows": cells[name]["n_windows"], "error": err}, False))
+        DbRegistry(conn).add(Experiment(f"{sid}_{tag}_{name}", hypothesis, {"id": sid, "plate": name, "plan": TB.PLAN_ISSUE, "design": APPROVED_RERUN["design"] if guarded else None, "rerun_reason": reason}, PERIOD, pack.dv, sha,
+                                        {"mean": cells[name]["mean"], "n_windows": cells[name]["n_windows"], "error": err, "cut_version": CP.VERSION}, False))
     pairs = {}
     for mine, other, want in TB.PAIRS:
         p = MX.pair_stats(tabs[mine], tabs[other]) if mine in tabs and other in tabs else None
         pairs[f"{mine} − {other}"] = {"mean": p["mean"] if p else None, "n": p["n"] if p else 0, "want": want,
                                       "holds": (p["mean"] > 0 if want == ">" else p["mean"] < 0) if p else None}
-    ev = evaluate(ctx, tabs, runs, n_random, errors)
+    ev = evaluate(ctx, tabs, runs, n_random, errors, ctx0)
+    if zero_err:
+        errors["zero_cut"] = zero_err
     status, hint = status_of(info.market, ev, errors)
     ro_err = {}
     js = {"id": sid, "sha": sha, "code": code, "plan_issue": TB.PLAN_ISSUE, "rep": TB.REP, "status": status, "pass": False, "verdict_hint": hint,
@@ -470,8 +632,15 @@ def run_oos(conn, store, spec, sha, code, out, log, *, pack=None, years=None, n_
         TR._save(store, f"lab/track/{sid}/oos.json", got, log, f"{sid}: 확인 줄은 썼으나 oos.json 저장 실패, 잠금이 있어 TK_RERUN 없이는 다시 못 돌림")
         TR._write(out, f"track-{sid}-oos", to_md(got), got)
     save()                                                                    # 판정을 먼저 남긴다 — 보고만 단계에서 끊겨도 사라지지 않게
-    js["report_only"] = report_only(ctx, runs, ro_err, (cells.get(TB.REP) or {}).get("nonoverlap_t"))
+    js["report_only"] = report_only(ctx, runs, ro_err, (cells.get(TB.REP) or {}).get("nonoverlap_t"), ev, pack.counts)
     save()
+    if second:                                                                # 새 판정을 저장한 '뒤에만' 옛 보관본을 읽어 차이 표를 만든다(판정·딱지에 안 씀)
+        try:
+            old = json.loads(store.get(f"lab/track/{sid}/oos.void1.json"))
+        except Exception:  # noqa: BLE001
+            old = None
+        got = TR._clean(js)
+        TR._write(out, f"track-{sid}-oos", to_md(got) + "\n".join(diff_lines(old, got, info.market)) + "\n", got)
     log(f"{sid} 확인: {status} · 구간 {ev['n_windows']}/{ev['expected']} · 장부 {len(TB.PLATES)}줄 · 맞수 {n_random}개"
         + (f" · 오류 종류 {sorted(set(errors.values()))}" if errors else "") + (f" · 보고만 오류 종류 {sorted(set(ro_err.values()))}" if ro_err else ""))
     return TR.CALC_ERROR if errors or status == TR.UNMEASURED else 0

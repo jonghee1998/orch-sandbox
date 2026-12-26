@@ -312,7 +312,8 @@ def test_run_writes_gates_without_codes(monkeypatch, tmp_path):
     for i in ids:
         assert tests[i]["cands"]["days"] > 0 and "ratio" in tests[i]["blank"]
     assert tests["TK_RULE_6"]["pass"] is True
-    assert TR._gate_ok(_store_with(store), SP.REGISTRY["TK_RULE_6"], logs.append, "t") is True
+    assert tests["TK_RULE_6"]["cut"]["ok"] is False                                                           # 통합 바구니는 누수 관문(G6)에 연결만 하고 실행은 막는다(설계 #816 C12)
+    assert TR._gate_ok(_store_with(store), SP.REGISTRY["TK_RULE_6"], logs.append, "t") is False
     blob = json.dumps(store.puts, default=str) + "\n".join(logs) + "".join(p.read_text(encoding="utf-8") for p in tmp_path.iterdir() if p.is_file())
     assert "KE_" not in blob and "KS_" not in blob
 

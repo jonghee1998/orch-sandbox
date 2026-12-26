@@ -6,6 +6,7 @@ import numpy as np
 import pandas as pd
 
 from quant import market_calendar as mc
+from quant.lab.track import cutcheck as CP
 from quant.lab.track import feats as FE
 from quant.lab.track import mixdata as MD
 from quant.lab.track import rules as R
@@ -74,7 +75,7 @@ class FakeStore:
 
     def get_json(self, key, default=None):
         if key == "lab/track/gates.json":
-            return {"sha": self.code, "tests": {i: {"pass": True} for i in self.gate_ids}}
+            return {"sha": self.code, "tests": {i: {"pass": True, "cut": {"ok": True, "version": CP.VERSION}} for i in self.gate_ids}}
         return self.puts.get(key, default)
 
     def put_json(self, key, obj):
@@ -98,6 +99,14 @@ class FakeCur:
         elif s.startswith("select distinct strategy"):
             pre = params[0][:-1].replace("!_", "_")
             self.rows = [(x,) for x in sorted({r["strategy"] for r in self.db.rows if r["strategy"].startswith(pre)})]
+        elif s.startswith("select count(*) from experiments where strategy ="):
+            self.rows = [(sum(1 for r in self.db.rows if r["strategy"] == params[0]),)]
+        elif s.startswith("update experiments set metrics"):
+            note = json.loads(params[0])
+            like = params[2][:-1].replace("!_", "_")
+            for r in self.db.rows:
+                if r["period"] == params[1] and r["strategy"].startswith(like) and not r["strategy"].endswith("_LOCK") and "cut_version" not in r["metrics"]:
+                    r["metrics"] = {**r["metrics"], **note}
         elif "count(*)" in s:
             self.rows = [(sum(1 for r in self.db.rows if not r["final"] and not r["strategy"].endswith("_LOCK")),)]
         else:
