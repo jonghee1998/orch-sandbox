@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "updatedAt": "2026-12-26T14:49:16.586Z",
+  "entries": [
+    {
+      "pr": 2258,
+      "sha": "a4393c3c504786c12da4deaeb42e703591580334",
+      "dir": "pr-2258/a4393c3",
+      "publishedAt": "2026-12-26T14:49:16.065Z",
+      "bytes": 3508137,
+      "files": 48
+    },
+    {
+      "pr": 2258,
+      "sha": "5aa939391a7f0caaa39c5f3cb79e9f691d1084b5",
+      "dir": "pr-2258/5aa9393",
+      "publishedAt": "2026-12-26T13:42:47.024Z",
+      "bytes": 3508143,
+      "files": 48
+    }
+  ]
+}
