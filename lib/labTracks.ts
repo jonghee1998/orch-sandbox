@@ -3,7 +3,7 @@
 
 export type TrackId = 'rule' | 'ml' | 'dl' | 'etc';
 export type TrackStatus = '통과' | '유망' | '탈락';
-export type TrackExp = { id: string; track: TrackId; name: string; status: TrackStatus; note: string; planIssue?: number; /** 같은 규칙을 새 기준으로 다시 잰 테스트 id */ remeasuredAs?: string };
+export type TrackExp = { id: string; track: TrackId; name: string; status: TrackStatus; note: string; planIssue?: number; /** 같은 규칙을 새 기준으로 다시 잰 테스트 id */ remeasuredAs?: string; /** 계산 오류로 무효가 된 줄: 시도·유망·통과에 세지 않고 맨 앞에 한 줄로 보인다 */ void?: boolean };
 export type CellClass = 'cand' | 'hold' | '';
 
 export const TRACK_IDS: TrackId[] = ['rule', 'ml', 'dl', 'etc'];
@@ -118,7 +118,7 @@ export type TrackCount = { track: TrackId; name: string; tries: number; promisin
 /** 트랙 4개 순서대로 시도·유망·통과 수와 합계. */
 export function trackTally(exps: TrackExp[] = TRACK_EXPS): { rows: TrackCount[]; total: { tries: number; promising: number; passed: number } } {
   const rows = TRACK_IDS.map((track) => {
-    const mine = exps.filter((e) => e.track === track);
+    const mine = exps.filter((e) => e.track === track && !e.void);
     return {
       track,
       name: TRACK_NAMES[track],
@@ -133,11 +133,12 @@ export function trackTally(exps: TrackExp[] = TRACK_EXPS): { rows: TrackCount[];
 
 /** 네모 칸: 통과 → cand, 유망 → hold, 탈락 → 빈 글자. */
 export function trackCells(track: TrackId, exps: TrackExp[] = TRACK_EXPS): CellClass[] {
-  return exps.filter((e) => e.track === track).map((e) => (e.status === '통과' ? 'cand' : e.status === '유망' ? 'hold' : ''));
+  return exps.filter((e) => e.track === track && !e.void).map((e) => (e.status === '통과' ? 'cand' : e.status === '유망' ? 'hold' : ''));
 }
 
 /** 주요 실험: 통과 → 유망 → 탈락 순서로 최대 3개. */
 export function trackHighlights(track: TrackId, exps: TrackExp[] = TRACK_EXPS): TrackExp[] {
   const mine = exps.filter((e) => e.track === track);
-  return (['통과', '유망', '탈락'] as const).flatMap((s) => mine.filter((e) => e.status === s)).slice(0, 3);
+  // 무효 줄이 맨 앞(통과·유망·탈락 순서에 밀려 사라지지 않게). 세는 수에는 들어가지 않는다.
+  return [...mine.filter((e) => e.void), ...(['통과', '유망', '탈락'] as const).flatMap((s) => mine.filter((e) => e.status === s && !e.void))].slice(0, 3);
 }

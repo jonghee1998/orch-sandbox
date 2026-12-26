@@ -9,6 +9,7 @@ import pandas as pd
 import pytest
 import torch
 
+from quant.lab.track import cutcheck as CP
 from quant.lab.track import cache as CA
 from quant.lab.track import feats as FE
 from quant.lab.track import run as TR
@@ -467,7 +468,7 @@ def test_dl1_disc_runs_and_records_elapsed(monkeypatch, tmp_path):
     TRN.register(monkeypatch, spec)
     TRN.patch_load(monkeypatch, (rets, fx, div))
     conn, store = TRN.FakeConn(), TRN.FakeStore()
-    store.puts["lab/track/gates.json"] = {"sha": "t", "tests": {"TK_DL_1": {"pass": True}}}
+    store.puts["lab/track/gates.json"] = {"sha": "t", "tests": {"TK_DL_1": {"pass": True, "cut": {"ok": True, "version": CP.VERSION}}}}
     assert TR.run(conn, store, ["TK_DL_1@M_y5"], "disc", "t", tmp_path, lambda s: None) == 0
     rows = conn.results("disc")
     assert len(rows) == 1 + 2 * 2 and all(r["metrics"]["error"] is None for r in rows)          # 판 하나 = 기본 + 이웃 4

@@ -384,6 +384,10 @@ def _gate_ok(store, spec, log, code) -> bool:
         js = store.get_json("lab/track/gates.json", None)
         t = ((js or {}).get("tests") or {}).get(spec.id) if isinstance(js, dict) else None
         ok = isinstance(t, dict) and t.get("pass") is True and isinstance(code, str) and bool(code) and js.get("sha") == code  # 관문이 잰 코드 지문(gates.json의 sha 자리)과 지금 돌릴 코드가 같을 때만
+        if ok:                                                                  # G6(설계 #816): 누수 관문(cut)이 통과이고 지금 cutcheck 버전일 때만 — 연결 함수가 없는 줄기는 cut이 없어 돌지 않는다
+            from quant.lab.track import cutcheck as CP
+            c = t.get("cut")
+            ok = isinstance(c, dict) and c.get("ok") is True and c.get("version") == CP.VERSION
     except Exception:  # noqa: BLE001
         ok = False
     if not ok:

@@ -306,7 +306,10 @@ def kr_stock_load(conn, store):
     # 날짜×코드 이름표(앞으로 채움): 보통주 판정을 결정일까지의 이름으로 한다(Panel.common은 마지막 이름이라 미래 값이 섞임)
     nm = px.drop_duplicates(["date", "code"], keep="last").pivot(index="date", columns="code", values="name")
     nm = nm.reindex(index=p.dates.union(nm.index)).sort_index().ffill().reindex(index=p.dates, columns=p.codes)
-    return {"panel": p, "ret": ret, "dates": p.dates, "name": nm}, []
+    # 시가 시점에 아는 값(설계 #816 V32): 전일 대비·그날 줄의 시총(앞 값으로 채우지 않음). 열이 없으면 None → bodata가 대체 규칙을 쓰고 건수를 적는다.
+    raw = px.drop_duplicates(["date", "code"], keep="last")
+    pick = lambda c: raw.pivot(index="date", columns="code", values=c).reindex(index=p.dates, columns=p.codes).astype(float) if c in raw.columns else None  # noqa: E731
+    return {"panel": p, "ret": ret, "dates": p.dates, "name": nm, "chg": pick("chg"), "mcap_raw": pick("mcap")}, []
 
 
 def kr_load(conn, store):

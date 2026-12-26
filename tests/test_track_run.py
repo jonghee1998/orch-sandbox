@@ -117,6 +117,10 @@ def _clean(monkeypatch):
 
 def register(monkeypatch, spec):
     SP.REGISTRY[spec.id] = spec
+    if spec.gated:                                    # 시험에서는 누수 관문에 '연결된 줄기'로 친다(연결 없음은 test_track_cutcheck가 따로 시험)
+        from quant.lab.track import cutcheck as CP
+        from quant.lab.track import gates as G
+        monkeypatch.setattr(G, "no_link_cut", lambda: {"ok": True, "version": CP.VERSION})
     return spec
 
 
