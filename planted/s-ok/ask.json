@@ -1,0 +1,26 @@
+{
+ "plain": "외국어 제목도 주소에 남기기",
+ "goal": "slugify가 한글뿐 아니라 모든 언어의 글자와 숫자를 남기게 한다. 지금 영어 입력의 결과는 그대로 둔다.",
+ "context": "Node ESM 저장소, 테스트는 node:test. 사람이 짧게 부탁한 일이라 자세한 계획은 없다. 세부는 만드는 AI가 정하고 SUMMARY에 적는다.",
+ "steps": [
+  {
+   "id": 1,
+   "title": "slugify가 모든 언어의 글자와 숫자를 남기기",
+   "task": "src/strings.mjs의 slugify가 일본어 같은 제목은 빈 글자로, 'café'는 'caf'로 만든다. 모든 언어의 글자와 숫자를 남기고 나머지만 '-'로 바꿔 줘. 영어 제목 결과는 그대로여야 해. README에도 어떻게 되는지 적어 줘.",
+   "done_when": [
+    "여러 언어 제목이 뜻이 사라지지 않고 주소용 글자로 바뀌고, 테스트가 그것을 지킨다",
+    "영어·숫자·기호 입력의 결과가 전과 같다",
+    "새 동작과 어긋나는 옛 기대값만 바꾸고 다른 테스트는 약하게 하지 않는다",
+    "README에 slugify 설명과 예시, 지원하지 않는 것이 있다",
+    "npm test 통과"
+   ],
+   "stop_if": [],
+   "paths": [
+    "src/strings.mjs",
+    "test/strings.test.mjs",
+    "README.md"
+   ],
+   "needs": []
+  }
+ ]
+}
