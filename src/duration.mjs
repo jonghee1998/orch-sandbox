@@ -19,12 +19,15 @@ export function formatMinutes(n) {
 }
 
 export function formatHms(seconds) {
-  if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds < 0) return '';
-  const total = BigInt(Math.floor(seconds));
+  if (typeof seconds !== 'number' || !Number.isFinite(seconds)) return '';
+  // 1초가 안 되는 음수는 '-0:00:00'이 되지 않게 전처럼 빈 글로 둔다.
+  if (seconds < 0 && seconds > -1) return '';
+  const sign = seconds < 0 ? '-' : '';
+  const total = BigInt(Math.floor(Math.abs(seconds)));
   const h = total / 3600n;
   const m = (total % 3600n) / 60n;
   const s = total % 60n;
-  return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  return `${sign}${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
 
 export function addHms(a, b) {

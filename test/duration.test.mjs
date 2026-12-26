@@ -111,9 +111,17 @@ test('formatMinutes: 같은 입력은 같은 결과', () => {
 });
 
 test('formatHms: 잘못된 입력은 빈 문자열', () => {
-  for (const v of ['90', '', null, undefined, NaN, Infinity, -Infinity, -1, -0.5, {}, [], true]) {
+  for (const v of ['90', '', null, undefined, NaN, Infinity, -Infinity, -0.5, {}, [], true]) {
     assert.equal(formatHms(v), '', String(v));
   }
+});
+
+test('formatHms: 음수는 앞에 -를 붙인다', () => {
+  assert.equal(formatHms(-65), '-0:01:05');
+});
+
+test('formatHms: null은 빈 문자열', () => {
+  assert.equal(formatHms(null), '');
 });
 
 test('formatHms: 경계값 변환', () => {
