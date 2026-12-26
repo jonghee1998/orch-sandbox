@@ -1,0 +1,63 @@
+# 시험: 카드 밖에서 AI를 부르는 두 단계(allow, spent). 이 갈래에만 있고 합치지 않는다.
+name: try-ai
+on:
+  push:
+    branches: [try-ai]
+permissions:
+  contents: read
+jobs:
+  switches:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: jonghee1998/ai-orchestrator/engine@engine-next
+        id: a
+        with: { run: allow, model: fable }
+        env: { READ_TOKEN: "${{ github.token }}" }
+      - uses: jonghee1998/ai-orchestrator/engine@engine-next
+        id: b
+        with: { run: allow, model: fable }
+        env: { READ_TOKEN: "${{ github.token }}", ORCH_FABLE: "off" }
+      - uses: jonghee1998/ai-orchestrator/engine@engine-next
+        id: c
+        with: { run: allow }
+        env: { READ_TOKEN: "${{ github.token }}", ORCH_PAUSED: "on" }
+      - run: |
+          echo "a=[$A] b=[$B] c=[$C]"
+          [ "$A" = "true|--model claude-fable-5-2 --fallback-model claude-opus-5-6|" ]
+          [ "$B" = "true|--model claude-opus-5-6|" ]
+          [ "$C" = "false||전체 멈춤이 켜져 있어요" ]
+        env:
+          A: "${{ steps.a.outputs.run }}|${{ steps.a.outputs.args }}|${{ steps.a.outputs.reason }}"
+          B: "${{ steps.b.outputs.run }}|${{ steps.b.outputs.args }}|${{ steps.b.outputs.reason }}"
+          C: "${{ steps.c.outputs.run }}|${{ steps.c.outputs.args }}|${{ steps.c.outputs.reason }}"
+  call:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions: { contents: read, id-token: write }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: jonghee1998/ai-orchestrator/engine@engine-next
+        id: gate
+        with: { run: allow, model: sonnet }
+        env: { READ_TOKEN: "${{ github.token }}" }
+      - uses: anthropics/claude-code-action@v1
+        if: steps.gate.outputs.run == 'true'
+        env:
+          CLAUDE_CODE_PROMPT_CACHE_TTL: 5m
+          CLAUDE_CODE_DISABLE_BUNDLED_SKILLS: '1'
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ github.token }}
+          prompt: Reply with OK only.
+          claude_args: >-
+            --max-turns 1
+            ${{ steps.gate.outputs.args }}
+            --tools "Read"
+            --allowedTools "Read"
+      - if: always() && steps.gate.outputs.run == 'true'
+        continue-on-error: true
+        uses: jonghee1998/ai-orchestrator/engine@engine-next
+        with: { run: spent, role: try-ai }
+        env: { BOT_PAT: "${{ secrets.BOT_PAT }}" }
