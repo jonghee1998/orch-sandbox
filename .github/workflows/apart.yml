@@ -1,0 +1,17 @@
+name: check-apart
+on: { push: { branches: [check-apart] } }
+permissions: { contents: read }
+jobs:
+  t:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with: { repository: jonghee1998/ai-orchestrator, ref: read-once, persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: node --test engine/test/flow.test.mjs engine/test/claude.test.mjs engine/test/next.test.mjs 2>&1 | tail -60
+      - run: |
+          id -un; mkdir -p "$RUNNER_TEMP/a"; echo old > .orch-x; export RUNNER_TEMP
+          TOKEN=hello bash engine/apart.sh "$RUNNER_TEMP/a" timeout 5 bash -c 'id -un; echo "$HOME $TMPDIR $TOKEN"; pwd; echo new > .orch-x; cat .orch-x; which node; sleep 30' || echo "끝 코드 $?"
+          cat .orch-x; ls -la "$RUNNER_TEMP/a/new"
