@@ -68,6 +68,10 @@ test('countWords counts Korean words', () => {
   assert.equal(countWords('  가  나\t다\n라 '), 4);
 });
 
+test('countWords splits on commas', () => {
+  assert.equal(countWords('a,b c'), 3);
+});
+
 test('capitalize basic and preserves rest', () => {
   assert.equal(capitalize('hello'), 'Hello');
   assert.equal(capitalize('hELlo'), 'HELlo');
