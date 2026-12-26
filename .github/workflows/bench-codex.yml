@@ -7,7 +7,7 @@ env: { ENGINE: 087af90ad2ad53f442e1ba796b70fdd2228135af, CLI: 0.177.1 }
 jobs:
   codex:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 350
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -15,6 +15,8 @@ jobs:
       - run: |
           V=$(jq -r ".cli // \"$CLI\"" run.json); npm i -g --prefix ~/.orch-cli/codex "@openai/codex@$V" >/dev/null 2>&1; echo "$HOME/.orch-cli/codex/bin" >> "$GITHUB_PATH"; echo "가장 새 판: $(npm view @openai/codex version)"
           T=$RUNNER_TEMP; git init -q $T/eng; git -C $T/eng fetch -q --depth 1 https://github.com/jonghee1998/ai-orchestrator.git "$ENGINE"; git -C $T/eng checkout -q FETCH_HEAD -- scripts/orch; mv $T/eng/scripts/orch $T/orch; rm -rf $T/eng
+      - name: 한도가 풀릴 때까지 기다림(잠금은 그 뒤에 잡음)
+        run: A=$(jq -r '.after // empty' run.json); [ -z "$A" ] || { S=$(( $(date -d "$A" +%s) - $(date +%s) )); echo "기다림 $S초"; [ $S -le 0 ] || sleep $S; }
       - id: lock
         run: node "$RUNNER_TEMP/orch/codex-lock.mjs" acquire
         env: { BOT_PAT: "${{ secrets.BOT_PAT }}", WAIT_MIN: "10" }
