@@ -1,4 +1,4 @@
-# 새 엔진 호출 파일. 본문은 jonghee1998/ai-orchestrator 의 .github/workflows/next.yml 에 있다.
+# 새 엔진 호출 파일. 본문은 jonghee1998/ai-orchestrator 의 .github/workflows/next.yml 에 있다. (확인 중)
 name: orch
 run-name: "${{ inputs.issue && format('card #{0} {1}', inputs.issue, inputs.phase) || 'desk' }}"
 on:
