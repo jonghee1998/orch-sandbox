@@ -1,0 +1,38 @@
+# 검수 견주기(이 갈래에만): '따로 읽기'와 '한 번 읽고 갈라지기'. 옛 지적 글은 여기에 없다. run.json에 문제 이름을 적어 올리면 돈다. PR·댓글 없음.
+name: bench-read
+on: { push: { branches: [bench-read] } }
+permissions: { contents: read }
+jobs:
+  list:
+    runs-on: ubuntu-latest
+    outputs: { runs: "${{ steps.l.outputs.runs }}" }
+    steps:
+      - uses: actions/checkout@v4
+      - id: l
+        run: echo "runs=$(jq -c '[.[] as $n | {n:$n,eng:"52d7ba2",who:"1"}, {n:$n,eng:"52d7ba2",who:"2"}, {n:$n,eng:"read-once",who:"[1,2]"}]' run.json)" >> "$GITHUB_OUTPUT"
+  review:
+    needs: list
+    if: needs.list.outputs.runs != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy: { fail-fast: false, matrix: { r: "${{ fromJSON(needs.list.outputs.runs) }}" } }
+    name: "${{ matrix.r.n }} ${{ matrix.r.eng }} ${{ matrix.r.who }}"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/cache@v4
+        with: { path: ~/.orch-cli, key: "orch-cli-2.1.341-${{ runner.os }}-${{ runner.arch }}" }
+      - env: { N: "${{ matrix.r.n }}", ENG: "${{ matrix.r.eng }}" }
+        run: |
+          [ -x ~/.orch-cli/bin/claude ] || npm i -g --prefix ~/.orch-cli @anthropic-ai/claude-code@2.1.341 >/dev/null
+          echo "$HOME/.orch-cli/bin" >> "$GITHUB_PATH"
+          H=https://github.com/jonghee1998/ai-orchestrator.git; T=$RUNNER_TEMP; g="git -c user.name=o -c user.email=o@users.noreply.github.com"
+          git init -q $T/eng; git -C $T/eng fetch -q $H "+refs/heads/read-once:refs/heads/read-once"; git -C $T/eng checkout -q "$ENG"
+          B=$(jq -r .base cases/$N.json); D=$(jq -r .head cases/$N.json)
+          git init -q $T/w; cd $T/w; git fetch -q --depth 1 $H $B $D
+          b=$($g commit-tree -m 전 "$B^{tree}"); h=$($g commit-tree -m 뒤 -p $b "$D^{tree}")
+          git update-ref refs/remotes/origin/main $b; git checkout -q --detach $h
+          npm ci --no-audit --no-fund >/dev/null 2>&1 || echo "::warning::npm ci 실패"
+      - env: { CLAUDE_CODE_OAUTH_TOKEN: "${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}" }
+        run: node bench.mjs "$RUNNER_TEMP/eng" "${{ matrix.r.n }}" '${{ matrix.r.who }}'
