@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# prep.sh <문제> <폴더>: 전(origin/base)과 뒤(HEAD) 두 커밋만 있는 저장소를 폴더/w에 만든다.
+set -euo pipefail
+K=$1; D=$2; S=$PWD; C="git -c user.name=o -c user.email=o@users.noreply.github.com"; mkdir -p $D/one $D/w; ln -s $RUNNER_TEMP/orch $D/orch
+cp oneshot.mjs compare.txt table.txt $D/one/; git init -q $D/w
+msg() { printf '%s\n\n## 변경 요약\n부탁대로 코드와 테스트를 만들었다.\n\n## 부탁과 다르게 정한 것\n없음\n\n## 완료 기준 확인\n- ✅ 모두 충족, 이어진 테스트 통과\n' "$(jq -r .plain $D/one/ask.json)"; }
+if [ -d planted/$K ]; then
+  cp planted/$K/ask.json $D/one/; cd $D/w; git fetch -q --depth 1 https://github.com/$GITHUB_REPOSITORY.git "$(jq -r .base $S/planted/$K/meta.json)"; git checkout -q --detach FETCH_HEAD
+  rm -rf .oneshot .github/workflows/oneshot.yml; git add -A; b=$($C commit-tree -m base "$(git write-tree)"); git checkout -q --detach $b; git apply --index $S/planted/$K/change.patch; h=$(msg | $C commit-tree -p $b "$(git write-tree)")
+else
+  cp cases/$K/ask.json $D/one/; m=cases/$K/meta.json; R=$(jq -r '.repo // "ai-orchestrator"' $m); B=$(jq -r .base $m); H=$(jq -r .head $m)
+  cd $D/w; git fetch -q --depth 1 https://github.com/jonghee1998/$R.git $B $H; b=$($C commit-tree -m base "$B^{tree}"); h=$(msg | $C commit-tree -p $b "$H^{tree}")
+fi
+git update-ref refs/remotes/origin/base $b; git checkout -q -f --detach $h; rm -f .git/FETCH_HEAD .git/shallow.lock
+[ ! -f package-lock.json ] || npm ci --ignore-scripts --no-audit --no-fund >/dev/null 2>&1 || echo "npm ci 실패 $K"
+git diff --shortstat origin/base HEAD
