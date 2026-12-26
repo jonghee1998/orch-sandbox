@@ -1,6 +1,7 @@
 import { Back, Connecting } from '../../components/ui';
 import { getStatus, sourceName } from '../../lib/status';
 import { streakLabel } from '../../lib/streak';
+import { macroSummary } from '../../lib/macroFresh';
 
 export const dynamic = 'force-dynamic';
 
@@ -46,6 +47,22 @@ export default async function DataPage() {
             </div>
           ))}
           {s.sources.length === 0 && <div className="sub" style={{ marginTop: 6 }}>최근 7일 수집 기록이 없어요.</div>}
+        </section>
+        <section className="card">
+          <h2>지표 최신 날짜</h2>
+          {s.macro === null ? <div className="sub" style={{ marginTop: 6 }}>지표 날짜 확인 못 함</div>
+            : s.macro.length === 0 ? <div className="sub" style={{ marginTop: 6 }}>지표 기록이 없어요.</div> : <>
+              <div className="sub" style={{ marginTop: 2 }}>{macroSummary(s.macro)}</div>
+              {s.macro.map((m) => (
+                <div key={m.series} className="row" style={{ display: 'block' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span style={{ fontSize: 14 }}>{m.series}</span>
+                    {m.stale && <span style={{ fontSize: 13, color: 'var(--up)' }}>멈춤</span>}
+                  </div>
+                  <div className="sub" style={{ marginTop: 3 }}>{m.label}</div>
+                </div>
+              ))}
+            </>}
         </section>
       </>}
     </main>

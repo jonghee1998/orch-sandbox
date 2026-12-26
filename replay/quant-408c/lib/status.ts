@@ -1,12 +1,14 @@
 import 'server-only';
 import { memo } from './memo';
+import { MACRO_DATES_SQL, judgeAllMacro, macroWindow, type MacroFresh, type MacroRow } from './macroFresh';
 import {
   REQUIRED_SOURCES_SQL, STREAK_DAYS_SQL, buildSources, dayOk, judgePhase1, kstToday, statusCacheKey, streakWindow,
   type Day, type Phase1, type RunRow, type SourceStatus,
 } from './streak';
 
 export type { SourceStatus } from './streak';
-export type DataStatus = { sources: SourceStatus[]; dbBytes: number | null; briefDate: string | null; aiAt: string | null; phase1: Phase1 | null };
+export type DataStatus = { sources: SourceStatus[]; dbBytes: number | null; briefDate: string | null; aiAt: string | null; phase1: Phase1 | null;
+  /** 지표 최신 날짜(멈춘 것 먼저). 조회 실패면 null */ macro: MacroFresh[] | null };
 
 const NAMES: Record<string, string> = {
   tiingo: '미국 시세 (Tiingo)', fred: '미국 경제 지표 (FRED)', 'data.go.kr': '한국 시세·지수 (data.go.kr)',
@@ -67,9 +69,14 @@ async function readStatus(today: string): Promise<DataStatus | null> {
       const rows = (await sql.query(REQUIRED_SOURCES_SQL, [])) as { source: string }[];
       required = rows.map((r) => r.source);
     } catch (e) { console.error('getStatus: 필수 소스 조회 실패', e instanceof Error ? e.name : 'unknown'); required = null; }
+    let macro: MacroFresh[] | null = null;
+    try {
+      const w = macroWindow(today);
+      macro = judgeAllMacro((await sql.query(MACRO_DATES_SQL, [w.since, w.today])) as MacroRow[], today);
+    } catch (e) { console.error('getStatus: 지표 날짜 조회 실패', e instanceof Error ? e.name : 'unknown'); macro = null; }
     const sources = buildSources(runs, streakDays, today);
     const phase1 = streakDays && required ? judgePhase1(required, streakDays, today) : null;
-    return { sources, dbBytes, briefDate: brief?.d ?? null, aiAt: brief?.ai ?? null, phase1 };
+    return { sources, dbBytes, briefDate: brief?.d ?? null, aiAt: brief?.ai ?? null, phase1, macro };
   } catch (e) {
     console.error('getStatus: DB 읽기 실패', e instanceof Error ? e.name : 'unknown');
     return null;
