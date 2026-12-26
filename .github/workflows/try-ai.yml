@@ -1,8 +1,8 @@
 # 시험: 카드 밖에서 AI를 부르는 두 단계(allow, spent). 이 갈래에만 있고 합치지 않는다.
 name: try-ai
 on:
-  push:
-    branches: [try-ai]
+  pull_request:
+    branches: [main]
 permissions:
   contents: read
 jobs:
