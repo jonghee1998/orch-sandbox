@@ -16,10 +16,10 @@ concurrency:
 
 jobs:
   engine:
-    uses: jonghee1998/ai-orchestrator/.github/workflows/engine-wait.yml@engine-canary
+    uses: jonghee1998/ai-orchestrator/.github/workflows/engine-wait.yml@engine-stable
     permissions:
       actions: write
     with:
-      engine_ref: engine-canary
+      engine_ref: engine-stable
       until: ${{ inputs.until }}
       issue: ${{ inputs.issue }}

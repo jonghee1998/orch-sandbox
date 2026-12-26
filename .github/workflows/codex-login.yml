@@ -12,7 +12,7 @@ concurrency:
 
 jobs:
   engine:
-    uses: jonghee1998/ai-orchestrator/.github/workflows/engine-codex-login.yml@engine-canary
+    uses: jonghee1998/ai-orchestrator/.github/workflows/engine-codex-login.yml@engine-stable
     permissions:
       actions: write
       contents: read
@@ -20,4 +20,4 @@ jobs:
     secrets:
       CODEX_AUTH_KEY: ${{ secrets.CODEX_AUTH_KEY }}
     with:
-      engine_ref: engine-canary
+      engine_ref: engine-stable

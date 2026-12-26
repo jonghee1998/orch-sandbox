@@ -11,11 +11,11 @@ permissions: {}
 
 jobs:
   engine:
-    uses: jonghee1998/ai-orchestrator/.github/workflows/engine-cleanup-branches.yml@engine-canary
+    uses: jonghee1998/ai-orchestrator/.github/workflows/engine-cleanup-branches.yml@engine-stable
     permissions:
       contents: write
       issues: read
       pull-requests: read
     with:
-      engine_ref: engine-canary
+      engine_ref: engine-stable
       dry_run: ${{ inputs.dry_run }}

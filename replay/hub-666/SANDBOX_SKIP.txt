@@ -1,6 +1,0 @@
-# 시험장 복사본 밖 파일(docs·화면 등)이 있어야 도는 테스트
-architecture.test.ts
-docs.test.ts
-ideafilter.test.ts
-plans.test.ts
-roadmap.test.ts
