@@ -28,8 +28,8 @@ POST_RISK, POST_MAX = 0.01, 0.10     # 게시물 크기 판: 거래당 위험 1%
 SEED, N_RANDOM = 808, 200       # 무작위 맞수의 씨앗·개수
 DUST = 1e-6                     # 원 단위 끝자리
 
-FULL, HELD, LIMIT, LAST_DAY = "빈 칸 없음", "이미 보유", "한도", "구간 끝"
-CLOSED, ASKED, UNDER_CLOSE, NO_CASH, FEW = "미국 휴장", "정한 건너뜀", "종가가 손절선 이하", "돈 없음", "후보 모자람"
+FULL, HELD, LIMIT, LAST_DAY, GONE = "빈 칸 없음", "이미 보유", "한도", "구간 끝", "사라짐 처리"
+CLOSED, ASKED, UNDER_CLOSE, NO_CASH, FEW, UNBOUGHT = "미국 휴장", "정한 건너뜀", "종가가 손절선 이하", "돈 없음", "후보 모자람", "진짜 판이 안 산 몫"
 
 
 @dataclass(frozen=True)
@@ -39,9 +39,15 @@ class Variant:
     cost_mult: float = 1.0
     at_close: bool = False          # 시가 대신 그날 종가에 산다(건너뜀은 시가로 판단, 장중 주문은 다음 날부터)
     fx_swap: bool = False           # (미국) 갈아탈 때 환전 비용을 넣음
-    delist_zero: bool = False       # 끊긴 종목을 마지막 종가 대신 0으로
+    slip: float = 0.0               # 손절 체결 값을 이만큼 더 불리하게(낙관 가정 점검, 보고만)
+    kr_tax_years: bool = False      # 한국 연도별 거래세 판(보고만): 2011~2019년 0.30%, 2020년 0.25%, 2021~22년 0.23%, 2023년 0.20%, 2024년 0.18%, 2025년 0.15%
     post_size: bool = False         # 게시물 크기: min(순자산 1% ÷ 손절폭, 순자산 10%, 한도까지 남은 몫)
     skip: frozenset = frozenset()
+
+
+def kr_tax_of_year(y: int) -> float:
+    """연도별 한국 거래세(설계 C11, 보고만). 저장소에 근거가 있는 것은 2021~2024뿐(quant/kr/experiments3.py)이고 나머지는 일반 지식, 바뀐 해는 높은 쪽."""
+    return 0.0030 if y <= 2019 else 0.0025 if y == 2020 else 0.0023 if y <= 2022 else 0.0020 if y == 2023 else 0.0018 if y == 2024 else 0.0015
 
 
 class _Yield:
@@ -74,6 +80,7 @@ class _Pos:
     value: float = 0.0          # Σ 판 수량 × 판 값(수정 가격)
     armed: int = -1             # 목표에 닿은 날(-1 = 아직)
     exit: str | None = None     # 다음 가능한 날 시가에 전량 팔 이유
+    lockp: float = float("inf")  # 시가 하한가로 못 판 첫날의 시가(체결 값 = min(그 시가, 이 값))
 
 
 class _Run:
@@ -95,6 +102,8 @@ class _Run:
             raise ValueError("구간 안에 환율이 없거나 0 이하인 날이 있다")
         self.a = B._Acct(pack.kinds, (costs or Costs5()).scaled(variant.cost_mult))
         self.b = self.a.b
+        if variant.kr_tax_years:
+            self.a.kr_tax = kr_tax_of_year
         self.swap = self.us and not variant.fx_swap and not variant.cash       # 달러 자산끼리 갈아타기: 환전 비용 없음
         cols = [SPX, *pack.cols] if self.us else [SPX]
         self.y = _Yield(cols, pack.div[cols].loc[W].to_numpy(dtype=float))
@@ -102,16 +111,21 @@ class _Run:
         self.gate = pack.gate
         self.sig = table.hit & pack.cand                      # 신호일에 후보였던 종목만(읽기 (마)) — Table.hit는 후보를 거르지 않는다
         self.row = {SPX: float(self.spx[0])}
+        self.pre = {SPX: float(self.spx[0])}                    # 깎기 전 값(한도 계산용): 깎여서 여유가 늘지 않게
         self.rt = float(self.rate[0])
         self.pos: list[_Pos] = []
         self.orders: list[dict] = []
         self.pool = 0.0                                         # 주식을 판 돈·되돌릴 돈(다음 미국 종가에 SPX로)
         self.trades, self.fills, self.nav, self.weight = [], [], [], []
         self.skips, self.signals = Counter(), 0
+        self.rival_n: Counter = Counter()
+        self.ordered: dict = {}
+        self.buys_log: list = []                                # (체결일 번호, 손절폭): 무작위 맞수가 따라 하는 진짜 판의 그날 시가 매수 기록
+        self.phase = "open"                                     # 하루의 단계: open(시가) · intra(장중) · close(종가 뒤) — 관문이 단계별로 비교한다
 
     # ---- 매매
     def _log(self, d, asset, side, price, qty, krw, why):
-        self.fills.append({"date": d, "asset": asset, "side": side, "price": float(price), "qty": float(qty), "krw": float(krw), "why": why})
+        self.fills.append({"date": d, "asset": asset, "side": side, "price": float(price), "qty": float(qty), "krw": float(krw), "why": why, "phase": self.phase})
 
     def _spx_sell(self, amt, price, rt, d, why) -> float:
         q0 = self.b.q.get(SPX, 0.0)
@@ -135,7 +149,9 @@ class _Run:
             self.skips[NO_CASH] += 1
             return
         self.pos.append(_Pos(o["j"], col, o["sig"], t, price, stop, price + self.k.target * (price - stop), (price - stop) / price, c0 - self.b.cash))
-        self.row[col] = price
+        self.rival_n[t] += 1
+        self.buys_log.append((t, (price - stop) / price))
+        self.row[col] = self.pre[col] = price
         self._log(d, col, "buy", price, q, c0 - self.b.cash, "매수")
 
     def _sell(self, x: _Pos, price, t, d, rt, why, part=1.0) -> None:
@@ -160,16 +176,17 @@ class _Run:
                             "win": x.got > x.paid, "days": t - x.buy, "why": why})
         self.pos.remove(x)
         self.row.pop(x.col, None)
+        self.pre.pop(x.col, None)
 
     # ---- 하루의 조각
     def _price(self, t, j) -> float:
-        """평가값: 마지막 종가(−100% 판에서 끊긴 뒤는 0)."""
-        e = self.p.end[j]
-        return 0.0 if self.v.delist_zero and 0 <= e < t else float(self.p.last[t, j])
+        """평가값(설계 C1): 그날까지의 마지막 값, 빈 날이거나 쉰 날 21일 이상이면 × (1 − 깎기). 다시 거래되면 그날 실제 값."""
+        return float(self.p.val[t, j])
 
     def _mark(self, t) -> None:
         for x in self.pos:
             self.row[x.col] = self._price(t, x.j)
+            self.pre[x.col] = float(self.p.last[t, x.j])
 
     def _fill(self, x: _Pos, t):
         """오늘의 장중 주문. 못 파는 날이면 None(종일 하한가에 손절선을 지났으면 다음 가능한 날 시가 매도로 남긴다)."""
@@ -178,36 +195,55 @@ class _Run:
             return None
         stop = x.entry if 0 <= x.armed < t else x.stop                              # 매수가 손절선은 목표에 닿은 다음 날부터
         got = BO.day_fill(p.o[t, j], p.h[t, j], p.l[t, j], stop, None if x.armed >= 0 else x.target)
-        if p.lock[t, j]:
-            if got and got[0] == BO.STOP and x.exit is None:
-                x.exit = BO.STOP
-            return None
         return got
+
+    def _slip(self, price):
+        return price * (1.0 - self.v.slip) if self.v.slip else price
 
     def _apply(self, x: _Pos, got, t, d, rt) -> None:
         kind, price, _ = got
         if kind == BO.STOP:
-            self._sell(x, price, t, d, rt, BO.STOP)
+            self._sell(x, self._slip(price), t, d, rt, BO.STOP)
             return
         x.armed = t
         if self.k.sell > 0:
             self._sell(x, price, t, d, rt, BO.TARGET, self.k.sell)
 
+    def _open_got(self, x: _Pos, t):
+        """시가 단계의 판단(설계 C4): open_ok와 그날 시가만. 장중 막대가 멀쩡한 날은 #808 읽기 (라)대로 고·저도 본다(전략에 불리한 쪽)."""
+        p, j = self.p, x.j
+        if not p.open_ok[t, j]:
+            return None
+        if p.live[t, j]:
+            return self._fill(x, t)
+        stop = x.entry if 0 <= x.armed < t else x.stop
+        return BO.day_fill(p.o[t, j], p.o[t, j], p.o[t, j], stop, None if x.armed >= 0 else x.target)
+
     def _open(self, t, d, rt) -> list:
-        """시가: 끊긴 종목 청산 → 남겨 둔 전량 매도 → 갭 손절·갭 목표. 장중에 낼 것은 (종목, 체결) 목록으로 돌려준다."""
+        """시가: 사라짐 처리 → 남겨 둔 전량 매도 → 갭 손절·갭 목표. 장중에 낼 것은 (종목, 체결) 목록으로 돌려준다. 거래 없는 날은 사지도 팔지도 못한다."""
         p, later = self.p, []
         for x in list(self.pos):
-            if 0 <= p.end[x.j] < t:
-                self._sell(x, self._price(t, x.j), t, d, rt, "끊긴 종목")
-            elif x.exit is not None:
-                if p.live[t, x.j] and not p.lock[t, x.j]:
-                    self._sell(x, float(p.o[t, x.j]), t, d, rt, x.exit)
-            else:
-                got = self._fill(x, t)
-                if got and got[2] == BO.AT_OPEN:
-                    self._apply(x, got, t, d, rt)
-                elif got:
-                    later.append((x, got))
+            j, op = x.j, float(p.o[t, x.j])
+            if p.gone[j] == t:                                                    # L+21: 평가값(그 앞 날 값)으로, 줄이 돌아와 시가가 정상이면 둘 중 낮은 값으로
+                mark = self._price(t - 1, j) if t > 0 else self._price(t, j)
+                self._sell(x, min(mark, op) if p.open_ok[t, j] else mark, t, d, rt, GONE)
+                continue
+            if not p.open_ok[t, j]:
+                continue
+            low = bool(p.limit_open[t, j])
+            if x.exit is not None:
+                if low:
+                    x.lockp = min(x.lockp, op)
+                else:
+                    self._sell(x, self._slip(min(op, x.lockp)) if x.exit == BO.STOP else min(op, x.lockp), t, d, rt, x.exit)
+                continue
+            got = self._open_got(x, t)
+            if got and low and got[0] == BO.STOP and got[2] == BO.AT_OPEN:       # 시가가 손절선 이하인데 시가 하한가: 못 팔고 다음 가능한 날로 미룬다
+                x.exit, x.lockp = BO.STOP, op
+            elif got and got[2] == BO.AT_OPEN:
+                self._apply(x, got, t, d, rt)
+            elif got:
+                later.append((x, got))
         return later
 
     def _intraday(self, later, t, d, rt) -> None:
@@ -223,9 +259,9 @@ class _Run:
         """체결일 t의 (산 값, 손절선) 또는 (None, 건너뛴 이유)."""
         p, j = self.p, o["j"]
         op = float(p.o[t, j])
-        if o["width"] is not None:                                                # 무작위 맞수: 갭·손절폭을 다시 보지 않는다
-            return (op, op * (1.0 - o["width"])) if p.live[t, j] else (None, BO.NO_TRADE)
-        why = BO.skip_reason(op, o["ref"], o["stop"], bool(p.live[t, j]))
+        if o["width"] is not None:                                                # 무작위 맞수: 갭·손절폭을 다시 보지 않는다(시가 체결이 되면 산다)
+            return (op, op * (1.0 - o["width"])) if p.open_ok[t, j] else (None, BO.NO_TRADE)
+        why = BO.skip_reason(op, o["ref"], o["stop"], bool(p.open_ok[t, j]))
         if why:
             return None, why
         if not self.v.at_close:
@@ -269,7 +305,7 @@ class _Run:
                 self.skips[CLOSED] += len(picks)
                 return []
         nav = self.a.nav(self.row, self.rt)
-        room = CAP * nav - sum(self.a.val(x.col, self.row, self.rt) * self.b.q[x.col] for x in self.pos)
+        room = CAP * nav - sum(self.a.val(x.col, self.pre, self.rt) * self.b.q[x.col] for x in self.pos)     # 든 주식 값은 깎기 전 값으로(깎여서 여유가 늘지 않게)
         out = []
         for j, width in picks:
             if (p.cal[nxt], p.cols[j]) in v.skip:
@@ -283,36 +319,45 @@ class _Run:
                 self.skips[LIMIT] += 1
                 continue
             room -= amt
+            self.ordered[t] = self.ordered.get(t, 0) + 1
             out.append({"j": j, "sig": t, "due": nxt, "amt": amt, "ref": ref, "stop": stop, "width": width, "funded": v.cash})
         return out
 
     def _rival(self, t, nxt, held) -> list:
-        """무작위 맞수: 진짜 판이 산 신호일마다 같은 수를, 그날 후보 가운데 안 들고 있고 체결일 시가에 거래되는 종목에서 고른다. 손절폭은 그날 것을 섞어 쓴다."""
-        widths = self.plan.get(t)
-        if not widths or nxt is None:
+        """무작위 맞수(설계 C6): 신호일에는 진짜 판이 '주문한 수'만큼 그날 후보(안 들고 있는 것)에서 고른다 — 다음 날 거래 여부는 보지 않는다.
+        체결일 시가에 실제로 사는 수는 진짜 판이 그 시가에 산 수에서 멈춘다(_capped). 손절폭은 진짜 판의 그날 매수 것을 섞어 쓴다."""
+        n = int(self.plan["orders"].get(t, 0))
+        if not n or nxt is None:
             return []
-        widths = [widths[i] for i in self.rng.permutation(len(widths))]
+        pool_w = list(self.plan["widths"].get(nxt, [])) or [0.05]
+        widths = [pool_w[i] for i in self.rng.permutation(len(pool_w))]
         free = max(0, SLOTS - len(held))
-        self.skips[FULL] += max(0, len(widths) - free)
-        pool = [int(j) for j in np.flatnonzero(self.p.cand[t] & self.p.live[nxt]) if int(j) not in held]
-        n = min(free, len(widths))
-        self.skips[FEW] += max(0, n - len(pool))
-        n = min(n, len(pool))
-        self.signals += len(widths)
-        return list(zip([int(j) for j in self.rng.choice(pool, size=n, replace=False)], widths)) if n else []
+        self.skips[FULL] += max(0, n - free)
+        pool = sorted((int(j) for j in np.flatnonzero(self.p.cand[t]) if int(j) not in held), key=lambda j: self.p.codes[j])      # 열 번호가 아니라 코드 순서로(자료에 종목이 더 있어도 고르는 법이 같다)
+        k = min(free, n)
+        self.skips[FEW] += max(0, k - len(pool))
+        k = min(k, len(pool))
+        self.signals += n
+        return list(zip([pool[int(i)] for i in self.rng.choice(len(pool), size=k, replace=False)], [widths[i % len(widths)] for i in range(k)])) if k else []
+
+    def _capped(self, t) -> bool:
+        """무작위 맞수: 진짜 판이 그날 시가에 산 수만큼 샀으면 더 사지 않는다(못 산 몫은 돌려받음)."""
+        return self.plan is not None and self.rival_n[t] >= int(self.plan["buys"].get(t, 0))
 
     # ---- 끝맺음
     def _year_end(self, rt, d, waits=()) -> None:
         """연말 정산. 세금을 내려고 보유분을 비례로 판 것도 그 거래의 매도로 센다."""
         before, n = dict(self.b.q), len(self.a.hh.trades)
-        self.a.year_end(self.row, rt, d, waits)
+        i = self.p.pos(d)
+        blank = {x.col for x in self.pos if i >= 0 and self.p.blank[i, x.j]}     # 빈 날 종목은 연말 비례 매도에서 뺀다(C9)
+        self.a.year_end(self.row, rt, d, waits, blank)
         paid = Counter()
         for s in self.a.hh.trades[n:]:
             paid[s["ticker"]] += s["krw"]
         for x in self.pos:
             q = before[x.col] - self.b.q[x.col]
             if q > 0:
-                got = paid[x.col] * (1.0 if self.us else 1.0 - R.KR_SELL_TAX)
+                got = paid[x.col] * (1.0 if self.us else 1.0 - self.a.ktx())
                 self._sold(x, q, self.row[x.col], got)
                 self._log(d, x.col, "sell", self.row[x.col], q, got, "연말 세금")
         if paid[SPX]:
@@ -325,14 +370,17 @@ class _Run:
 
     def _finish(self, t, rt) -> dict:
         d = self.W[-1]
+        te, cutf = self.p.pos(d), self.p.end_factor(d)                            # 구간 끝 날이 그 시장 휴장이면 그 앞 마지막 거래일로 판단한다
+        for x in self.pos:                                                        # 끝 날 거래 없는 날이면 깎기 전 값 × (1 − 깎기)(하루만 쉬어도)
+            self.row[x.col] = float(self.p.val[te, x.j]) * cutf.get(x.col, 1.0)
         liq = self.a.liquidation(self.row, rt, d)
         for x in list(self.pos):
             q, price = self.b.q[x.col], self.row[x.col]
-            got = self.a._net(x.col, q, self.row, rt) * (1.0 if self.us else 1.0 - R.KR_SELL_TAX)
+            got = self.a._net(x.col, q, self.row, rt) * (1.0 if self.us else 1.0 - self.a.ktx())
             self._sold(x, q, price, got)
             self._log(d, x.col, "sell", price, q, got, LAST_DAY)
             self._close(x, t, d, LAST_DAY)
-        return {"liq": liq, "nav": pd.Series(self.nav, index=self.W), "trades": self.trades, "fills": self.fills, "signals": self.signals,
+        return {"liq": liq, "nav": pd.Series(self.nav, index=self.W), "trades": self.trades, "fills": self.fills, "signals": self.signals, "ordered": dict(self.ordered), "buys_log": list(self.buys_log),
                 "skips": {k: n for k, n in self.skips.items() if n}, "stock_weight": float(np.mean(self.weight)), "taxes_by_class": dict(self.a.tax),
                 "taxes_by_kind": dict(self.a.tax_kind), "costs_by_kind": dict(self.a.cost_kind)}
 
@@ -347,19 +395,22 @@ class _Run:
         orders = self._judge(t0)
         self._note(self.rt)
         for i in range(1, len(W)):
-            t, d, rt = t0 + i, W[i], float(self.rate[i])
+            t, d, rt, rp = t0 + i, W[i], float(self.rate[i]), float(self.rate[i - 1])
             self.y.i = i
-            self.a.dividends(self.row, d, rt, self.y)
+            self.a.dividends(self.row, d, rp, self.y)                              # 종가 전의 일(배당세·시가·장중 체결)은 전 거래일 환율
             if i == len(W) - 1:
                 self.row[SPX] = float(self.spx[i])
                 self._mark(t)
                 self._note(rt)
                 return self._finish(t, rt)
             level = float(self.spx[i])
-            later = self._open(t, d, rt)
+            self.phase = "open"
+            later = self._open(t, d, rp)
             if not v.at_close:
-                self._enter_us(orders, t, d, rt, level * float(p.spx_open.iloc[t]))
-            self._intraday(later, t, d, rt)
+                self._enter_us(orders, t, d, rp, level * float(p.spx_open.iloc[t]))
+            self.phase = "intra"
+            self._intraday(later, t, d, rp)
+            self.phase = "close"
             if v.at_close:
                 self._enter_us(orders, t, d, rt, level)
             if self.pool > 0 and not v.cash:
@@ -377,6 +428,9 @@ class _Run:
     def _enter_us(self, orders, t, d, rt, spx_price) -> None:
         """새 매수: 고른 순서대로 한 종목씩, SPX를 매수 금액(평가액)만큼 팔고 받은 돈으로 산다. 건너뛰면 SPX도 팔지 않는다."""
         for o in orders:
+            if self._capped(t):
+                self.skips[UNBOUGHT] += 1
+                continue
             price, stop = self._terms(o, t)
             if price is None:
                 self.skips[stop] += 1
@@ -404,11 +458,14 @@ class _Run:
         return sum(o["amt"] for o in self.orders if o["funded"])
 
     def _korea(self, t, d) -> None:
+        self.phase = "open"
         later = self._open(t, d, self.rt)
         due, self.orders = self.orders, []
         if not self.v.at_close:
             self._enter_kr(due, t, d)
+        self.phase = "intra"
         self._intraday(later, t, d, self.rt)
+        self.phase = "close"
         if self.v.at_close:
             self._enter_kr(due, t, d)
         self._mark(t)
@@ -417,7 +474,7 @@ class _Run:
 
     def _enter_kr(self, due, t, d) -> None:
         for m, o in enumerate(due):
-            price, stop = self._terms(o, t)
+            price, stop = self._terms(o, t) if not self._capped(t) else (None, UNBOUGHT)
             if price is None:
                 self.skips[stop] += 1
                 self.pool += o["amt"]                                             # 미리 판 돈은 다음 미국 종가에 SPX로 되돌린다
@@ -426,6 +483,7 @@ class _Run:
             self._buy(o, t, d, self.rt, price, stop, min(o["amt"], self.b.cash - rest))
 
     def _america(self, i, d) -> None:
+        self.phase = "close"
         rt, level = float(self.rate[i]), float(self.spx[i])
         if i:
             self.y.i = i
@@ -461,11 +519,11 @@ def run_days(pack, table, start, end, knobs=BO.PLATES["S"], *, variant: Variant 
 # ---------------------------------------------------------------- 비교 장치(장부 줄·시도 수에 넣지 않음)
 
 def random_plan(pack, real: dict) -> dict:
-    """진짜 판이 산 신호일(시장 달력 번호) → 그날 매수들의 손절폭(시가 대비) 목록."""
-    out: dict[int, list] = {}
-    for x in sorted(real["trades"], key=lambda x: (x["buy"], x["asset"])):
-        out.setdefault(pack.pos(x["signal"]), []).append(x["width"])
-    return out
+    """진짜 판의 기록 → 맞수 계획: orders = 신호일(시장 달력 번호) → 주문한 수 · widths = 체결일 → 그날 시가에 산 것들의 손절폭 · buys = 체결일 → 산 수."""
+    widths: dict[int, list] = {}
+    for t, w in real["buys_log"]:
+        widths.setdefault(int(t), []).append(float(w))
+    return {"orders": dict(real["ordered"]), "widths": widths, "buys": {k: len(v) for k, v in widths.items()}}
 
 
 def run_random(pack, table, start, end, real: dict, k: int, knobs=BO.PLATES["S"], *, costs: Costs5 | None = None) -> dict:
@@ -485,12 +543,14 @@ def leader_decide(pack, table):
     return decide
 
 
-def equal_hold_window(pack, start, end, *, costs: Costs5 | None = None, trace: list | None = None) -> float:
+def equal_hold_window(pack, start, end, *, costs: Costs5 | None = None, trace: list | None = None, plans: list | None = None, same_day_us: bool = False) -> float:
     """후보 고루 들기: 달 마지막 미국 거래일의 후보 N개를 50%/N씩, 나머지는 SPX(후보 0개면 전부 SPX). 달마다 다시 맞추고 손절은 없다.
     체결 시각은 W 판과 같다: 팔기·SPX 사기는 다음 거래일 종가, SPX를 팔아 한국 주식을 살 때는 그 다음 거래일. 못 사고파는 날은 미룬다.
+    plans = 결정일마다 (날짜, 목표 비중) 목록을 쌓는다(관문이 비교). same_day_us = 시험 전용: 옛 누수(한국 수량을 그날 밤 미국 값으로)를 일부러 켠다.
     구간 첫날은 전 거래일 후보로 첫날 종가에 산다. 미국은 갈아탈 때 환전 비용을 넣지 않는다(첫날 매수·끝 청산·연말 세금 매도는 냄). 청산 세후 원화를 준다."""
     W, px, rate, kinds, costs, prior = B._setup(pack.rets, pack.fx, start, end, pack.kind_of, costs, 0.0)
     acct = B._Acct(kinds, costs)
+    spx_at = px[SPX].to_numpy(dtype=float)
     b, us, n = acct.b, pack.market == "us", len(W)
     cols, val, rates = list(px.columns), px.to_numpy(dtype=float), rate.to_numpy(dtype=float)
     can = {s: pack.tradable[s].reindex(W).to_numpy(bool) for s in ("buy", "sell")}
@@ -509,9 +569,10 @@ def equal_hold_window(pack, start, end, *, costs: Costs5 | None = None, trace: l
         if plan is None or i < plan["due"]:
             return
         d, tw, swap = W[i], plan["tw"], us and i > 0
+        sz, rz = (row, rt) if us or i == 0 or same_day_us else ({**row, SPX: float(spx_at[i - 1])}, float(rates[i - 1]))    # 한국 종가에 체결하는 수량·순자산은 전 미국 거래일의 SPX 값·환율로(C5)
         if plan["sells"] is None:
-            nav = acct.nav(row, rt)
-            gap = {a: tw.get(a, 0.0) * nav - (acct.val(a, row, rt) * b.q[a] if a in b.q else 0.0) for a in {*tw, *b.q}}
+            nav = acct.nav(sz, rz)
+            gap = {a: tw.get(a, 0.0) * nav - (acct.val(a, sz, rz) * b.q[a] if a in b.q else 0.0) for a in {*tw, *b.q}}
             plan["sells"] = {a for a, g in gap.items() if g < -DUST}
             gap = {a: g for a, g in gap.items() if g > DUST}
             tot = sum(gap.values())
@@ -520,7 +581,7 @@ def equal_hold_window(pack, start, end, *, costs: Costs5 | None = None, trace: l
             if not ok(a, i, "sell"):
                 continue
             plan["sells"].discard(a)
-            over = acct.val(a, row, rt) * b.q.get(a, 0.0) - tw.get(a, 0.0) * acct.nav(row, rt)
+            over = acct.val(a, sz, rz) * b.q.get(a, 0.0) - tw.get(a, 0.0) * acct.nav(sz, rz)
             if a in b.q:                                                           # 막힌 동안 값이 내려 넘치지 않으면(over <= 0) sell이 아무것도 팔지 않는다
                 acct.sell(a, row, rt, d, amt=over if tw.get(a, 0.0) > 0 else None, no_fx=swap)
                 if a == SPX and not us:
@@ -542,16 +603,21 @@ def equal_hold_window(pack, start, end, *, costs: Costs5 | None = None, trace: l
     for i in range(1, n):
         d, rt, prev, row = W[i], float(rates[i]), row, dict(zip(cols, val[i]))
         y.i = i
-        acct.dividends(prev, d, rt, y)
+        acct.dividends(prev, d, float(rates[i - 1]), y)                            # 종가 전의 일(배당세)은 전 거래일 환율(C5)
         if i == n - 1:
             break
         execute(i, row, rt)
         if d in rebal:
             tw = target(d)
+            if plans is not None:
+                plans.append((d, tuple(sorted((a, round(float(w), 12)) for a, w in tw.items()))))
             if plan is not None or len(tw) > 1 or set(b.q) != {SPX}:                 # 후보가 없고 이미 전부 SPX면 매매하지 않는다(그냥 보유와 같게)
                 plan = {"tw": tw, "due": i + 1, "lag": i + 1, "sells": None, "buys": None}
         if d in yl:
             acct.year_end(row, rt, d, [{"amt": max(0.0, b.cash)}])                 # 연말 거래일은 늘 결정일(새 계획은 실행 전)이라 남은 현금은 모두 대기 돈
+    for a, f in pack.end_factor(W[-1]).items():                                          # 끝 날 거래 없는 종목: 깎기 전 값 × (1 − 깎기)(하루만 쉬어도)
+        if a in row:
+            row[a] = row[a] * f
     liq = acct.liquidation(row, float(rates[-1]), W[-1])
     if trace is not None:
         trace.extend(acct.hh.trades)

@@ -45,3 +45,5 @@
 - 홀드아웃(최종)은 `lab-run`으로 돌리지 않는다. 사람이 따로 승인한다.
 - 등록 전략: `quant/strategies/__init__.py`의 `REGISTRY` (지금: trend_filter, sector_momentum, buy_and_hold).
 - 설계 S0 표: `python -m quant.lab.s0 <칸.json>` — 수익 없이 S0 문턱 표, S2 자격 그릇 수는 `quant.lab.s2.count`
+
+- **추세선 돌파 재측정 순서(설계 #816, 미래 정보 고침 뒤)**: ① `ids=TK_GATES period=dev` — 오래 걸리면 `TK_GATE_PART=1/3`·`2/3`·`3/3`(1부터 센다)으로 나눠 돌리고 세 조각이 모두 같은 코드 지문으로 모였을 때만 통과로 합친다(`lab-kr` 워크플로에는 이 값을 넣는 입력이 아직 없다 — 지금은 나누지 않고 한 번에 돌며, 150분을 넘으면 '실행 불가'로 막힌다. 입력은 `.github/`를 고칠 수 있는 사람이 더해야 한다) ② `ids=TK_RULE_11 period=valid` ③ `ids=TK_RULE_10 period=valid` ④ `lab-fable` judge. 누수 관문(`cut.ok`)을 통과하지 못하면 어떤 확인도 돌지 않는다. 앞 실행은 '계산 오류로 무효'이고, 새 기준 재측정은 id마다 한 번만 허용된다(코드의 `APPROVED_RERUN`: 이유·승인 날짜·설계 816이 잠금 줄에 남는다. 앞 숫자는 보지 않고, 앞 결과 파일은 `oos.void1.json`으로 바이트 그대로 옮겨 두기만 한다 — 옮기지 못하면 잠그지 않고 멈춘다). 같은 id를 세 번째로 재는 길은 `TK_RERUN`에 이유를 적어도 막혀 있다(잠금이 2줄이면 멈춤). 새 판정을 저장한 뒤에만 옛/새 차이 표가 결과 md 맨 끝에 붙는다.

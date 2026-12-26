@@ -417,3 +417,22 @@ test('모듈 경계: labRecord.ts는 server-only·공유 캐시, labRecordView.t
   assert.ok(!/\.message|\.stack|String\(e\)/.test(srv), '오류 메시지 원문을 찍지 않는다');
   assert.equal(srv.split('console.').length - 1, 1);
 });
+
+test('recordExps: 추세선 돌파 앞 14줄(oos_mix)은 무효 한 줄로 보이고 시도·유망·통과에는 안 센다', async () => {
+  const { trackHighlights, trackCells } = await import('../lib/labTracks.ts');
+  const line = (id, tag, extra = {}) => ({ strategy: `${id}_${tag}_S`, period: 'oos_mix', test_id: id, rebal: null, train: null, neighbor: null, knobs: null, mean: 0.5, clean: true, void: null, cut_version: null, ...extra });
+  // DB에 아직 무효 표시가 없는 옛 줄(cut_version 없음)도 보통 결과로 보이지 않는다. 새 줄(_OOS2_, cut_version 있음)은 무효가 아니다.
+  const old = ['TK_RULE_10', 'TK_RULE_11'].map((id) => line(id, 'OOS'));
+  const marked = line('TK_RULE_10', 'OOS', { void: '계산 오류로 무효' });
+  const fresh = line('TK_RULE_10', 'OOS2', { cut_version: 'cutcheck-816.1' });
+  const lost = rule('TK_RULE_901', 0);
+  const exps = recordExps([...old, marked, fresh, ...lost]);
+  assert.deepEqual(exps.filter((e) => e.void).map((e) => [e.id, e.name, e.note]), [['TK_RULE_10', '미국 주식 추세선 돌파', '계산 오류로 무효'], ['TK_RULE_11', '한국 주식 추세선 돌파', '계산 오류로 무효']]);
+  assert.equal(exps.filter((e) => !e.void).length, 1); // 시도 수는 그대로(무효 줄은 안 센다)
+  const row = trackTally(exps).rows[0];
+  assert.deepEqual([row.tries, row.promising, row.passed], [1, 0, 0]);
+  assert.equal(trackCells('rule', exps).length, 1);
+  assert.deepEqual(trackHighlights('rule', exps).map((e) => e.id).slice(0, 2), ['TK_RULE_10', 'TK_RULE_11']); // 주요 실험 3개 안에서 밀리지 않고 보인다
+  assert.equal(recordExps([fresh]).length, 0); // 새 줄만 있으면 무효 줄이 없다
+  assert.ok(TRACK_RECORD_SQL.includes("'oos_mix'") && TRACK_RECORD_SQL.includes("metrics->>'void'"));
+});

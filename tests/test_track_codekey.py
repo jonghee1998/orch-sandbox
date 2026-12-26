@@ -9,6 +9,7 @@ import pytest
 
 import quant.kr.run as KR
 from quant.lab.track import codekey as CK
+from quant.lab.track import cutcheck as CP
 from quant.lab.track import run as TR
 from quant.lab.track import spec as SP
 from tests import test_track_run as TRN
@@ -168,7 +169,7 @@ def test_code_change_invalidates_gate_even_with_same_sha(monkeypatch, tmp_path):
     TRN.register(monkeypatch, TRN.oos_spec(gated=True))                # 확인도 잠그지 않는다
     TRN.patch_load(monkeypatch, TRN.oos_frame())
     store.disc = TRN.prom_json()
-    store.puts[GATES]["tests"]["TK_RULE_1"] = {"pass": True}
+    store.puts[GATES]["tests"]["TK_RULE_1"] = {"pass": True, "cut": {"ok": True, "version": CP.VERSION}}
     go(conn, store, ["TK_RULE_1"], tmp_path, "c1", B, "oos")
     assert conn.rows == [] and conn.locks() == []
     go(conn, store, ["TK_RULE_1"], tmp_path, "c1", A, "oos")           # 같은 지문이면 돈다(위 0줄이 다른 이유가 아님)
@@ -193,7 +194,7 @@ def test_oos_uses_code_for_keys_and_sha_for_ledger(monkeypatch, tmp_path):
     TRN.register(monkeypatch, TRN.oos_spec(gated=True))
     TRN.patch_load(monkeypatch, TRN.oos_frame())
     conn, store = TRN.FakeConn(), T2.Store2(disc=TRN.prom_json())
-    store.puts[GATES] = {"sha": A, "commit": "c1", "tests": {"TK_RULE_1": {"pass": True}}}
+    store.puts[GATES] = {"sha": A, "commit": "c1", "tests": {"TK_RULE_1": {"pass": True, "cut": {"ok": True, "version": CP.VERSION}}}}
     go(conn, store, ["TK_RULE_1"], tmp_path, "c2", A, "oos")
     js = store.puts["lab/track/TK_RULE_1/oos.json"]
     keys = js["cells"]["TK_RULE_1_M_rule"]["cache_keys"]

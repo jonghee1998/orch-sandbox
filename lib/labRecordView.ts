@@ -12,9 +12,10 @@ export const TRACK_RECORD_SQL = `select distinct on (strategy) strategy, period,
   case when jsonb_typeof(params->'knobs') = 'object'
     then (select count(*) from jsonb_object_keys(params->'knobs'))::int end as knobs,
   metrics->'mean' as mean,
-  coalesce(metrics->'error' = 'null'::jsonb, false) as clean
+  coalesce(metrics->'error' = 'null'::jsonb, false) as clean,
+  metrics->>'void' as void, metrics->>'cut_version' as cut_version
   from experiments
-  where not final and period in ('disc', 'oos_us', 'oos_kr')
+  where not final and period in ('disc', 'oos_us', 'oos_kr', 'oos_mix')
   and strategy like 'TK!_%' escape '!' and strategy not like '%!_LOCK' escape '!'
   order by strategy, id desc`;
 
@@ -35,6 +36,9 @@ export function isPromising(mean: unknown, neighborMeans: unknown): boolean {
 }
 
 const ID_RE = /^TK_(RULE|ML|DL|ETC)_([0-9]+)$/;
+/** 추세선 돌파(미래 정보 누수를 고치기 전 첫 실행 14줄, 기간 'oos_mix')만 무효 표시 대상이다. 새 줄(_OOS2_)·다른 통합 바구니는 아니다. */
+const VOID_IDS = new Set(['TK_RULE_10', 'TK_RULE_11']);
+export const VOID_NOTE = '계산 오류로 무효';
 const OOS_RE = /^_OOS_(US_BOWL|US_ETF|KR)_([^_]+)_([^_]+)$/;
 
 type Run = { mean: number | null; clean: boolean };
@@ -43,7 +47,7 @@ type Test = { id: string; track: TrackId; num: number; combos: Map<string, Combo
 
 const isText = (x: unknown): x is string => typeof x === 'string' && x !== '';
 
-function group(rows: unknown): Test[] {
+function group(rows: unknown, voided: Set<string> = new Set()): Test[] {
   const tests = new Map<string, Test>();
   if (!Array.isArray(rows)) return [];
   for (const row of rows as unknown[]) {
@@ -52,6 +56,10 @@ function group(rows: unknown): Test[] {
     const id = r.test_id;
     const m = typeof id === 'string' ? ID_RE.exec(id) : null;
     if (!m || typeof id !== 'string' || !isText(r.strategy)) continue;
+    if (r.period === 'oos_mix') {
+      if (VOID_IDS.has(id) && r.strategy.startsWith(`${id}_OOS_`) && (isText(r.void) || !isText(r.cut_version))) voided.add(id);
+      continue;
+    }
     // 평균 자리에 수가 아닌 것이 있으면 틀린 줄이다(null = 구간 0개·계산 오류). 건너뛴 만큼 조합이 모자라 그 테스트는 확정되지 않는다.
     if (r.mean !== null && r.mean !== undefined && typeof r.mean !== 'number') continue;
     const run: Run = { mean: isNum(r.mean) ? r.mean : null, clean: r.clean === true };
@@ -112,8 +120,14 @@ function judge(t: Test, fallen: boolean): Pick<TrackExp, 'status' | 'note'> {
  *  verdicts는 TRACK_VERDICT_SQL의 줄: '탈락'만 결과를 바꾸고, 후보·보류는 그대로 둔다(통과는 사람만 적음). */
 export function recordExps(rows: unknown, verdicts: unknown = []): TrackExp[] {
   const fallen = fallenIds(verdicts);
-  return group(rows)
+  const voided = new Set<string>();
+  const done = group(rows, voided)
     .filter(isComplete)
     .sort((a, b) => TRACK_IDS.indexOf(a.track) - TRACK_IDS.indexOf(b.track) || a.num - b.num || (a.id < b.id ? -1 : 1))
     .map((t) => ({ id: t.id, track: t.track, name: TRACK_TEST_NAMES[t.id] ?? t.id.slice('TK_'.length), ...judge(t, fallen.has(t.id)) }));
+  // 무효 줄은 시도·유망·통과에 세지 않고 한 줄로만 보인다(TrackExp.void). 트랙 안에서 맨 앞에 둔다.
+  const voidExps = [...voided].sort().map((id): TrackExp => ({
+    id, track: 'rule', name: TRACK_TEST_NAMES[id] ?? id.slice('TK_'.length), status: '탈락', note: VOID_NOTE, void: true,
+  }));
+  return [...voidExps, ...done];
 }

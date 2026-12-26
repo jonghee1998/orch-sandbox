@@ -20,6 +20,7 @@ from quant.lab.household import Costs5
 from quant.lab.track import bodata as BD
 from quant.lab.track import book as B
 from quant.lab.track import borun as BX
+from quant.lab.track import cutcheck as CP
 from quant.lab.track import breakout as BK
 from quant.lab.track import daybook as DB
 from quant.lab.track import run as TR
@@ -152,7 +153,7 @@ def test_run_writes_one_lock_and_seven_lines(packs, tmp_path):
         js = saved(store, market)
         for r in rows[1:]:
             got = r["metrics"]
-            assert got == {"mean": js["plates"][r["params"]["plate"]]["mean"], "n_windows": 2, "error": None} and math.isfinite(got["mean"])
+            assert got == {"mean": js["plates"][r["params"]["plate"]]["mean"], "n_windows": 2, "error": None, "cut_version": CP.VERSION} and math.isfinite(got["mean"])
         assert [k for k, _ in store.log] == [f"lab/track/{sid}/oos.json"] * 2                 # 판정을 먼저, 보고만까지 잰 뒤 다시
         first, last = (x for _, x in store.log)
         assert first["report_only"] is None and last["report_only"] and first["status"] == last["status"]
@@ -163,6 +164,7 @@ def test_run_writes_one_lock_and_seven_lines(packs, tmp_path):
 
 
 def test_second_run_blocked_until_reason(packs, tmp_path, monkeypatch):
+    monkeypatch.setattr(BX, "APPROVED_RERUN", {**BX.APPROVED_RERUN, "ids": ()})      # 허용된 한 번은 따로 시험한다
     pack = packs["us", "losing"]
     _, conn, store = run(pack, tmp_path)
     n = len(conn.rows)
@@ -297,7 +299,7 @@ def test_sure_loss_wins_over_other_errors(packs, tmp_path, monkeypatch):
     monkeypatch.setattr(BX, "random_means", boom())
     rc, conn, store = run(packs["us", "losing"], tmp_path)
     js = saved(store)
-    assert rc == 3 and js["status"] == BX.US_LOST and js["pass"] is False and js["errors"] == {"random": "ZeroDivisionError"} and len(conn.lines()) == 7
+    assert rc == 3 and js["status"] == BX.US_LOST and js["pass"] is False and js["errors"] == {"random": "ZeroDivisionError", "random_zero": "ZeroDivisionError"} and len(conn.lines()) == 7
 
 
 @pytest.mark.parametrize("name", ["random_means", "equal_rows", "harvest"])
@@ -305,7 +307,7 @@ def test_calc_error_without_loss_is_unmeasured(packs, tmp_path, monkeypatch, nam
     monkeypatch.setattr(BX, name, boom())
     rc, conn, store = run(packs["us", "winning"], tmp_path)
     js = saved(store)
-    assert rc == 3 and (js["status"], js["verdict_hint"], js["pass"]) == ("측정 실패", "판정 불가", False) and list(js["errors"].values()) == ["ZeroDivisionError"]
+    assert rc == 3 and (js["status"], js["verdict_hint"], js["pass"]) == ("측정 실패", "판정 불가", False) and set(js["errors"].values()) == {"ZeroDivisionError"} and 1 <= len(js["errors"]) <= 2
     assert sum(js["criteria"].values()) == 3 and conn.locks() == ["TK_RULE_10_OOS_LOCK"]      # 잠금은 그대로
     assert "TK_RERUN" in (tmp_path / "track-TK_RULE_10-oos.md").read_text(encoding="utf-8")
 
@@ -326,7 +328,7 @@ def test_short_equal_hold_is_unknown(packs, tmp_path, monkeypatch):
     monkeypatch.setattr(BX, "equal_rows", lambda ctx: orig(ctx)[:1])
     rc, _, store = run(packs["us", "winning"], tmp_path)
     js = saved(store)
-    assert rc == 3 and js["status"] == "측정 실패" and js["errors"] == {"equal_hold": "Short"} and js["values"]["eq_mean"] is None and js["criteria"]["c2"] is False
+    assert rc == 3 and js["status"] == "측정 실패" and js["errors"] == {"equal_hold": "Short", "equal_hold_zero": "Short"} and js["values"]["eq_mean"] is None and js["criteria"]["c2"] is False
 
 
 # ---------------------------------------------------------------- ⑤ 잠그기 전에 멈춤
@@ -436,8 +438,8 @@ def test_budget_in_report_stage(packs, tmp_path, monkeypatch, kind, rc0):
     rc, conn, store = run(packs["us", kind], tmp_path, store=Late(G10), conn=conn, clock=c)
     first, last = (x for _, x in store.log)
     assert rc == rc0 and last["status"] == first["status"] == (BX.US_LOST if kind == "losing" else "보류") and last["criteria"] == first["criteria"] and last["errors"] == {}
-    assert set(last["report_errors"].values()) == {"TimeBudget"} and len(last["report_errors"]) == 5 + 1 + 6
-    assert last["report_only"]["badges"] == [] and set(last["report_only"]["badges_unknown"]) == {BX.B_COST, BX.B_KNOB, BX.B_FEW, BX.B_LUCK}
+    assert set(last["report_errors"].values()) == {"TimeBudget"} and len(last["report_errors"]) == len(BX.report_plates("us")) + 1 + 6
+    assert last["report_only"]["badges"] == [] and set(last["report_only"]["badges_unknown"]) == {BX.B_COST, BX.B_KNOB, BX.B_FEW, BX.B_LUCK, BX.B_SLIP}
     assert len(conn.lines()) == 7 and late == [0.0]                                           # 마감 뒤에는 이웃의 신호 표도 새로 만들지 않는다
 
 
@@ -454,15 +456,15 @@ def test_budget_in_rivals(packs, tmp_path, monkeypatch, kind, status, before):
             c.t = OVER
         return real(*a, **k)
 
-    def slow_harvest(ctx):
-        got = harvest(ctx)
+    def slow_harvest(ctx, **k):
+        got = harvest(ctx, **k)
         c.t = OVER if before else c.t
         return got
     monkeypatch.setattr(DB, "run_random", rival)
     monkeypatch.setattr(BX, "harvest", slow_harvest)
     rc, conn, store = run(packs["us", kind], tmp_path, clock=c, n_random=5)
     js = saved(store)
-    assert rc == 3 and js["status"] == status and js["errors"] == {"random": "TimeBudget"} and js["values"]["rand_p90"] is None and js["pass"] is False
+    assert rc == 3 and js["status"] == status and js["errors"] == {"random": "TimeBudget", "zero_cut": "TimeBudget"} and js["values"]["rand_p90"] is None and js["pass"] is False
     assert len(calls) == (0 if before else 3) and len(conn.lines()) == 7
 
 
@@ -514,7 +516,7 @@ def test_budget_after_representative_plate(packs, tmp_path, monkeypatch):
         c.t = 0.0
         rc, conn, store = run(packs["us", kind], tmp_path, clock=c)
         js = saved(store)
-        assert rc == 3 and js["status"] == status and set(js["errors"]) == {"plate_W_M", "plate_W_Q", "equal_hold", "tax_matched", "random"}
+        assert rc == 3 and js["status"] == status and set(js["errors"]) == {"plate_W_M", "plate_W_Q", "equal_hold", "tax_matched", "random", "zero_cut"}
         assert set(js["errors"].values()) == {"TimeBudget"} and js["values"]["mean_diff"] is not None
 
 
@@ -527,7 +529,7 @@ def test_report_error_keeps_verdict(packs, tmp_path, monkeypatch):
             rc, conn, store = run(packs["us", kind], tmp_path)
         a, b = saved(clean), saved(store)
         assert rc == rc0 == 0 and a["status"] == b["status"] and a["criteria"] == b["criteria"] and b["errors"] == {} and len(conn.lines()) == 7
-        assert b["report_errors"] == {k: "ZeroDivisionError" for k in ("cash", "cost2", "at_close", "fx_swap", "post_size", "best5_out")}
+        assert b["report_errors"] == {k: "ZeroDivisionError" for k in ("cash", "cost2", "at_close", "fx_swap", "post_size", "slip", "best5_out")}
         assert b["report_only"]["neighbors"] == a["report_only"]["neighbors"] and BX.B_COST in b["report_only"]["badges_unknown"]
 
 
@@ -585,8 +587,8 @@ def test_neighbors_and_report_plates():
     assert got == {"vol_mult_lo": (1.0, 5, 2.0), "vol_mult_hi": (3.0, 5, 2.0), "pivot_lo": (1.5, 3, 2.0), "pivot_hi": (1.5, 10, 2.0), "target_r_lo": (1.5, 5, 1.0), "target_r_hi": (1.5, 5, 3.0)}
     assert all((v.sell, v.near, v.gate) == (0.0, 0.85, True) for _, v in BX.neighbor_knobs())
     names = lambda m: [(k, p) for k, p, _ in BX.report_plates(m)]  # noqa: E731
-    assert names("us") == [("cash", "S"), ("cost2", "S"), ("at_close", "S"), ("fx_swap", "S"), ("post_size", "P")]
-    assert names("kr") == [("cash", "S"), ("cost2", "S"), ("at_close", "S"), ("delist_zero", "S"), ("post_size", "P")]
+    assert names("us") == [("cash", "S"), ("cost2", "S"), ("at_close", "S"), ("fx_swap", "S"), ("post_size", "P"), ("slip", "S")]
+    assert names("kr") == [("cash", "S"), ("cost2", "S"), ("at_close", "S"), ("kr_tax", "S"), ("post_size", "P"), ("slip", "S")]      # 상장폐지 −100% 판은 없다
 
 
 def test_neighbors_change_the_signal_table(packs):
@@ -700,3 +702,138 @@ def test_docs_mention_both_ids():
         assert s in runs, s
     assert runs.index("ids=TK_RULE_11 period=valid") < runs.index("ids=TK_RULE_10 period=valid")
     assert TR.DOC_TRIALS == 678 and pd.Timestamp("2025-06-30") == TR.R.LAST
+
+
+def test_approved_rerun_once_marks_old_lines_void_and_writes_oos2(packs, tmp_path):
+    pack = packs["us", "losing"]
+    conn = FakeConn()
+    old = lambda s, m: {"strategy": s, "params": {}, "period": "oos_mix", "metrics": m, "final": False}  # noqa: E731
+    conn.rows += [old("TK_RULE_10_OOS_LOCK", {"locked": True})] + [old(f"TK_RULE_10_OOS_{p}", {"mean": 0.01}) for p in SEVEN]
+    _, conn, store = run(pack, tmp_path, conn=conn)                                          # 허용된 한 번: 이유 없이도 돈다
+    olds = [r for r in conn.rows if r["strategy"].startswith("TK_RULE_10_OOS_") and not r["strategy"].endswith("_LOCK")]
+    assert len(olds) == 7 and all(r["metrics"]["void"] == BX.VOID_NOTE and r["metrics"]["mean"] == 0.01 for r in olds)      # 표시만 붙고 숫자는 그대로
+    new = [r for r in conn.rows if r["strategy"].startswith("TK_RULE_10_OOS2_")]
+    assert len(new) == 7 and all("void" not in r["metrics"] and r["metrics"]["cut_version"] == CP.VERSION for r in new)
+    assert conn.locks().count("TK_RULE_10_OOS_LOCK") == 2 and new[0]["params"]["rerun_reason"].startswith(BX.APPROVED_RERUN["reason"]) and "816" in new[0]["params"]["rerun_reason"]
+    with pytest.raises(SystemExit):                                                          # 세 번째는 없다
+        run(pack, tmp_path, conn=conn, store=store)
+
+
+# ---------------------------------------------------------------- 설계 #816 (라): 깎기 없는 판·새 ④·한 번만 다시 재기·차이 표·새 딱지
+
+def _stage(pack):
+    """대표 S의 구간표와 깎기 없는 묶음의 Ctx를 만든다(evaluate에 직접 넣어 보려고)."""
+    pack0 = dataclasses.replace(BD.build(pack.raw, cut=0.0), raw=None)
+    ctx, ctx0 = BX.Ctx(pack, BO_YEARS["us"]), BX.Ctx(pack0, BO_YEARS["us"])
+    rows, runs = BX.plate(ctx, "S")
+    return ctx, ctx0, {"S": rows}, {"S": runs}
+
+
+def test_c2_c3_must_clear_both_cut_and_no_cut_plates(packs, monkeypatch):
+    """대표 판에서는 ②·③을 넘지만 깎기 없는 판에서 못 넘으면 미달이다(②는 낮은 쪽, ③은 작은 폭)."""
+    pack = packs["us", "winning"]
+    ctx, ctx0, tabs, runs = _stage(pack)
+    assert ctx0.p.cut == 0.0 and ctx.p.cut > 0                                     # 깎기 없는 묶음은 깎기 0
+    rows0 = BX.day_rows(ctx0, BK.PLATES["S"], ctx0.base())[0]
+    mean0 = np.mean([r["diff"] for r in rows0])
+    seen = []
+
+    def rivals(c, rs, n):
+        seen.append(c.p.cut)
+        base = mean0 if c.p.cut == 0 else np.mean([r["diff"] for r in tabs["S"]])
+        return [base + (0.1 if c.p.cut == 0 else -0.1)] * n                         # 대표: 맞수 선이 0.1 아래 / 깎기 없는 판: 0.1 위
+    monkeypatch.setattr(BX, "random_means", rivals)
+    s_rows = {id(ctx): tabs["S"], id(ctx0): rows0}
+    monkeypatch.setattr(BX, "equal_rows", lambda c: [{"year": r["year"], "strat": r["strat"] + (0.1 if c.p.cut == 0 else -0.1)} for r in s_rows[id(c)]])
+    err = {}
+    ev = BX.evaluate(ctx, tabs, runs, 3, err, ctx0)
+    assert err == {} and sorted(seen) == [0.0, ctx.p.cut]                          # 맞수를 두 판에서 따로 돌렸다
+    assert ev["eq_main"] == pytest.approx(0.1) and ev["eq_zero"] == pytest.approx(-0.1) and ev["eq_mean"] == pytest.approx(-0.1)          # ② 낮은 쪽
+    assert ev["margin_main"] == pytest.approx(0.1) and ev["margin_zero"] == pytest.approx(-0.1)
+    assert ev["rand_p90"] == pytest.approx(ev["mean_diff"] + 0.1)                  # judge_bo 자리: 대표 S 평균 − 작은 폭
+    assert ev["verdict"]["c2"] is False and ev["verdict"]["c3"] is False
+    on, _ = BX.cut_badges("us", ev, 0.01, None, {})
+    assert BX.B_CUT_C2 in on and BX.B_CUT_C3 in on                                 # 두 딱지: 깎기 가정 덕
+    ev2 = BX.evaluate(BX.Ctx(pack, BO_YEARS["us"]), tabs, runs, 3, {}, None)       # 깎기 없는 묶음을 못 만들면 모름 → ②·③ 미달
+    assert ev2["eq_mean"] is None and ev2["rand_p90"] is None and ev2["verdict"]["c2"] is False
+
+
+def test_c4_uses_benchmark_without_fx_cost(packs, tmp_path, monkeypatch):
+    """④는 환전비를 뺀 세금 중립 기준으로 잰다(옛 기준 값은 보고만)."""
+    calls = []
+    real = BX.W3.harvest_bench
+    monkeypatch.setattr(BX.W3, "harvest_bench", lambda *a, **k: calls.append(k.get("no_fx", False)) or real(*a, **k))
+    pack = packs["us", "winning"]
+    ctx = BX.Ctx(pack, BO_YEARS["us"])
+    new, old = BX.harvest(ctx), BX.harvest(ctx, no_fx=False)
+    assert set(calls) == {True, False}
+    assert all(new[y] > old[y] for y in new)                                        # 환전비를 안 내니 기준이 더 높다 → ④가 더 엄격
+    _, _, store = run(pack, tmp_path)
+    js = saved(store)
+    assert js["values"]["tax_mean"] < js["values"]["tax_old"] and js["report_only"]["tax_old"] == js["values"]["tax_old"]
+
+
+def test_third_rerun_is_blocked_and_first_file_stays(packs, tmp_path, monkeypatch):
+    """잠금 둘(첫 실행 + 허용된 재측정)이면 TK_RERUN에 아무 이유를 적어도 세 번째는 못 돈다. 보관한 첫 결과도 안 덮인다."""
+    pack = packs["us", "losing"]
+    conn = FakeConn()
+    old = lambda s, m: {"strategy": s, "params": {}, "period": "oos_mix", "metrics": m, "final": False}  # noqa: E731
+    conn.rows += [old("TK_RULE_10_OOS_LOCK", {"locked": True})]
+    store = BoStore(gates_ok("TK_RULE_10"), blobs={"lab/track/TK_RULE_10/oos.json": b"FIRST"})
+    run(pack, tmp_path, conn=conn, store=store)                                      # 허용된 두 번째
+    assert store.blobs["lab/track/TK_RULE_10/oos.void1.json"] == b"FIRST"
+    store.blobs["lab/track/TK_RULE_10/oos.json"] = b"SECOND"
+    n = len(conn.rows)
+    monkeypatch.setenv("TK_RERUN", "아무 이유")
+    with pytest.raises(SystemExit) as e:
+        run(pack, tmp_path, conn=conn, store=store)
+    assert "세 번째" in str(e.value) and len(conn.rows) == n and conn.locks().count("TK_RULE_10_OOS_LOCK") == 2
+    assert store.blobs["lab/track/TK_RULE_10/oos.void1.json"] == b"FIRST"            # 첫 실행 보관본이 두 번째 결과로 덮이지 않는다
+
+
+def test_failed_keep_of_first_result_stops_before_lock(packs, tmp_path):
+    """앞 결과를 옮겨 두지 못하면 잠그지도 계산하지도 않고 멈춘다(앞 기록을 덮어 지우지 않는다)."""
+    conn = FakeConn()
+    conn.rows += [{"strategy": "TK_RULE_10_OOS_LOCK", "params": {}, "period": "oos_mix", "metrics": {"locked": True}, "final": False}]
+    store = BoStore(gates_ok("TK_RULE_10"), boom_get=("lab/track/TK_RULE_10/oos.json",))
+    before = [dict(r) for r in conn.rows]
+    with pytest.raises(SystemExit) as e:
+        run(packs["us", "losing"], tmp_path, conn=conn, store=store)
+    assert "보관 실패" in str(e.value) and conn.rows == before and store.puts == {}   # 잠금 줄·무효 표시·결과 저장 모두 없음
+
+
+def test_rerun_marks_design_and_writes_diff_table_only_after_new_save(packs, tmp_path):
+    """잠금·판 줄에 설계 816과 승인 날짜가 남고, 옛/새 차이 표는 새 판정을 저장한 뒤에만 옛 보관본을 읽어 만든다."""
+    old_js = {"plates": {n: {"mean": 0.01, "trades": 7, "delisted_exits": 2} for n in SEVEN}, "values": {"mean_diff": 0.01, "eq_mean": 0.02, "rand_p90": 0.0, "tax_mean": 0.03},
+              "criteria": {"c1": True, "c2": True, "c3": False, "c4": True}}
+    blob = json.dumps(old_js).encode()
+    conn = FakeConn()
+    conn.rows += [{"strategy": "TK_RULE_10_OOS_LOCK", "params": {}, "period": "oos_mix", "metrics": {"locked": True}, "final": False}]
+    store = BoStore(gates_ok("TK_RULE_10"), blobs={"lab/track/TK_RULE_10/oos.json": blob})
+    run(packs["us", "losing"], tmp_path, conn=conn, store=store)
+    locks = [r for r in conn.rows if r["strategy"].endswith("_LOCK")]
+    assert BX.APPROVED_RERUN["date"] in locks[-1]["params"]["rerun_reason"] and "816" in locks[-1]["params"]["rerun_reason"]
+    new = [r for r in conn.rows if r["strategy"].startswith("TK_RULE_10_OOS2_")]
+    assert all(r["params"]["design"] == 816 and r["params"]["plan"] == 808 for r in new)
+    order = store.order
+    reads = [i for i, x in enumerate(order) if x == ("get", "lab/track/TK_RULE_10/oos.void1.json")]
+    first_save = order.index(("put_json", "lab/track/TK_RULE_10/oos.json"))
+    assert reads and reads[-1] > first_save and store.blobs["lab/track/TK_RULE_10/oos.void1.json"] == blob      # 옛 파일 해석은 새 판정 저장 뒤 한 번뿐(그 앞의 읽기는 있는지 보는 것)
+    md = (tmp_path / "track-TK_RULE_10-oos.md").read_text(encoding="utf-8")
+    tail = md.split("## 참고: 무효가 된 첫 실행과의 차이")[1]
+    assert "| 판 S 평균 차이 | +1.00% |" in tail and "| 기준1 S&P 보유 대비 충족 여부 | 충족 |" in tail and "| 사라짐 처리 건수(S) | 2 |" in tail
+    assert md.index("## 보고만") < md.index("## 참고: 무효가 된 첫 실행과의 차이")           # 맨 끝, 판정·딱지 뒤
+
+
+def test_new_badges_and_kr_tax_and_old_c4_report(packs, tmp_path):
+    ev = {"mean_diff": -0.01, "tax_mean": 0.01, "mean_zero": 0.02, "eq_zero": 0.01, "margin_zero": 0.01, "tax_zero": 0.02, "eq_main": 0.01, "margin_main": 0.01}
+    on, unk = BX.cut_badges("us", ev, -0.001, None, {"지수 구간 둘 이상 기호": 8, "정체 제외 구간": 3})
+    assert on == [BX.B_CUT_LOST, BX.B_SLIP, BX.B_ID] and unk == []                          # 대표에서 ①이 미달인데 깎기 없는 판은 넷 충족 / 손절 미끄러짐 ① ≤ 0 / 8 + 3 > 10
+    on, unk = BX.cut_badges("kr", {**ev, "mean_diff": 0.01}, 0.01, -0.001, {})
+    assert on == [BX.B_KRTAX] and unk == []
+    on, unk = BX.cut_badges("kr", {**ev, "eq_zero": None}, None, 0.01, {})
+    assert BX.B_CUT_LOST in unk and BX.B_CUT_C2 in unk and BX.B_SLIP in unk and on == []     # 모르면 '문제 없음'이 아니라 모름
+    _, _, store = run(packs["kr", "winning"], tmp_path, "kr")
+    ro = saved(store, "kr")["report_only"]
+    assert "kr_tax" in ro and "tax_old" in ro and "delist_zero" not in ro
+    assert set(ro["badges"]) | set(ro["badges_unknown"]) >= set() and BX.B_ID not in ro["badges"] + ro["badges_unknown"]      # 기호 정체는 미국만
