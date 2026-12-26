@@ -669,3 +669,33 @@ def test_run_days_rejects_unknown_inputs():
     bad.spx_open.iloc[S + 1] = np.nan                                                      # 살 날의 SPX 시가를 모르면 오류(모름은 실패)
     with pytest.raises(ValueError):
         go(bad)
+
+
+# ---------------------------------------------------------------- 장중 체결은 종가를 보지 않는다
+
+def _sells(bar):
+    res = go(us_pack({"TEST01": planted().bar(S + 2, **bar)}))
+    return [(f["date"], round(f["price"], 6), f["why"]) for f in of(res, "US_TEST01", "sell")]
+
+
+def test_intraday_target_ignores_wrong_close():
+    ok = _sells(dict(o=100.0, h=110.0, l=97.0, c=108.0))
+    assert ok[0][:2] == (US_IDX[S + 2], 110.0)
+    assert _sells(dict(o=100.0, h=110.0, l=97.0, c=110.0 * 1.02)) == ok                 # 종가가 고가보다 2% 높게 잘못 적힘
+
+
+def test_intraday_stop_ignores_wrong_close():
+    ok = _sells(dict(o=100.0, h=101.0, l=94.0, c=96.0))
+    assert ok[0][0] == US_IDX[S + 2] and ok[0][2] == "손절"
+    assert _sells(dict(o=100.0, h=101.0, l=94.0, c=94.0 * 0.98)) == ok                  # 종가가 저가보다 2% 낮게 잘못 적힘
+
+
+def test_intraday_broken_open_high_low_no_fill():
+    for bar in (dict(o=100.0, h=99.0, l=94.0, c=96.0), dict(o=100.0, h=110.0, l=101.0, c=108.0)):      # 고가 < 시가, 저가 > 시가
+        assert all(s[0] != US_IDX[S + 2] for s in _sells(bar))
+
+
+def test_intraday_no_trade_day_no_fill():
+    b = planted().bar(S + 2, o=100.0, h=110.0, l=94.0, c=96.0).halt(S + 2)               # 거래정지: 거래량 0
+    res = go(us_pack({"TEST01": b}))
+    assert all(f["date"] != US_IDX[S + 2] for f in of(res, "US_TEST01", "sell"))

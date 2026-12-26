@@ -100,6 +100,7 @@ class _Run:
         self.y = _Yield(cols, pack.div[cols].loc[W].to_numpy(dtype=float))
         self.yl = {i for i in range(len(W) - 1) if W[i].year != W[i + 1].year}
         self.gate = pack.gate
+        self.open_ok = pack.traded & BO.valid_bars(pack.o, pack.h, pack.l, pack.o)       # 장중 체결 판단용: 종가는 보지 않는다(시가·고가·저가만)
         self.sig = table.hit & pack.cand                      # 신호일에 후보였던 종목만(읽기 (마)) — Table.hit는 후보를 거르지 않는다
         self.row = {SPX: float(self.spx[0])}
         self.rt = float(self.rate[0])
@@ -174,7 +175,7 @@ class _Run:
     def _fill(self, x: _Pos, t):
         """오늘의 장중 주문. 못 파는 날이면 None(종일 하한가에 손절선을 지났으면 다음 가능한 날 시가 매도로 남긴다)."""
         p, j = self.p, x.j
-        if not p.live[t, j]:
+        if not self.open_ok[t, j]:
             return None
         stop = x.entry if 0 <= x.armed < t else x.stop                              # 매수가 손절선은 목표에 닿은 다음 날부터
         got = BO.day_fill(p.o[t, j], p.h[t, j], p.l[t, j], stop, None if x.armed >= 0 else x.target)
