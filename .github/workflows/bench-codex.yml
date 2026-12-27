@@ -28,7 +28,7 @@ jobs:
         with: { path: ~/.orch/codex-auth.enc, key: codex-auth-latest, restore-keys: codex-auth- }
       - if: steps.lock.outputs.held == 'true'
         id: codex
-        env: { CODEX_AUTH_KEY: "${{ secrets.CODEX_AUTH_KEY }}" }
+        env: { CODEX_AUTH_KEY: "${{ secrets.CODEX_AUTH_KEY }}", READ_TOKEN: "${{ github.token }}" }
         run: |
           umask 077; F=~/.orch/codex-auth.enc; A=~/.codex/auth.json
           [ -f $F ] || { echo "[로그인] 없음"; exit 1; }

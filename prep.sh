@@ -16,5 +16,6 @@ else
   cd $D/w; git fetch -q --depth 1 https://github.com/jonghee1998/$R.git $B $H; b=$($C commit-tree -m base "$B^{tree}"); h=$(msg | $C commit-tree -p $b "$H^{tree}")
 fi
 git update-ref refs/remotes/origin/base $b; git checkout -q -f --detach $h; rm -f .git/FETCH_HEAD .git/shallow.lock
+[ -z "${m:-}" ] || for f in $(jq -r '.files // {} | keys[]' $S/$m); do mkdir -p $(dirname $f); curl -fsSL "$(jq -r --arg f $f '.files[$f]' $S/$m)" -o $f; done   # 카드가 받아 오라고 한 글(Codex에는 네트워크가 없다)
 [ ! -f package-lock.json ] || npm ci --ignore-scripts --no-audit --no-fund >/dev/null 2>&1 || echo "npm ci 실패 $K"
 git diff --shortstat origin/base HEAD

@@ -3,7 +3,7 @@ import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 const T = process.env.RUNNER_TEMP, run = JSON.parse(fs.readFileSync("run.json", "utf8")), { readLimits } = await import(path.join(T, "orch/codex-limits.mjs"));
-const env = { ...process.env }; for (const k of ["CODEX_AUTH_KEY", "BOT_PAT", "GITHUB_TOKEN"]) delete env[k];
+const env = { ...process.env }; for (const k of ["CODEX_AUTH_KEY", "BOT_PAT", "GITHUB_TOKEN", "READ_TOKEN"]) delete env[k];
 const say = (k, v) => console.log(`[${k}] ${JSON.stringify(v)}`), limits = async (k) => { const l = await readLimits().catch((e) => ({ error: e.message })); say(k, l); return l; };
 /** app-server에 한 번 묻는다. */
 const rpc = (method, params = {}) => new Promise((ok) => {
@@ -42,9 +42,13 @@ async function review(x) {
   let v = null; try { v = JSON.parse(fs.readFileSync(out, "utf8")); } catch { /* 판정 없음 */ }
   say("결과", { k: x.k, b: !!x.b, m: x.m, e: x.e, ...r, verdict: v });
 }
-// 무리(g)마다 한도를 읽어 모델마다 얼마나 쓰는지 가르고, 5시간 한도가 stop%에 닿으면 남은 무리는 안 돈다.
-for (const g of [...new Set(items.map((x) => x.g ?? 0))]) {
-  const line = items.filter((x) => (x.g ?? 0) === g), many = async () => { for (let x; (x = line.shift());) await review(x); };
-  await Promise.all(Array.from({ length: run.together ?? 1 }, many));
-  const l = await limits(`한도 뒤 ${g}`); if (l?.fiveHour?.pct >= (run.stop ?? 80)) { console.log(`[멈춤] ${g} 뒤 ${l.fiveHour.pct}%`); break; }
+// 하나씩만 돌린다. 시작하기 전에 남은 양을 읽고, 이 검수가 쓸 양(est, 5시간 %)까지 더해 상한을 넘으면 거기서 끝낸다. 실제 일이 도는 동안은 기다린다.
+const REPOS = ["ai-orchestrator", "Quant-Auto-Trade", "ai-teaching", "Personal-dashboard"], five = run.five ?? 60, week = run.week ?? 70;
+const busy = async () => (await Promise.all(REPOS.map((r) => fetch(`https://api.github.com/repos/jonghee1998/${r}/actions/workflows/orch.yml/runs?per_page=15`, { headers: { authorization: `Bearer ${process.env.READ_TOKEN}` } }).then((x) => x.json()).then((x) => x.workflow_runs.some((w) => w.status !== "completed" && w.display_title.startsWith("card #")), () => false)))).some(Boolean);
+for (const x of items) {
+  for (let i = 0; i < 25 && await busy(); i++) { if (!i) console.log("[기다림] 실제 일이 돌고 있음"); await new Promise((r) => setTimeout(r, 60_000)); }
+  const l = await limits(`앞 ${x.k}`), a = l?.fiveHour?.pct, w = l?.weekly?.pct;
+  if (!(a + x.est <= five) || !(w + x.est * 0.17 <= week)) { console.log(`[멈춤] ${x.k} 앞: 5시간 ${a}% + ${x.est}% / 주간 ${w}%, 상한 ${five}%·${week}%`); break; }
+  await review(x);
 }
+await limits("끝");
