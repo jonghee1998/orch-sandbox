@@ -32,15 +32,27 @@ if (run.probe) {
 }
 const items = (run.items ?? []).map((x, i) => ({ ...x, i, dir: path.join(T, `i${i}`) }));
 for (const x of items) { const r = spawnSync("bash", ["prep.sh", x.k, x.dir], { encoding: "utf8" }); say("준비", { k: x.k, code: r.status, out: (r.stdout + r.stderr).trim().slice(-200) }); x.bad = r.status !== 0; }
-for (const f of ["cases", "planted", "reads"]) fs.rmSync(f, { recursive: true, force: true });
+const cards = Object.fromEntries(items.filter((x) => x.eng).map((x) => [x.k, JSON.parse(fs.readFileSync(`cards/${x.k}.json`, "utf8"))]));   // 카드 글
+for (const f of ["cases", "planted", "reads", "cards"]) fs.rmSync(f, { recursive: true, force: true });
 async function review(x) {
   if (x.bad) return;
+  if (x.eng) return real(x);
   const w = path.join(x.dir, "w"), out = path.join(x.dir, "verdict.json");
   const p = fs.existsSync(path.join(x.dir, "prompt.md")) ? { status: 0 } : spawnSync(process.execPath, [path.join(x.dir, "one/oneshot.mjs"), "prompt", x.b ? "compare" : "review"], { cwd: w, encoding: "utf8", env: { ...env, RUNNER_TEMP: x.dir, ONE_BASE: "base", CMP: "./table.txt" } });
   if (p.status) return say("결과", { ...x, dir: undefined, error: p.stderr.slice(-300) });
   const r = await exec(w, out, `${fs.readFileSync(path.join(x.dir, "prompt.md"), "utf8")}\n\n판정은 파일로 쓰지 않는다. 마지막 답 하나로 위 JSON(verdict, summary, findings)만 낸다.`, x);
   let v = null; try { v = JSON.parse(fs.readFileSync(out, "utf8")); } catch { /* 판정 없음 */ }
   say("결과", { k: x.k, b: !!x.b, m: x.m, e: x.e, ...r, verdict: v });
+}
+/** 진짜 엔진의 검수 자리(main.mjs review)를 그대로 돌린다. GitHub만 흉내. */
+async function real(x) {
+  const w = path.join(x.dir, "w"), eng = path.join(x.dir, "eng"), git = (...a) => spawnSync("git", a, { cwd: a[0] === "init" ? x.dir : a[0] === "update-ref" ? w : eng, encoding: "utf8" });
+  git("init", "-q", eng); git("fetch", "-q", "--depth", "1", "https://github.com/jonghee1998/ai-orchestrator.git", x.eng); git("checkout", "-q", "FETCH_HEAD", "--", "engine"); git("update-ref", "refs/remotes/origin/main", "refs/remotes/origin/base");
+  const { newState, render } = await import(path.join(eng, "engine/state.mjs")), c = cards[x.k], me = { login: "me" }, hub = path.join(x.dir, "hub.json"), tmp = path.join(x.dir, "tmp"), t = Date.now();
+  fs.mkdirSync(tmp); fs.writeFileSync(hub, JSON.stringify({ issue: { number: 1, title: c.title, body: c.body, state: "open", user: me }, labels: ["orch:run"], comments: [{ id: 1, user: me, body: render({ ...newState(t), phase: "check", sha: "x", answers: { see: false, do: true, store: false, risk: false }, done: { examples: [] } }) }], log: [] }));
+  const r = spawnSync(process.execPath, ["--import", path.join(eng, "engine/test/hub.mjs"), path.join(eng, "engine/main.mjs"), "review"], { cwd: w, encoding: "utf8", env: { ...env, GITHUB_ACTIONS: "", FAKE_HUB: hub, ISSUE: "1", WHO: "1", READ_TOKEN: "x", RUNNER_TEMP: tmp, GITHUB_REPOSITORY: "me/r", GITHUB_REPOSITORY_OWNER: "me", GITHUB_API_URL: "https://api.github.com" } });
+  const read = (f) => { try { return JSON.parse(fs.readFileSync(path.join(tmp, "out", f), "utf8")); } catch { return null; } };
+  say("결과", { k: x.k, eng: x.eng, code: r.status, seconds: Math.round((Date.now() - t) / 1000), end: (r.stdout + r.stderr).split("\n").filter((l) => /끝 코드|이어받음|Error/.test(l)), spent: read("spent-1.json"), verdict: read("verdict.json") });
 }
 // 하나씩만 돌린다. 시작하기 전에 남은 양을 읽고, 이 검수가 쓸 양(est, 5시간 %)까지 더해 상한을 넘으면 거기서 끝낸다. 실제 일이 도는 동안은 기다린다.
 const REPOS = ["ai-orchestrator", "Quant-Auto-Trade", "ai-teaching", "Personal-dashboard"], five = run.five ?? 60, week = run.week ?? 70;
