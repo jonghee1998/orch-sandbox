@@ -40,7 +40,7 @@ jobs:
     needs: input
     runs-on: ubuntu-latest
     timeout-minutes: 40
-    strategy: { fail-fast: false, matrix: { model: [opus, sonnet] } }
+    strategy: { fail-fast: false, matrix: { model: [sonnet], n: [1, 2] } }
     steps:
       - uses: actions/checkout@v4
         with: { repository: jonghee1998/Quant-Auto-Trade, persist-credentials: false }
@@ -63,6 +63,11 @@ jobs:
           CLAUDE_CODE_DISABLE_BUNDLED_SKILLS: '1'
           ARGS: ${{ steps.gate.outputs.args }}
         run: |
+          cat >> docs/brief/why.md <<'P'
+          - **어느 기간의 움직임인지 먼저 정한다.** 1·3·6개월 중 기준선과 가장 크게 벌어진 기간을 고르고, 그 기간에 나온 실적 발표와 하루에 크게 움직인 날을 WebSearch로 찾는다. 최근 2~3주 기사만 보고 끝내지 않는다.
+          - 근거는 주소가 있는 것 2개 이상, 서로 다른 때(예: 실적 발표와 최근 기사)에서 고른다. 못 찾은 기간은 못 찾았다고 쓴다.
+          - 문장은 '~해요'로 통일한다.
+          P
           cat > "$RUNNER_TEMP/p.md" <<'P'
           너는 개인용 시장 앱의 글쓴이다. docs/BRIEF.md를 읽고 그대로 따른다. 코드는 바꾸지 않는다.
           이번 부분: why-compare
@@ -75,4 +80,4 @@ jobs:
           jq . brief-io/out-why-compare.json
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: "compare-out-${{ matrix.model }}", path: brief-io/out-why-compare.json, if-no-files-found: warn, retention-days: 3 }
+        with: { name: "compare-out-${{ matrix.model }}-new-${{ matrix.n }}", path: brief-io/out-why-compare.json, if-no-files-found: warn, retention-days: 3 }
