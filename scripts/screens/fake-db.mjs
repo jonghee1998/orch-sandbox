@@ -3,7 +3,11 @@
 const chart = Array.from({ length: 52 }, (_, i) => [new Date(Date.UTC(2025, 11, 26) + i * 7 * 864e5).toISOString().slice(0, 10), 9000 + 40 * i]);
 const row = (id, name, more) => ({ id, name, value: 102.4, date: '2026-12-17', m1: 0.6, m1Kind: 'diff', corr: 0.4, link: null, ...more });
 const market = {
-  asOf: '2026-12-18', summary: '가짜 자료예요.', news: [], universe: [],
+  asOf: '2026-12-18', summary: '가짜 자료예요.', news: [],
+  universe: [{ code: '005930', name: '가짜종목A', kind: '주식', market: 'KR', r: [3.2, 5.1, 8.4] },
+    { code: 'TEST01', name: '가짜종목B', kind: '주식', market: 'KR', r: [-1.2, 0.5, 2.0] }], // TEST01은 AI 해석 없음
+  bench: { US: [1, 2, 3], KR: [1.1, 2.2, 3.3], W: [0, 0, 0] },
+  ai: { why: { 'KR:005930': { line: '가짜 한 줄', text: '가짜 종목이 올랐어요. 합성 자료예요.', tags: [], confidence: '높음', evidence: [] } } },
   quotes: [{ id: 'copper', name: '구리', value: 11040, change: 0.4, m1: 2.1, y1: 22, date: '2026-12-18', unit: '달러/톤' }],
 };
 const detail = {

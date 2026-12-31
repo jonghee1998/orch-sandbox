@@ -62,7 +62,7 @@ export default async function Stock({ params, searchParams }: { params: Promise<
           <section className="card dark brief">
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <span className="sub">{whyTitle(item?.r[0], '왜 올랐나', '왜 내렸나', '왜 움직였나')}</span>
-              <span className={`tag ${why.confidence === '높음' ? 'ok' : why.confidence === '낮음' ? 'warn' : ''}`}>AI 해석, 확신 {why.confidence}</span>
+              <span className={`tag ${why.confidence === '높음' ? 'ok' : why.confidence === '낮음' ? 'warn' : ''}`}>AI · 확신 {why.confidence}</span>
             </div>
             <p className="lead" style={{ marginTop: 8, fontSize: 18, fontWeight: 600, lineHeight: 1.45, letterSpacing: '-0.01em' }}>{whyFirst}</p>
             {whyRest.length > 0 && (
