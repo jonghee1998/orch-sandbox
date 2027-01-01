@@ -28,7 +28,7 @@ from .filings_check import local_today, weekdays_after
 
 MARKETS = ("KR", "US")
 STALE_WEEKDAYS = 3  # 종목별 점검(coverage_check)이 가져다 쓴다 — 그대로 3
-PRICES_STALE_WEEKDAYS = 3  # 시세 표 전체 멈춤: 평일 3일까지는 조용, 4일부터 멈춤
+PRICES_STALE_WEEKDAYS = 4  # 시세 표 전체 멈춤: 평일 4일까지는 조용, 5일부터 멈춤
 MAX_DAYS = 89
 
 RULES: dict[str, dict] = {
