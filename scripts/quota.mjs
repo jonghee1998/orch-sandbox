@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 
 const HOUR = 3600000;
-const monthOf = (ms) => new Date(ms).toISOString().slice(0, 7);
+const monthOf = (ms) => new Date(ms + 9 * HOUR).toISOString().slice(0, 7);
 
 /** 자료 API 한도를 센다. 기록 파일이 깨졌으면 take()는 false이고 파일은 그대로 둔다. */
 export function createQuota({ file, now, perHour, perRun, bytesPerMonth }) {

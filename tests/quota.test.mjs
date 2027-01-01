@@ -62,3 +62,22 @@ test("파일이 깨졌으면 false이고 파일 그대로", () => {
   q.add(5);
   assert.equal(readFileSync(file, "utf8"), '{"asks":[');
 });
+const seed = (file, month, bytes) => writeFileSync(file, JSON.stringify({ asks: [], month, bytes }));
+const read = (file) => JSON.parse(readFileSync(file, "utf8"));
+test("한국 2월 1일 0시 30분에 더하면 2027-02, 10부터", () => {
+  const { q, file } = mk({ v: Date.UTC(2027, 0, 31, 15, 30) });
+  seed(file, "2027-01", 700);
+  q.add(10);
+  assert.deepEqual(read(file), { asks: [], month: "2027-02", bytes: 10 });
+});
+test("한국 1월 31일 23시 30분에 더하면 2027-01, 710", () => {
+  const { q, file } = mk({ v: Date.UTC(2027, 0, 31, 14, 30) });
+  seed(file, "2027-01", 700);
+  q.add(10);
+  assert.deepEqual(read(file), { asks: [], month: "2027-01", bytes: 710 });
+});
+test("파일이 없고 한국 2월 1일 0시 30분이면 2027-02로 시작", () => {
+  const { q, file } = mk({ v: Date.UTC(2027, 0, 31, 15, 30) });
+  q.add(10);
+  assert.deepEqual(read(file), { asks: [], month: "2027-02", bytes: 10 });
+});
