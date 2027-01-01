@@ -1,0 +1,213 @@
+diff --git a/docs/DATA_SOURCES.md b/docs/DATA_SOURCES.md
+index 90c9318..0b90d6c 100644
+--- a/docs/DATA_SOURCES.md
++++ b/docs/DATA_SOURCES.md
+@@ -7,7 +7,7 @@
+ | Secret 이름 | 소스 | 받는 데이터 | 무료 한도 |
+ |---|---|---|---|
+ | `DATABASE_URL` | Neon Postgres | 저장소(없으면 건수만 확인) | 무료 플랜 |
+-| `TIINGO_TOKEN` | Tiingo | 미국 ETF 일봉·수정주가, 긴 과거용 펀드(VFINX·VWIGX·VEIEX·FRESX·VFITX·VUSTX — 실험실 관문) | 시간당 50, 하루 1,000, 한 달 500종목·1GB(2026-12-31 가격 페이지). 500종목 나눔: 매일 수집·화면·lab-data etf-px 180 / 딥러닝 백필 300(`MONTH_SYMBOLS`) / 여유 20. 시간당 50번은 매일 수집이 먼저 쓰고 백필은 그날 수집이 끝난 뒤에만 쓴다(최근 60분 40번 `HOUR_REQUESTS`, 한 달 700MB `MONTH_BYTES`) |
++| `TIINGO_TOKEN` | Tiingo | 미국 ETF 일봉·수정주가, 긴 과거용 펀드(VFINX·VWIGX·VEIEX·FRESX·VFITX·VUSTX — 실험실 관문) | 시간당 50, 하루 1,000, 한 달 500종목·1GB(2026-12-31 가격 페이지). 500종목 나눔: 매일 수집·화면·lab-data etf-px 180(지금 81) / 딥러닝 백필 300(`MONTH_SYMBOLS`) / 여유 20. 시간당 50번은 매일 수집이 먼저 쓰고 백필은 그날 수집이 끝난 뒤에만 쓴다(최근 60분 40번 `HOUR_REQUESTS`, 한 달 700MB `MONTH_BYTES`) |
+ | `FRED_API_KEY` | FRED | VIX, 원/달러, 금리, 물가, 실업률(발표일 포함) · 14차(설계 #314): OECD 월 3개월 금리 `IR3TIB01{CC}M156N`·CPI(17개국 — FRED가 이름을 바꿔 `{ISO3}CPALTT01IXNBM` → `CPALTT01{CC}M661S` 순으로 처음 있는 것을 `CPI_{CC}`로)과 일 환율 `DEX*`(독일·프랑스 등 옛 통화 DEX는 FRED에 없음) — 20차(설계 #380): 월 상품 수출 금액 `EXP_{CC}`(17개국 — `XTEXVA01{CC}M667N` 달러 원계열 → `M664N` 자국 통화 → `M667S`·`M664S` 계절 조정 순으로 처음 있는 것) — `lab-data` `oecd`(`quant/ingest/oecd.py`), R2 `macro/`(SHA-256), 발표 늦춤은 쓰는 쪽에서 | 넉넉함 |
+ | `DATA_GO_KR_KEY` | 공공데이터포털(금융위원회 주식·증권상품 시세) | 한국 주식·ETF 일봉 전 종목(T+1 13시) | 개발 하루 10,000 |
+ | (키 없음) | 유럽중앙은행(ECB) 기준환율 XML(`quant/ingest/sources.py` `ecb_usdkrw`, 최근 90일 또는 1999년부터 전체 파일) — 원/달러 = KRW ÷ USD(둘 다 1유로당 값, 소수 둘째 자리 반올림), 평일 하루 한 번(유럽 낮 14시쯤 시세, 한국 자정 무렵 발표). 주말과 유럽 결제망 휴일(1/1·성금요일·부활절 월요일·5/1·12/25·12/26)은 값이 없다 | 시장 화면 원/달러의 큰 숫자·1년 차트·통계(`macro_series` `ECB_USDKRW`, source `ecb`, 다음 날 반영). **화면 전용**이며 백테스트·실험실·예측·한국 종목 코드는 계속 `DEXKOUS`를 쓴다. 무료이되 출처를 밝히고 계산해 바꾼 값이면 그렇게 적는다(화면 출처 줄은 quote.source가 `ecb`일 때 'ECB 기준환율로 계산'). 첫 백필: 수집 워크플로를 `days=4000`, `sources=ecb`로 한 번 실행한다 — 그 전에 PM이 `app/indicator/[id]/page.tsx`가 quote.source를 읽는지(#793 반영) 확인한다. 새 소스가 처음 완료되는 날부터 14일 동안은 1단계 '2주 연속' 표시가 미달로 보이는 것이 정상이다 | 제한 안내 없음(수집 실행마다 1회 요청, 예약 수집은 하루 두 번) |
+@@ -62,7 +62,7 @@ KRX 지수·ETF 매일 받기(`quant.kr.krx_index`, `run_all`): 달력이 거래
+ 매일 도는 수집(`quant/ingest/run.py`)·요약(`quant/snapshot.py`)과 브리프·실험실·한국 종목·장부 명령은 DB 접속을 `quant/dbconn.py`로 열고, `quant/ingest/`의 점검 명령은 접속을 감싸 종류만 찍는다. 어느 쪽이든 접속이 실패하면 'DB 연결 실패(예외 종류)'만 남기고 접속 오류 원문(호스트·사용자 이름)은 로그에 남기지 않는다(`quant/` 전체를 `tests/test_dbconn.py`가 확인).
+ 수집 도중 DB 연결이 끊기면(Neon 무료 DB는 5분쯤 요청이 없으면 잠들며 열어 둔 연결을 끊는다 — 공시처럼 한 작업이 5분 넘게 걸릴 때. 2026-12-13·11-30 실패 원인) `run.py`가 새로 연결해 그 작업의 저장부터 다시 한다(로그 'DB 연결이 끊겨 다시 연결함', 끝에 횟수). 한 실행에서 최대 5번까지만 다시 붙고, 연결이 멀쩡한데 저장이 실패한 경우(자료 문제)는 다시 연결하지 않고 그 작업만 실패로 남긴다(`dbconn.is_lost`, 테스트 `tests/test_ingest.py`).
+ 
+-대상 목록: `quant/ingest/universe.py`. 품질 점검(중복·고가<저가·하루 ±50% 급변·미국 시세의 NYSE 휴장일 행·관측 구간 안의 빠진 거래일·한국 시세의 KRX 휴장일 행(날짜별 묶음)·관측 구간 안의 빠진 거래일(2024~2027, quant/kr_calendar.py))은 `ingest_runs`에 `partial`로 남긴다. 미국 휴장일 줄은 저장하지 않고 버린 줄 수와 날짜를 수집 로그에 남긴다. 전 종목 일별 수집은 토·일을 요청하지 않음(휴장 평일은 요청하고 빈 응답으로 판단). 최근 30일(`KR_GAP_DAYS`) 안에 저장되지 않은 평일은 매일 수집이 매일 몫 다음에 오래된 날부터 다시 받음(100종목 이상 들어온 날만 받은 것으로 봄, 휴장 평일은 창 안에 있는 동안 날마다 다시 물음), 30일보다 오래 빈 날은 ingest를 `--days`를 크게 해 `--sources data.go.kr`로 수동 실행해야 함, 거래일인데 0건이면 `partial` 점검(2024~2027 달력 안에서만, 가장 최근 거래일 제외 — 자료가 다음 영업일 13시 이후 올라옴), 채우기가 시간 부족으로 잘리면 실패로 적지 않고 로그 건수에만 남음(채우기를 시도했다가 실패하면 `failed`), 지수가 0건이면 `partial` 점검, 100종목 미만(1~99종목)만 들어온 날은 이번 범위 밖(30일 동안 다시 묻지만 점검 문구는 없음).
++대상 목록: `quant/ingest/universe.py`. SCHD(21차 V1 장부 BIGVAL 그릇, `US_ETFS`에 있으나 화면 이름표에는 없어 화면에 안 나옴)는 DB에 저장된 날이 없을 때만 `US_FIRST_FROM`(2024-07-01, 장부 `READ_FROM`)부터 한 번에 받고 그 뒤는 다른 미국 ETF처럼 최근 것만 이어 받는다(시세 멈춤 점검도 본다). 실험(`quant/lab/track/data.py`)은 SCHD를 DB 대신 R2 긴 이력(2011~)에서만 읽는다. 품질 점검(중복·고가<저가·하루 ±50% 급변·미국 시세의 NYSE 휴장일 행·관측 구간 안의 빠진 거래일·한국 시세의 KRX 휴장일 행(날짜별 묶음)·관측 구간 안의 빠진 거래일(2024~2027, quant/kr_calendar.py))은 `ingest_runs`에 `partial`로 남긴다. 미국 휴장일 줄은 저장하지 않고 버린 줄 수와 날짜를 수집 로그에 남긴다. 전 종목 일별 수집은 토·일을 요청하지 않음(휴장 평일은 요청하고 빈 응답으로 판단). 최근 30일(`KR_GAP_DAYS`) 안에 저장되지 않은 평일은 매일 수집이 매일 몫 다음에 오래된 날부터 다시 받음(100종목 이상 들어온 날만 받은 것으로 봄, 휴장 평일은 창 안에 있는 동안 날마다 다시 물음), 30일보다 오래 빈 날은 ingest를 `--days`를 크게 해 `--sources data.go.kr`로 수동 실행해야 함, 거래일인데 0건이면 `partial` 점검(2024~2027 달력 안에서만, 가장 최근 거래일 제외 — 자료가 다음 영업일 13시 이후 올라옴), 채우기가 시간 부족으로 잘리면 실패로 적지 않고 로그 건수에만 남음(채우기를 시도했다가 실패하면 `failed`), 지수가 0건이면 `partial` 점검, 100종목 미만(1~99종목)만 들어온 날은 이번 범위 밖(30일 동안 다시 묻지만 점검 문구는 없음).
+ 
+ 시세 표 점검(`quant/ingest/prices_check.py`, 읽기만): 전체 이력의 미래·주말·휴장일 행, 고가<저가, 유한한 양수가 아닌 가격·조정계수(0 이하·NaN·무한대), 음수·NaN·무한대 거래량, 출처(US tiingo·KR data.go.kr) 위반 건수, 멈춤 기준(주말·휴장일 행을 뺀 마지막 거래일 뒤 평일 3일 초과), 최근 구간(그 시장 현지 since 00:00~지금)에 시작한 ingest_runs의 failed 건수. 달력 지원 연도(quant/market_calendar.py·quant/kr_calendar.py) 밖 날짜는 판정하지 않고 참고로만 센다.
+ 
+diff --git a/docs/figure-source.json b/docs/figure-source.json
+index 69923fd..a985616 100644
+--- a/docs/figure-source.json
++++ b/docs/figure-source.json
+@@ -23,7 +23,7 @@
+        {
+         "name": "출처",
+         "list": [
+-         "미국 ETF 35개, 주식 10개: Tiingo",
++         "미국 ETF 36개, 주식 10개: Tiingo",
+          "한국 주식·ETF 전 종목, 지수 4개: 공공데이터포털"
+         ]
+        },
+diff --git a/docs/figure.json b/docs/figure.json
+index afdcf16..54b1aef 100644
+--- a/docs/figure.json
++++ b/docs/figure.json
+@@ -22,7 +22,7 @@
+       {
+        "name": "출처",
+        "list": [
+-        "미국 ETF 35개, 주식 10개: Tiingo",
++        "미국 ETF 36개, 주식 10개: Tiingo",
+         "한국 주식·ETF 전 종목, 지수 4개: 공공데이터포털"
+        ]
+       },
+diff --git a/quant/dl/us_prices.py b/quant/dl/us_prices.py
+index 49495ea..3f15e82 100644
+--- a/quant/dl/us_prices.py
++++ b/quant/dl/us_prices.py
+@@ -29,7 +29,7 @@ PRICE_FROM = "1995-01-01"
+ MEMBER_FROM = "1996-01-01"
+ ETF_START_MAX = "2010-12-31"
+ 
+-# Tiingo 무료: 한 달 500종목·한 시간 50번·하루 1,000번·한 달 1GB(2026-12-31 가격 페이지). 500 = 매일 수집·화면·lab-data etf-px 180 + 백필 300 + 여유 20
++# Tiingo 무료: 한 달 500종목·한 시간 50번·하루 1,000번·한 달 1GB(2026-12-31 가격 페이지). 500 = 매일 수집·화면·lab-data etf-px 180(지금 81: SCHD 포함) + 백필 300 + 여유 20
+ MONTH_SYMBOLS = 300
+ HOUR_REQUESTS = 40
+ DAY_REQUESTS = 900
+diff --git a/quant/ingest/run.py b/quant/ingest/run.py
+index 0e55f22..eaad7d2 100644
+--- a/quant/ingest/run.py
++++ b/quant/ingest/run.py
+@@ -97,7 +97,8 @@ def plan(env: dict, today: date, days: int, kr_have: set[tuple[str, str]] | None
+         # Tiingo 무료 한도는 시간당 50건인데 대상이 그보다 많다 → 긴 과거용 펀드(실험실 관문 전용)는 긴 백필(days ≥ 365) 때만, 맨 먼저 받는다
+         hist = U.US_HISTORY if days >= 365 else []
+         for t in hist + U.US_ETFS + U.US_STOCKS:  # 주식도 시세가 있어야 트렌드의 '주식'이 채워진다
+-            begin = min(start, us_last[t] - timedelta(days=ADJ_OVERLAP_DAYS)) if t in us_last else start
++            first = min(start, date.fromisoformat(U.US_FIRST_FROM[t])) if t in U.US_FIRST_FROM else start  # 저장된 날이 없을 때만 쓴다
++            begin = min(start, us_last[t] - timedelta(days=ADJ_OVERLAP_DAYS)) if t in us_last else first
+             jobs.append(("tiingo", t, lambda f, t=t, begin=begin: S.tiingo_daily(
+                 f, t, begin, today, env["TIINGO_TOKEN"], strict_adj=True), "prices"))
+     if env.get("FRED_API_KEY"):
+diff --git a/quant/ingest/universe.py b/quant/ingest/universe.py
+index b19b2ce..2fae7c0 100644
+--- a/quant/ingest/universe.py
++++ b/quant/ingest/universe.py
+@@ -3,7 +3,10 @@
+ US_ETFS = ["SOXX", "EWJ", "MCHI", "EWT", "VGK", "INDA", "EWY", "EWZ", "SPY", "VOO", "IVV", "QQQ", "IWM", "DIA", "TLT", "IEF", "SHY", "GLD", "VNQ", "EFA", "EEM",
+            "XLK", "XLF", "XLE", "XLV", "XLY", "XLP", "XLI", "XLU", "XLB", "XLRE", "XLC",
+            "SSO",   # SSO: S&P 2배(실험실 2차 L01·L02, 계획 #59)
+-           "DBC", "PDBC"]  # 원자재(실험실 7차, 계획 #93). PDBC는 실거래 대체 후보 — 수익 차이 보고용
++           "DBC", "PDBC",  # 원자재(실험실 7차, 계획 #93). PDBC는 실거래 대체 후보 — 수익 차이 보고용
++           "SCHD"]  # 21차 V1 장부 BIGVAL 그릇(quant/forecast/ledger21.py). 화면 이름표(SECTORS 등)에는 없어 화면에 안 나온다
++# 저장된 날이 없는 종목의 첫 받기 시작일(기본은 최근 days일). SCHD는 장부가 읽는 ledger21.READ_FROM부터 한 번에 받는다
++US_FIRST_FROM = {"SCHD": "2024-07-01"}
+ # 긴 과거 확인용 펀드(화면에는 안 씀): VFINX S&P(4차 R4_GL), 7차 관문(계획 #93) — 선진국·신흥국·리츠·중기 국채·장기 국채
+ US_HISTORY = ["VFINX", "VWIGX", "VEIEX", "FRESX", "VFITX", "VUSTX"]
+ US_NEWS_TICKERS = ["SPY", "QQQ", "AAPL", "MSFT", "NVDA", "AMZN", "GOOGL", "META", "TSLA"]
+diff --git a/quant/lab/track/data.py b/quant/lab/track/data.py
+index 1da52d6..a621c33 100644
+--- a/quant/lab/track/data.py
++++ b/quant/lab/track/data.py
+@@ -4,7 +4,7 @@
+   줄은 있어도 최종(SPX 달력 정렬 뒤) 열에 유한한 수익이 하나도 없으면 그 이름도 missing이다(수정 종가 모두 null·0 이하·inf,
+   줄 하나뿐, 날짜가 모두 달력 밖). 시장 파일은 달력에 SPX 모름이 하루라도 있으면 missing(장부가 거부하는 자료).
+   NaN을 0 수익으로 채우거나 열을 조용히 지우지 않는다. 부르는 쪽은 meta['missing']이 비어 있지 않으면 '자료 대기'로 처리한다.
+-- ETF 가격은 DB prices_daily를 먼저 읽고, 없거나 쓸 수 있는 수익이 없으면 R2 us/etf_shares/px/<티커>.parquet(adj_close)를 읽는다(같은 fail-closed).
++- ETF 가격은 DB prices_daily를 먼저 읽고(R2_ONLY의 SCHD는 DB에 2024-07부터만 있어 DB를 보지 않고 R2 긴 이력만 읽는다 — 없으면 전처럼 missing), 없거나 쓸 수 있는 수익이 없으면 R2 us/etf_shares/px/<티커>.parquet(adj_close)를 읽는다(같은 fail-closed).
+ - 2025-07-01 뒤 줄은 읽자마자 버린다(rules.LAST, round21.load_raw와 같은 방식).
+ - 인터넷·DB 없는 테스트를 위해 store(get_frame·get_json)·conn(cursor)을 주입받는다.
+ - 열 이름: 시장 파일(rules.MKT_FILE)은 'SPX'(= Mkt-RF + RF, 총수익), 그 밖의 켄 프렌치 파일은 '<파일>/<계열>', ETF는 티커.
+@@ -74,6 +74,7 @@ def _ff_daily(store, name: str) -> pd.DataFrame | None:
+ 
+ 
+ ETF_PX_ROOT = "us/etf_shares/px"
++R2_ONLY = {"SCHD"}   # DB 줄이 2024-07-01부터만 있는 티커: DB에 줄이 생겨도 실험은 R2의 2011년부터 긴 이력을 그대로 읽는다
+ 
+ 
+ def _r2_etf_group(store, t: str) -> pd.DataFrame | None:
+@@ -179,11 +180,16 @@ def load(conn, store, ff_names, etf_tickers):
+         s = None
+         g = df[df["code"] == t]
+         g = _cut(g.assign(date=pd.to_datetime(g["date"])))
+-        if len(g):
+-            s = _align(_etf_returns(g))
+-        if s is None or not _usable(s):                       # DB에 없거나 쓸 수 있는 수익이 없으면 R2 가격 파일(같은 fail-closed)
++
++        def from_db():
++            return _align(_etf_returns(g)) if len(g) else None
++
++        def from_r2():
+             g2 = _r2_etf_group(store, t)
+-            s = _align(_etf_returns(_cut(g2))) if g2 is not None and len(_cut(g2)) else None
++            return _align(_etf_returns(_cut(g2))) if g2 is not None and len(_cut(g2)) else None
++        s = None if t in R2_ONLY else from_db()
++        if s is None or not _usable(s):                       # DB에 없거나 쓸 수 있는 수익이 없으면 R2 가격 파일(같은 fail-closed)
++            s = from_r2()
+         if s is None or not _usable(s):
+             missing.append(t)
+         else:
+diff --git a/tests/test_coverage_check.py b/tests/test_coverage_check.py
+index 24cb842..4997329 100644
+--- a/tests/test_coverage_check.py
++++ b/tests/test_coverage_check.py
+@@ -62,6 +62,10 @@ def test_default_targets_match_constants():
+     assert cc.MARKETS == ("KR", "US") and cc.MAX_DAYS == 89
+ 
+ 
++def test_schd_is_checked_like_other_us_etfs():
++    assert cc.TARGETS["US"].count("SCHD") == 1
++
++
+ def test_reuse_rules():
+     assert cc.STALE_WEEKDAYS == pc.STALE_WEEKDAYS == 3
+     assert cc.last_trading_day is pc.last_trading_day
+diff --git a/tests/test_ingest_adj.py b/tests/test_ingest_adj.py
+index 80fb713..57e18f6 100644
+--- a/tests/test_ingest_adj.py
++++ b/tests/test_ingest_adj.py
+@@ -238,6 +238,39 @@ def test_plan_one_strict_request_per_ticker(monkeypatch):
+     assert all(k == {"strict_adj": True} for _, k in calls)
+ 
+ 
++# ---------------------------------------------------------------- SCHD(21차 V1 장부)
++def _schd_begin(us_last, days=5):
++    got = []
++
++    def fetch(url, params=None, headers=None):
++        got.append((url.split("/")[-2].upper(), params["startDate"]))
++        return _resp([])
++    for src, ds, fn, _ in R.plan(ENV, TODAY, days, us_last=us_last):
++        if src == "tiingo" and ds == "SCHD":
++            fn(fetch)
++    return got
++
++
++def test_schd_is_daily_target_and_not_on_screen():
++    assert "SCHD" in U.US_ETFS and len(U.US_ETFS + U.US_STOCKS) == 46
++    assert "SCHD" not in U.SECTORS and "SCHD" not in U.COUNTRIES and "SCHD" not in U.US_STOCK_NAMES
++
++
++def test_schd_first_fetch_starts_at_ledger_read_from_then_like_others():
++    assert _schd_begin({}) == [("SCHD", "2024-07-01")]
++    assert _schd_begin({"SPY": date(2030, 6, 19)}) == [("SCHD", "2024-07-01")]
++    assert _schd_begin({"SCHD": date(2030, 6, 19)}) == [("SCHD", "2030-04-20")]
++    assert _schd_begin({"SCHD": date(2030, 3, 20)}) == [("SCHD", "2030-01-19")]
++
++
++def test_other_first_fetch_stays_five_days():
++    got = []
++    for src, ds, fn, _ in R.plan(ENV, TODAY, 5, us_last={}):
++        if src == "tiingo" and ds == "SPY":
++            fn(lambda url, params=None, headers=None: got.append(params["startDate"]) or _resp([]))
++    assert got == ["2030-06-15"]
++
++
+ # ---------------------------------------------------------------- run() 순서
+ class RunConn:
+     closed = False
+diff --git a/tests/test_track_frame1.py b/tests/test_track_frame1.py
+index 2f17356..f75f0f8 100644
+--- a/tests/test_track_frame1.py
++++ b/tests/test_track_frame1.py
+@@ -230,6 +230,16 @@ def test_etf_missing_in_db_read_from_r2():
+     assert rets["TEST_ETF"].iloc[1] == pytest.approx(11.0 / 10.0 - 1)      # DB에 있는 것은 DB 그대로
+ 
+ 
++def test_schd_reads_long_r2_history_even_when_db_has_short_rows():
++    key = "us/etf_shares/px/SCHD.parquet"
++    long_px = pd.DataFrame({"date": list(TV.DAYS), "close": 1.0, "adj_close": [50.0 + i for i in range(len(TV.DAYS))]})
++    db = TV.FakeDb(TV.FX, TV.PX + [("SCHD", d.date(), 100.0 + 10 * i) for i, d in enumerate(TV.DAYS[-3:])])
++    rets, _, _, meta = TV.load(TV.FakeStore({**TV.GOOD, key: long_px}), db, etf=["SCHD"])
++    assert "SCHD" not in meta["missing"] and rets["SCHD"].iloc[1] == pytest.approx(51.0 / 50.0 - 1)
++    rets, _, _, meta = TV.load(TV.FakeStore(TV.GOOD), db, etf=["SCHD"])
++    assert "SCHD" in meta["missing"] and "SCHD" not in rets.columns
++
++
+ def test_etf_missing_in_db_and_r2_is_missing():
+     rets, _, _, meta = TV.load(TV.FakeStore(TV.GOOD), TV.FakeDb(TV.FX, TV.PX), etf=["TEST_ETF", "NOPE"])
+     assert "NOPE" in meta["missing"] and "NOPE" not in rets.columns
