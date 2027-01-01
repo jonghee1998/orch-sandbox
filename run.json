@@ -1,1 +1,1 @@
-{"minutes": 25, "five": 90, "week": 90, "items": [{"k": "u8571", "eng": "b6bcd3cb146d330e981ea17149033a2afab7e499", "est": 6}, {"k": "u8572", "eng": "b6bcd3cb146d330e981ea17149033a2afab7e499", "est": 6}]}
+{"minutes": 40, "five": 95, "week": 70, "items": [{"k": "engine", "m": "gpt-6.3-astra", "e": "high", "est": 15}, {"k": "leak", "m": "gpt-6.3-astra", "e": "high", "est": 15}]}
