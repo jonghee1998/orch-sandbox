@@ -8,3 +8,5 @@
 - 공개 저장소: 계좌·잔고·키 같은 실데이터는 코드에 넣지 않는다([CLAUDE.md](CLAUDE.md)).
 
 로컬 확인: `pip install -r requirements.txt && npm ci && npm run typecheck && npm test && npm run build`
+
+자료 API 한도: `scripts/quota.mjs`
