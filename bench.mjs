@@ -8,7 +8,7 @@ if (!x) { console.log("쉬는 자리"); process.exit(0); }
 const how = x.how, git = (d, ...a) => execFileSync("git", ["-C", d, ...a], { encoding: "utf8" }).trim(), w = path.join(T, "make"), bin = path.join(T, "bin"), times = path.join(T, "times.jsonl");
 git(eng, "fetch", "-q", "https://github.com/jonghee1998/ai-orchestrator.git", "improve", "review-list"); git(eng, "fetch", "-q", "https://github.com/jonghee1998/ai-orchestrator.git", x.eng); git(eng, "checkout", "-q", x.eng);
 execFileSync("git", ["clone", "-q", `https://github.com/jonghee1998/${x.repo}.git`, w]); git(w, "checkout", "-q", "--detach", x.base);
-if (x.py) { const r = spawnSync("bash", ["-c", "python3 -m venv ~/.venv-b && ~/.venv-b/bin/pip install -q -r requirements.txt pytest 2>&1 | tail -2"], { cwd: w, stdio: "inherit" }); process.env.PATH = `${process.env.HOME}/.venv-b/bin:${process.env.PATH}`; if (r.status) console.log("pip 실패"); }
+if (x.py) { const r = spawnSync("bash", ["-c", "set -o pipefail; P=$(ls -d /opt/hostedtoolcache/Python/3.12.*/x64/bin/python3 | tail -1); ${P:-python3} -m venv ~/.venv-b && ~/.venv-b/bin/pip install -q -r requirements.txt pytest 2>&1 | tail -2"], { cwd: w, stdio: "inherit" }); process.env.PATH = `${process.env.HOME}/.venv-b/bin:${process.env.PATH}`; if (r.status) console.log("pip 실패"); }
 // 진짜 claude를 부르면서, 말하는 시간과 도구가 도는 시간만 따로 적는다. 명령의 내용은 종류만 남긴다.
 fs.mkdirSync(bin); const real = execFileSync("bash", ["-c", "command -v claude"], { encoding: "utf8" }).trim();
 fs.writeFileSync(path.join(bin, "claude"), `#!${process.execPath}
@@ -28,5 +28,6 @@ const files = [...read("work.patch").matchAll(/^diff --git a\/(\S+)/gm)].map((m)
 const T2 = (fs.existsSync(times) ? fs.readFileSync(times, "utf8") : "").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)), use = {}, runs = [];
 { const open = new Map; let last = null, think = 0; for (const e of T2) { if (e.id) { if (last !== null && !open.size) think += e.t - last; open.set(e.id, e); } else if (e.done && open.has(e.done)) { const o = open.get(e.done), s = (e.t - o.t) / 1000; open.delete(e.done); const u = use[o.kind] ??= { n: 0, s: 0, size: 0 }; u.n++; u.s += s; u.size += o.size; runs.push([o.kind, Math.round(s * 10) / 10]); } else if (e.mark && last !== null && !open.size) think += e.t - last; last = e.t; } use.말하기 = { s: think / 1000 }; }
 console.log(`[시간] ${JSON.stringify({ slot, card: x.card, use, runs })}`);
-const line = { slot, how, code: r.status, seconds: Math.round((Date.now() - t) / 1000), files, found: files.includes("lib/eventMarks.ts"), card: x.card, end: json("result.json")?.end, left: json("result.json")?.left, spent, examples: json("done.json")?.examples, extra: json("done.json")?.extra };
+const line = { slot, how, code: r.status, seconds: Math.round((Date.now() - t) / 1000), files, card: x.card, end: json("result.json")?.end, left: json("result.json")?.left, spent, examples: json("done.json")?.examples, extra: json("done.json")?.extra };
 console.log(`[결과] ${JSON.stringify(line)}`);
+const b64 = (await import("node:zlib")).gzipSync(read("work.patch")).toString("base64"); for (let i = 0; i < b64.length; i += 4000) console.log(`[고침] ${b64.slice(i, i + 4000)}`);   // 다음 시험(검수)이 읽을 것. 공개 저장소의 코드뿐이고, 비밀값은 엔진이 이미 가렸다
