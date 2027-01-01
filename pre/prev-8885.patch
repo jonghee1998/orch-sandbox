@@ -1,0 +1,356 @@
+diff --git a/docs/LAB.md b/docs/LAB.md
+index 843da3b..f799efc 100644
+--- a/docs/LAB.md
++++ b/docs/LAB.md
+@@ -128,7 +128,20 @@ m = evaluate(prices, fx, MyStrategy(...), hypothesis="왜 될 것 같은지", pa
+ - 평가: 12개월 이상 쌓인 뒤 따로(판정 #270). 새 후보가 생기면 같은 틀에 줄을 더한다(판을 올림).
+ - 코드: `quant/forecast/ledger10.py`.
+ - U의 재료인 DB의 미국 수정 종가와 원/달러가 매일 수집의 고침(수정계수 이어 고치기·FRED 창 넓힘, [DATA_SOURCES.md](DATA_SOURCES.md))으로 바로잡혔다. 장부 규칙과 VERSION은 그대로이며, 이미 적은 날은 고치지 않는다.
+-- 21차 V1_VMT(판정 #561): 실시간 줄로 열기 전에 실행 가능한 신호 판 검산(R21X)이 먼저 — 사슬 차이 ≤ 0이거나 모름이면 열지 않고, 넘어도 여는 것은 사람 결정. (코드 `quant/forecast/round21x.py`)
++- 21차 V1_VMT(판정 #561, 사람 결정 2027-01-01): 실행 가능한 신호 판 검산(R21X)을 거친 뒤 여는 실시간 줄. **주문 없음, 기록만.** 코드 `quant/forecast/us_ledger21.py`(하루치 계산 `ledger_day`, 적기 `python -m quant.forecast.us_ledger21`). 이 프로그램을 매일 돌리는 단계는 따로 붙는다.
++  - 무엇을 언제: 2027-01-04부터 미국 거래일 d마다, 한국 날짜로 d 다음 날 이후 실행에서 DB `prices_daily`의 close × adj_factor와 R2 `ff/`의 가치 표에서 d까지의 줄만 잘라 하루치(묶음 4개의 보유·평가액·결정·체결)를 계산해 R2 `ledger/r21/v1/<d>.json`에 한 번 적는다. 밀린 날은 앞 날부터 차례로, 이미 적은 날은 고치지 않고 그 파일의 하루치에서 다음 날을 잇는다. 파일 이름이 `ledger`로 시작하지 않아 한국 거래일 빠진 날 점검(`ledger_health`)에는 들어가지 않는다.
++  - 멈춤: 규칙 칸 해시(`V1_VMT`)가 첫날 파일과 다르면 아무것도 적지 않고 1. 어느 날 종가가 없으면 그날부터 뒤는 적지 않고 다음 실행에 맡기며(0, 미국 거래일로 5일 넘게 밀리면 1), 시세·가치 표를 못 읽으면 1. 결정하는 날(1·4·7·10월 마지막 미국 거래일)에 그날 써야 할 해의 가치 표 값(d의 전년 7월 1일 값, 6개월 늦춰 d의 해 1월 1일부터)이 ff/에 없으면 그날부터 뒤는 적지 않고 '가치 표가 낡음'과 날짜만 찍고 1(표를 새로 받은 뒤 다음 실행이 이어 적음. 결정하는 날이 아니면 낡아도 적음).
++  - 알려진 한계: 지금 DB에는 SCHD 줄이 없다(수집 목록에 없음). 첫 결정 비중이나 보유에 SCHD가 들면 그날은 '종가 없음'으로 기다린다. `round21.load_etf`·`load_raw`는 2025-06 뒤를 버려서 쓰지 않고 이 프로그램이 따로 읽는다.
++  - 공개 로그에는 날짜·건수·멈춘 이유만(ETF 이름·비중·평가액 없음).
++  - 쓰는 값이 그날 알 수 있었는지:
++
++| 쓰는 값 | 무엇으로 | 그날 알 수 있었나 |
++|---|---|---|
++| 수정 종가 | DB close × adj_factor, d까지 줄만(d 뒤 줄은 잘라냄) | d 종가는 d 장 마감 뒤에 나오고 다음 한국 날짜 이후에 적으므로 예 |
++| 모멘텀(12-1) | 달말 종가 수익, 결정 날 T 앞 11개 달(T 달 제외) | T 전 값만이라 예 |
++| 추세(10개월) | 달말 종가 − 10개 달 평균, T까지 | T 종가까지라 예 |
++| 가치 | 12산업 등 BE/ME 연 값을 6개월 늦춰 T 이하 날짜 줄만 | 공시 뒤 6개월이라 예. 표가 낡으면 적지 않는다 |
++| 체결가 | 결정 다음 미국 거래일 종가, 사고판 몫에 편도 0.15%, SPY 아닌 몫에 연 0.20% | 결정 다음 날 값이라 결정 때는 쓰지 않음 |
+ 
+ ### 후보 장부(사람 결정 2026-12-03, 판정 #318 ⑧) — 발견 관문은 못 넘었지만 가까웠던 규칙
+ - 무엇: B_SPX(S&P500 ETF)와 견줄 5줄 — E2_QUAL(미국 퀄리티 ETF 고정, 14차 E2), C1_JAN(1월만 러셀2000·중소형 ETF, 14차 C1), D1_HDIV(미국배당다우존스 ETF 고정, 13차 D1), D2_NDX(나스닥100 ETF 고정, 13차 D2), B1_TILT(코스피200 ↔ S&P500 원화 기울이기 0.2/0.5/0.8, 13차 B1). 모두 국내 상장 환노출 ETF. **주문 없음.** 발견을 넘은 칸이 아니라 '장부 후보'.
+diff --git a/quant/forecast/us_ledger21.py b/quant/forecast/us_ledger21.py
+index 31684da..b5c418c 100644
+--- a/quant/forecast/us_ledger21.py
++++ b/quant/forecast/us_ledger21.py
+@@ -1,6 +1,7 @@
+ """21차 V1_VMT 규칙(R21X 1~5)의 미국 거래일 하루치 계산(보유·평가액·결정·체결). 주문 코드 없음, 읽기·쓰기 없음.
+ 
+-`ledger_day(d, etf, x, prev)` 하나. 자료를 읽고 날마다 적는 것은 이 함수를 부르는 쪽이 한다.
++`ledger_day(d, etf, x, prev)`가 하루치를 계산하고, `record`가 날마다 R2 `ledger/r21/v1/<d>.json`에 한 번씩 적는다
++(`python -m quant.forecast.us_ledger21`). 파일 이름이 `ledger`로 시작하지 않아 한국 거래일 빠진 날 점검에는 들어가지 않는다.
+ - etf: 티커 → ETF 수정 종가(2024-07-01부터 d까지, d 뒤 줄은 여기서도 자른다. SCHD 줄은 없을 수 있다)
+ - x: `round21.build(...).x`(늦추기 전 가치 표). 6개월 늦춤은 여기서 `round21x.late_x`로 한다
+ - prev: 앞 거래일의 하루치(첫날은 None). 바로 앞 거래일 것이 아니면 계산하지 않는다
+@@ -11,6 +12,8 @@
+ """
+ from __future__ import annotations
+ 
++import os
++import subprocess
+ from datetime import date, timedelta
+ 
+ import pandas as pd
+@@ -31,6 +34,12 @@ OK = "ok"
+ NO_CLOSE = "종가 없음"
+ UNKNOWN = "확인하지 못했어요"
+ SLEEVES = len(R21.SLEEVE_MONTHS)
++VERSION = "v1"
++ROOT = f"ledger/r21/{VERSION}"
++START = pd.Timestamp("2027-01-04")
++LINE = "V1_VMT"
++BEHIND_MAX = 5                                          # 미국 거래일
++STALE = "가치 표가 낡음"
+ 
+ 
+ def _month_end(d: date) -> bool:
+@@ -138,3 +147,129 @@ def ledger_day(d, etf: dict, x: pd.DataFrame, prev: dict | None = None) -> dict:
+         s["value"] = sum(s["hold"].values())
+     return out | {"status": OK, "value": sum(s["value"] for s in sleeves), "sleeves": sleeves, "decisions": decisions,
+                   "fills": fills, "notes": notes}
++
++
++# ---------------------------------------------------------------- 날마다 적기(주문 없음)
++
++def cell_hash() -> str:
++    return [c for c in R21.cells() if c["name"] == LINE][0]["hash"]
++
++
++def _decision_day(d: pd.Timestamp) -> bool:
++    return d.month in R21.SLEEVE_MONTHS and _month_end(d.date())
++
++
++def value_stale(x: pd.DataFrame, d: pd.Timestamp) -> bool:
++    """결정하는 날 d에 써야 할 해의 가치 표 값이 없나. d.year-1년 7월 1일 값(6개월 늦추면 d.year-01-01부터)이 모든 그릇에 있어야 한다."""
++    need = pd.Timestamp(d.year - 1, 7, 1)
++    x = pd.DataFrame(x)
++    for b in X.EXEC_BOWLS:
++        if b == R21.U:
++            continue
++        s = x[b].dropna() if b in x.columns else pd.Series(dtype=float)
++        if not len(s) or pd.DatetimeIndex(s.index).max() < need:
++            return True
++    return False
++
++
++def record(etf: dict, x: pd.DataFrame, store, today, *, sha: str = "", log=print) -> dict:
++    """START부터 today 하루 전까지의 미국 거래일 가운데 안 적은 날을 앞 날부터 적는다. 적은 파일은 그대로 두고 그 하루치에서 잇는다."""
++    want = cell_hash()
++    days = [pd.Timestamp(s) for s in us_sessions(START.date(), (pd.Timestamp(today).normalize() - pd.Timedelta(days=1)).date())]
++    first = store.get_json(f"{ROOT}/{START.date()}.json", None) if days else None
++    if first is not None and first.get("cell_hash") != want:
++        log("21차 V1 장부: 규칙(칸 해시)이 첫날 기록과 다름 → 멈춤")
++        return {"적음": 0, "이유": "규칙 다름", "마지막 날": None, "밀림": len(days)}
++    prev, last, todo = None, None, []
++    for d in days:
++        path = f"{ROOT}/{d.date()}.json"
++        if not todo and store.exists(path):
++            last = d
++        else:
++            todo.append(d)
++    if last is not None:
++        prev = store.get_json(f"{ROOT}/{last.date()}.json", None)
++        if not prev or prev.get("status") != OK:
++            log(f"21차 V1 장부: {last.date()} 기록을 읽지 못함 → 멈춤")
++            return {"적음": 0, "이유": "앞 기록 다름", "마지막 날": str(last.date()), "밀림": len(todo)}
++    wrote, reason = 0, None
++    for d in todo:
++        if _decision_day(d) and value_stale(x, d):
++            log(f"21차 V1 장부: {d.date()} {STALE} → 멈춤")
++            reason = STALE
++            break
++        r = ledger_day(d, etf, x, prev)
++        if r["status"] == NO_CLOSE:
++            log(f"21차 V1 장부: {d.date()} 종가 없음 → 다음에 다시")
++            break
++        if r["status"] != OK:
++            log(f"21차 V1 장부: {d.date()} 하루치를 못 냄 → 멈춤")
++            reason = "하루치 못 냄"
++            break
++        store.put_json(f"{ROOT}/{d.date()}.json", r | {"version": VERSION, "line": LINE, "code": sha, "cell_hash": want,
++                                                       "written_at": pd.Timestamp.now(tz="UTC").isoformat(timespec="seconds")})
++        prev, last = r, d
++        wrote += 1
++    left = len([d for d in todo if last is None or d > last])
++    s = {"적음": wrote, "마지막 날": str(last.date()) if last is not None else None, "밀림": left}
++    if reason:
++        s["이유"] = reason
++    log(f"21차 V1 장부(주문 없음) 요약: {s}")
++    return s
++
++
++def exit_code(summary: dict, log=print) -> int:
++    if "이유" in summary:
++        log(f"21차 V1 장부 실패: {summary['이유']}")
++        return 1
++    if summary["밀림"] > BEHIND_MAX:
++        log(f"21차 V1 장부 실패: 미국 거래일 {summary['밀림']}일 밀림")
++        return 1
++    return 0
++
++
++def load_etf(conn) -> dict[str, pd.Series]:
++    """DB 미국 ETF 수정 종가(close × adj_factor), DATA_START부터. 줄이 없는 티커는 빠진다."""
++    with conn.cursor() as cur:
++        cur.execute("""select i.code, p.date, p.close * p.adj_factor from prices_daily p join instruments i on i.id = p.instrument_id
++                       where i.market = 'US' and i.code = any(%s) and p.date >= %s""", (sorted(set(TICKER.values())), DATA_START.date()))
++        pr = pd.DataFrame(cur.fetchall(), columns=["code", "date", "adj"])
++    return {t: g.assign(date=pd.to_datetime(g["date"])).set_index("date")["adj"].astype(float).sort_index() for t, g in pr.groupby("code")}
++
++
++def load_x(store, end) -> pd.DataFrame | None:
++    """R2 `ff/`의 가치 표 → 늦추기 전 가치 표. 파일 하나라도 못 읽으면 None."""
++    from quant.ingest import french as F
++    raw = {f: F.load(store, f) for f in R21.FILES}
++    if any(v is None for v in raw.values()):
++        return None
++    return R21.build(raw, end=pd.Timestamp(end).normalize()).x
++
++
++def main() -> int:
++    from quant import dbconn
++    from quant.dl.store import R2, configured
++    from .live_guard import kst_today
++    if not configured():
++        print("21차 V1 장부: R2 키 없음 → 장부를 적지 못함")
++        return 1
++    if not os.environ.get("DATABASE_URL"):
++        print("21차 V1 장부: DATABASE_URL 키 없음 → 장부를 적지 못함")
++        return 1
++    try:
++        store, today = R2(), kst_today()
++        with dbconn.connect(os.environ["DATABASE_URL"]) as conn:
++            etf = load_etf(conn)
++        x = load_x(store, today)
++        if not len(etf.get(SPY, [])) or x is None:
++            print("21차 V1 장부: 시세나 가치 표를 못 읽음 → 장부를 적지 못함")
++            return 1
++        sha = subprocess.run(["git", "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip() or "unknown"
++        return exit_code(record(etf, x, store, today, sha=sha))
++    except Exception as e:  # noqa: BLE001 — 메시지에 종목 코드·자료 이름이 들어갈 수 있어 종류 이름만 찍는다
++        print(f"21차 V1 장부: 실패({type(e).__name__})")
++        return 1
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/tests/test_us_ledger21.py b/tests/test_us_ledger21.py
+index 46e64cd..8135a26 100644
+--- a/tests/test_us_ledger21.py
++++ b/tests/test_us_ledger21.py
+@@ -1,4 +1,5 @@
+ """21차 V1 규칙 하루치 계산(us_ledger21) — 합성 시세만, 인터넷·DB 없음."""
++import json
+ from datetime import date
+ 
+ import numpy as np
+@@ -193,3 +194,154 @@ def test_empty_value_table_keeps_holdings_and_makes_no_decision():
+     r = L.ledger_day("2027-01-29", cut(ETF, "2027-01-29"), empty, p)
+     assert r["status"] == L.OK and r["decisions"] == [] and r["value"] > 0
+     assert [s["hold"].keys() for s in r["sleeves"]] == [s["hold"].keys() for s in p["sleeves"]]
++
++
++# ---------------------------------------------------------------- 날마다 적기(record·main): 가짜 보관소·합성 시세
++
++class Store:
++    def __init__(self):
++        self.j, self.puts = {}, []
++
++    def exists(self, k):
++        return k in self.j
++
++    def get_json(self, k, default=None):
++        return json.loads(json.dumps(self.j[k])) if k in self.j else default
++
++    def put_json(self, k, v):
++        self.puts.append(k)
++        self.j[k] = json.loads(json.dumps(v))
++
++
++XL = make_x_late_start()
++P = L.ROOT
++QUIET = lambda *_a: None  # noqa: E731
++
++
++def rec(store, today, etf=None, x=None, logs=None):
++    log = QUIET if logs is None else logs.append
++    return L.record(ETF if etf is None else etf, XL if x is None else x, store, pd.Timestamp(today), sha="t", log=log)
++
++
++def test_catches_up_in_order_and_each_day_equals_day_calc():
++    st = Store()
++    s = rec(st, "2027-01-12")                                       # 01-04~01-11 = 여섯 거래일
++    days = ["2027-01-04", "2027-01-05", "2027-01-06", "2027-01-07", "2027-01-08", "2027-01-11"]
++    assert st.puts == [f"{P}/{d}.json" for d in days] and s["적음"] == 6 and s["마지막 날"] == "2027-01-11" and L.exit_code(s, QUIET) == 0
++    prev = None
++    for d in days:                                                  # 같은 값을 ledger_day에 직접 넣은 것과 같다
++        prev = L.ledger_day(d, cut(ETF, d), XL, prev)
++        got = st.j[f"{P}/{d}.json"]
++        assert {k: got[k] for k in prev} == json.loads(json.dumps(prev)) and got["cell_hash"] == L.cell_hash()
++
++
++def test_rerun_keeps_written_files_and_continues_from_last_file():
++    a = Store()
++    rec(a, "2027-01-12")
++    b = Store()
++    b.j = {k: v for k, v in a.j.items() if k.endswith(("01-04.json", "01-05.json"))}
++    b.j[f"{P}/2027-01-05.json"]["written_at"] = "표시"                # 고치지 않는 것을 표시로 본다
++    rec(b, "2027-01-12")
++    assert b.puts == [f"{P}/{d}.json" for d in ("2027-01-06", "2027-01-07", "2027-01-08", "2027-01-11")]
++    assert b.j[f"{P}/2027-01-05.json"]["written_at"] == "표시"
++    for d in ("2027-01-06", "2027-01-11"):
++        assert {k: b.j[f"{P}/{d}.json"][k] for k in ("value", "sleeves")} == {k: a.j[f"{P}/{d}.json"][k] for k in ("value", "sleeves")}
++    n = len(b.puts)
++    rec(b, "2027-01-12")                                            # 또 돌려도 더 적지 않는다
++    assert len(b.puts) == n
++
++
++def test_cell_hash_differs_from_first_day_file_writes_nothing_and_exit_1():
++    st = Store()
++    rec(st, "2027-01-05")
++    st.j[f"{P}/2027-01-04.json"]["cell_hash"] = "다른해시"
++    st.puts.clear()
++    s = rec(st, "2027-01-12")
++    assert st.puts == [] and s["이유"] == "규칙 다름" and L.exit_code(s, QUIET) == 1
++
++
++def test_missing_close_stops_there_exit_0_then_1_after_five_days_behind():
++    etf = cut(ETF, "2027-01-14")
++    etf["SPY"] = etf["SPY"].drop(pd.Timestamp("2027-01-06"))
++    st = Store()
++    s = rec(st, "2027-01-08", etf=etf)                              # 01-04·01-05 적고 01-06에서 멈춤, 밀림 2일(01-06·01-07)
++    assert st.puts == [f"{P}/2027-01-04.json", f"{P}/2027-01-05.json"] and s["밀림"] == 2 and "이유" not in s
++    assert L.exit_code(s, QUIET) == 0
++    assert L.exit_code(rec(st, "2027-01-13", etf=etf), QUIET) == 0     # 01-06~01-12 = 5거래일: 아직 0
++    s = rec(st, "2027-01-14", etf=etf)                              # 01-06~01-13 = 6거래일 밀림
++    assert len(st.puts) == 2 and s["밀림"] == 6 and L.exit_code(s, QUIET) == 1
++    s = rec(st, "2027-01-14")                                       # 종가가 채워진 다음 실행이 이어 적음
++    assert s["밀림"] == 0 and len(st.puts) == 8
++
++
++def test_stale_value_table_on_decision_day_stops_with_reason_exit_1_then_resumes():
++    old = XL[XL.index < "2026-07-01"]                               # 2026년 값이 없음: 2027-01-29 결정에 써야 함
++    st, logs = Store(), []
++    s = rec(st, "2027-02-02", x=old, logs=logs)
++    assert st.puts[-1] == f"{P}/2027-01-28.json" and s["이유"] == L.STALE and L.exit_code(s, QUIET) == 1
++    assert any("2027-01-29" in m and L.STALE in m for m in logs)
++    n = len(st.puts)
++    s = rec(st, "2027-02-02", x=XL)                                 # 표를 새로 받은 뒤 01-29부터 이어 적음
++    assert st.puts[n] == f"{P}/2027-01-29.json" and "이유" not in s and st.j[f"{P}/2027-01-29.json"]["decisions"]
++
++
++def test_value_stale_boundaries_including_2028_01_31():
++    more = pd.concat([XL, XL.iloc[[-1]].set_axis(pd.to_datetime(["2027-07-01"]))])       # 2027년 값을 더한 표
++
++    def tab(last):
++        return more[more.index <= last]
++    assert L.value_stale(tab("2026-07-01"), pd.Timestamp("2028-01-31"))            # 2027년 값 없음
++    assert not L.value_stale(tab("2027-07-01"), pd.Timestamp("2028-01-31"))
++    assert not L.value_stale(tab("2026-07-01"), pd.Timestamp("2027-01-29"))        # 2026년 값이 있음
++    assert L.value_stale(tab("2025-07-01"), pd.Timestamp("2027-01-29"))
++    assert L.value_stale(pd.DataFrame(), pd.Timestamp("2027-01-29"))
++    half = tab("2026-07-01").copy()
++    half.loc[half.index.max(), "BIGVAL"] = np.nan                                  # 한 그릇만 빠져도 낡음
++    assert L.value_stale(half, pd.Timestamp("2027-01-29"))
++
++
++def test_log_has_only_dates_counts_and_reason_no_names_or_weights():
++    logs = []
++    rec(Store(), "2027-01-12", logs=logs)
++    rec(Store(), "2027-02-02", x=XL[XL.index < "2026-07-01"], logs=logs)
++    text = "\n".join(logs)
++    for t in (*L.TICKER.values(), "weights", "hold", "sleeves", "value"):
++        assert t not in text
++
++
++def test_main_exit_1_without_keys_or_when_prices_or_value_table_unreadable(monkeypatch, capsys):
++    from quant import dbconn
++    from quant.dl import store as S
++    monkeypatch.setattr(S, "configured", lambda *_a, **_k: False)
++    assert L.main() == 1
++    monkeypatch.setattr(S, "configured", lambda *_a, **_k: True)
++    monkeypatch.setattr(S, "R2", lambda *_a, **_k: Store())
++    monkeypatch.setenv("DATABASE_URL", "postgres://가짜")
++
++    class Conn:
++        def __enter__(self):
++            return self
++
++        def __exit__(self, *_a):
++            return False
++
++    monkeypatch.setattr(dbconn, "connect", lambda *_a, **_k: Conn())
++    monkeypatch.setattr(L, "load_etf", lambda conn: {})                              # 시세를 못 읽음
++    monkeypatch.setattr(L, "load_x", lambda store, end: XL)
++    assert L.main() == 1
++    monkeypatch.setattr(L, "load_etf", lambda conn: cut(ETF, "2027-01-12"))
++    monkeypatch.setattr(L, "load_x", lambda store, end: None)                        # 가치 표를 못 읽음
++    assert L.main() == 1
++
++    def boom(store, end):
++        raise OSError("TEST01 비밀 원문")
++    monkeypatch.setattr(L, "load_x", boom)
++    assert L.main() == 1
++    out = capsys.readouterr().out
++    assert "OSError" in out and "TEST01" not in out
++
++
++def test_load_x_is_none_when_a_value_file_is_missing():
++    st = Store()
++    st.get_frame = lambda k: None
++    assert L.load_x(st, "2027-01-12") is None

@@ -1,9 +1,9 @@
 {
  "items": [
   {
-   "how": "888 8885 1번째",
+   "how": "888 8885 2번째",
    "card": 8885,
-   "round": 1,
+   "round": 2,
    "repo": "Quant-Auto-Trade",
    "base": "67c58c511583500408b5894d5757214194fb7a7a",
    "pre": "n8884",
