@@ -1,0 +1,49 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createQuota } from "../scripts/quota.mjs";
+
+const T = Date.UTC(2026, 0, 15, 12);
+const mk = (t, o = {}) => {
+  const file = o.file ?? join(mkdtempSync(join(tmpdir(), "q-")), "q.json");
+  return { file, q: createQuota({ file, now: () => t.v, perHour: 3, perRun: 10, bytesPerMonth: 100, ...o }) };
+};
+
+test("시간당 3번: true,true,true,false, 정확히 60분 뒤는 아직 최근", () => {
+  const t = { v: T };
+  const { q } = mk(t);
+  assert.deepEqual([q.take(), q.take(), q.take(), q.take()], [true, true, true, false]);
+  t.v = T + 3600000;
+  assert.equal(q.take(), false);
+  t.v = T + 3600001;
+  assert.equal(q.take(), true);
+});
+test("이번 실행 2번, 다시 만들면 새로 센다", () => {
+  const t = { v: T };
+  const a = mk(t, { perRun: 2 });
+  a.q.take();
+  a.q.take();
+  const b = mk(t, { perRun: 2, file: a.file });
+  assert.deepEqual([b.q.take(), b.q.take()], [true, false]);
+});
+test("받은 양이 한도에 닿으면 false, 다시 시작해도 이어지고, 다음 달 1일에 true", () => {
+  const t = { v: T };
+  const { q, file } = mk(t);
+  q.add(100);
+  assert.equal(q.take(), false);
+  assert.equal(mk(t, { file }).q.take(), false);
+  t.v = Date.UTC(2026, 1, 1);
+  assert.equal(q.take(), true);
+});
+test("파일이 없으면 처음으로 본다", () => {
+  assert.equal(mk({ v: T }).q.take(), true);
+});
+test("파일이 깨졌으면 false이고 파일 그대로", () => {
+  const { q, file } = mk({ v: T });
+  writeFileSync(file, '{"asks":[');
+  assert.equal(q.take(), false);
+  q.add(5);
+  assert.equal(readFileSync(file, "utf8"), '{"asks":[');
+});
