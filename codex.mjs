@@ -33,7 +33,7 @@ if (run.probe) {
 const items = (run.items ?? []).map((x, i) => ({ ...x, i, dir: path.join(T, `i${i}`) }));
 for (const x of items) { const r = spawnSync("bash", ["prep.sh", x.k, x.dir], { encoding: "utf8" }); say("준비", { k: x.k, code: r.status, out: (r.stdout + r.stderr).trim().slice(-200) }); x.bad = r.status !== 0; }
 const cards = Object.fromEntries(items.filter((x) => x.eng).map((x) => [x.k, JSON.parse(fs.readFileSync(`cards/${x.k}.json`, "utf8"))]));   // 카드 글
-for (const f of ["cases", "planted", "reads", "cards"]) fs.rmSync(f, { recursive: true, force: true });
+for (const f of ["cases", "planted", "reads", "cards", "made"]) fs.rmSync(f, { recursive: true, force: true });
 async function review(x) {
   if (x.bad) return;
   if (x.eng) return real(x);

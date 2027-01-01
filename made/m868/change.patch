@@ -1,0 +1,109 @@
+diff --git a/tests/workflow-ai-cost.test.mjs b/tests/workflow-ai-cost.test.mjs
+index 5becc62..2002490 100644
+--- a/tests/workflow-ai-cost.test.mjs
++++ b/tests/workflow-ai-cost.test.mjs
+@@ -18,7 +18,16 @@ const ENV = `        env:
+ `;
+ const CALLS = /claude-code-(?:base-)?action|@anthropic-ai\/claude-code|\bclaude\s+(?:-p|--print)\b/gi;
+ const USE = 'uses: jonghee1998/ai-orchestrator/engine@engine-live';
+-const gate = /^        id: gate\n        uses: jonghee1998\/ai-orchestrator\/engine@engine-live\n        with: \{ run: allow, model: (?:fable|opus) \}\n        env:\n          READ_TOKEN: \$\{\{ github\.token \}\}\n(?:          (ORCH_(?:PAUSED|FABLE|OPUS|SONNET)): \$\{\{ vars\.\1 \}\}\n){4}/m;
++const ASK = /^        id: (\S+)\n        uses: jonghee1998\/ai-orchestrator\/engine@engine-live\n        with: \{ run: allow, model: (?:fable|opus|sonnet) \}\n        env:\n((?:          \S+: .*\n?)+)/m;
++/** 묻는 단계(엔진 allow + 스위치 다섯 개)면 그 id, 아니면 null. 모델 스위치는 같은 이름의 vars 또는 'off'만, ORCH_PAUSED는 vars만. */
++const asking = (step) => {
++  const m = ASK.exec(step);
++  if (!m) return null;
++  const env = Object.fromEntries(m[2].trim().split('\n').map((l) => /^(\S+): (.*)$/.exec(l.trim()).slice(1, 3)));
++  const ok = env.READ_TOKEN === '${{ github.token }}' && env.ORCH_PAUSED === '${{ vars.ORCH_PAUSED }}'
++    && ['ORCH_FABLE', 'ORCH_OPUS', 'ORCH_SONNET'].every((k) => env[k] === `\${{ vars.${k} }}` || env[k] === "'off'");
++  return ok ? m[1] : null;
++};
+ const record = (role, cond) => `      - name: AI 사용량 기록 (${role})
+         if: always()${cond ? ` && ${cond}` : ''}
+         continue-on-error: true
+@@ -31,7 +40,14 @@ export function costProblems(yml) {
+   const text = plain(yml), out = [];
+   const mentions = text.match(CALLS)?.length ?? 0;
+   let seen = 0;
+-  const jobs = text.split(/^(?=  \S.*:\s*$)/m), first = jobs.some((j) => gate.test(j) && /^      args: \$\{\{ steps\.gate\.outputs\.args \}\}$/m.test(j));   // 앞 작업이 묻고 답을 넘겨도 된다
++  const jobs = text.split(/^(?=  \S.*:\s*$)/m);
++  // 앞 작업이 묻고 그 답을 outputs로 넘겨도 된다: 작업 이름 → { 출력 이름 → 묻는 단계의 args }
++  const passed = {};
++  for (const job of jobs) {
++    const name = /^  (\S+):\s*$/m.exec(job)?.[1], ids = job.split(/^(?=      - )/m).map(asking).filter(Boolean);
++    const block = /^    outputs:\n((?:      \S.*\n?)*)/m.exec(job)?.[1] ?? '';
++    for (const [, k, id] of block.matchAll(/^      (\S+): \$\{\{ steps\.(\S+)\.outputs\.args \}\}$/gm)) if (name && ids.includes(id)) (passed[name] ??= {})[k] = id;
++  }
+   for (const job of jobs) {
+     const parts = job.split(/^(?=      - )/m);
+     parts.forEach((step, i) => {
+@@ -44,8 +60,13 @@ export function costProblems(yml) {
+       const next = parts[i + 1] ?? '', role = /^      - name: AI 사용량 기록 \(([a-z-]+)\)$/m.exec(next)?.[1];
+       const cond = /^        if: (.*)$/m.exec(step)?.[1] ?? '';
+       if (!role || !next.startsWith(record(role, cond))) out.push('바로 다음의 사용량 기록 단계가 정해진 모양이 아님');
+-      const here = parts.slice(0, i).some((x) => gate.test(x)) && step.includes('${{ steps.gate.outputs.args }}') && cond.includes("steps.gate.outputs.run == 'true'");
+-      if (!here && !(first && step.includes('${{ needs.prepare.outputs.args }}'))) out.push('상황판 스위치를 먼저 묻지 않음');
++      const args = /^          claude_args:.*\n((?:            .*\n?)*)/m.exec(step)?.[1] ?? '';
++      const before = parts.slice(0, i).map(asking).filter(Boolean);
++      const refs = [...args.matchAll(/\b(steps|needs)\.(\S+?)\.outputs\.(\w+)/g)];
++      const good = refs.length > 0 && refs.every(([, kind, x, y]) => kind === 'steps'
++        ? y === 'args' && before.includes(x) && cond.includes(`steps.${x}.outputs.run == 'true'`)
++        : passed[x]?.[y] !== undefined);
++      if (!good) out.push('상황판 스위치를 먼저 묻지 않음');
+     });
+   }
+   if (seen !== mentions) out.push(`정해진 모양이 아닌 Claude 단계 ${mentions - seen}개`);
+@@ -80,5 +101,54 @@ test('빠뜨린 모양을 실제로 잡는다', () => {
+   for (const call of ['- run: npx -y @anthropic-ai/claude-code -p hi', '- run: claude -p hi', '- uses: Anthropics/Claude-Code-Action@v1', '- run: claude --print hi']) {
+     assert.deepEqual(costProblems(`${ok}\n  more:\n    steps:\n      ${call}\n`), ['정해진 모양이 아닌 Claude 단계 1개'], call);
+   }
++  bad(/        if: steps\.gate\.outputs\.run == 'true'\n        continue-on-error/, '        continue-on-error', /스위치/);   // 같은 작업에서 묻는데 if가 없음
+   assert.deepEqual(costProblems('jobs:\n  a:\n    steps:\n      # - uses: anthropics/claude-code-action@v1\n      - run: echo\n'), []);
+ });
++
++// 한 워크플로에서 모델을 둘로 나눠 쓰는 모양(가짜 워크플로 글). why는 sonnet으로 따로 묻는다.
++const two = (why = {}) => {
++  const ask = (id, model, opus, paused = 'ORCH_PAUSED: ${{ vars.ORCH_PAUSED }}') => `      - name: 묻기 ${id}
++        id: ${id}
++        uses: jonghee1998/ai-orchestrator/engine@engine-live
++        with: { run: allow, model: ${model} }
++        env:
++          READ_TOKEN: \${{ github.token }}
++          ${paused}
++          ORCH_FABLE: \${{ vars.ORCH_FABLE }}
++          ORCH_OPUS: ${opus}
++          ORCH_SONNET: \${{ vars.ORCH_SONNET }}
++`;
++  return `jobs:
++  prepare:
++    outputs:
++      args: \${{ steps.gate.outputs.args }}
++${why.out ?? '      args_why: ${{ steps.why.outputs.args }}\n'}    steps:
++${ask('gate', 'opus', '${{ vars.ORCH_OPUS }}')}${why.step ?? ask('why', 'sonnet', "'off'")}  write:
++    needs: prepare
++    steps:
++      - uses: anthropics/claude-code-action@v1
++${ENV}          claude_args: >-
++            --max-turns 9
++            \${{ startsWith(matrix.part, 'why-') && needs.prepare.outputs.${why.use ?? 'args_why'} || needs.prepare.outputs.args }}
++            --tools "Read,Agent"
++            --allowedTools "Read"
++${record('brief-write', '')}`;
++};
++
++test('모델을 둘로 나눠 묻는 워크플로도 받아들인다', () => {
++  assert.deepEqual(costProblems(two()), []);
++});
++
++test('두 모델 모양에서 빠뜨린 것을 잡는다', () => {
++  const why = two().split('      - name: 묻기 why\n')[1].split('  write:')[0].replace(/^/, '      - name: 묻기 why\n');
++  const cases = {
++    'ORCH_PAUSED 줄 없음': { step: why.replace(/ +ORCH_PAUSED.*\n/, '') },
++    'ORCH_PAUSED off': { step: why.replace('${{ vars.ORCH_PAUSED }}', "'off'") },
++    '다른 이름의 스위치': { step: why.replace('${{ vars.ORCH_SONNET }}', '${{ vars.ORCH_FABLE }}') },
++    '엔진이 아님': { step: why.replace('engine@engine-live', 'engine@main') },
++    'args_why가 묻지 않는 단계': { out: '      args_why: ${{ steps.other.outputs.args }}\n' },
++    'outputs에 없음': { out: '' },
++    '다른 이름을 씀': { use: 'args_x' },
++  };
++  for (const [name, c] of Object.entries(cases)) assert.match(costProblems(two(c)).join(), /스위치/, name);
++});

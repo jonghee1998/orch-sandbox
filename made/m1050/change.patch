@@ -1,0 +1,229 @@
+diff --git a/docs/NEW_PROJECT.md b/docs/NEW_PROJECT.md
+index a26ce45..d238dfb 100644
+--- a/docs/NEW_PROJECT.md
++++ b/docs/NEW_PROJECT.md
+@@ -4,7 +4,7 @@
+ 
+ 공통 운영 방법은 [ORCH_MANUAL.md](ORCH_MANUAL.md)에 있고, 이 문서는 새 저장소를 오케스트레이터에 올리는 순서만 적습니다. 참고 예시: [jonghee1998/Personal-dashboard](https://github.com/jonghee1998/Personal-dashboard). 기존 프로젝트도 같은 기준으로 `node scripts/check-projects.mjs`가 점검합니다([ORCH_MANUAL 0장](ORCH_MANUAL.md#0-새-pm-세션-시작-필수-조회)).
+ 
+-**모든 프로젝트 공통 표준(필수)**: 같은 저장소 구조(엔진·워크플로·문서 위치), 개발 룰북(`CLAUDE.md`·`AGENTS.md`), AI 팀 연결(엔진 + 스위치 관문 `scripts/orch/gate.mjs`), 디자인 방법론(Impeccable + `PRODUCT.md`·`DESIGN.md`), 로드맵(`docs/roadmap.json`)·아키텍처(`docs/architecture.json`) 양식, 환경변수 명세('이 저장소 설정' 표), 구조 변경 정합성 규칙(`docs/impact-map.json`, [ORCH_MANUAL 11장](ORCH_MANUAL.md#11-구조정책-변경은-하나의-작업)).
++**모든 프로젝트 공통 표준(필수)**: 같은 저장소 구조(엔진·워크플로·문서 위치), 개발 룰북(`CLAUDE.md`·`AGENTS.md`), AI 팀 연결(엔진 + 스위치 관문 `scripts/orch/gate.mjs`), 디자인 방법론(Impeccable + `PRODUCT.md`·`DESIGN.md`), 로드맵(`docs/roadmap.json`)·구조 그림(`docs/figure.json`), 환경변수 명세('이 저장소 설정' 표), 구조 변경 정합성 규칙(`docs/impact-map.json`, [ORCH_MANUAL 11장](ORCH_MANUAL.md#11-구조정책-변경은-하나의-작업)).
+ 
+ | 단계 | 누가 | 끝난 기준 |
+ | --- | --- | --- |
+@@ -65,7 +65,7 @@
+    - 디자인(화면이 있는 프로젝트): `.claude/skills/impeccable`을 허브와 같은 내용으로 두고(sync-engine이 복사, check-projects가 대조), `PRODUCT.md`·`DESIGN.md`는 첫 화면 계획의 첫 스텝에서 Impeccable 형식으로 씁니다.
+    - 보안 헤더(Next 앱, 2.41.0): `next.config`의 `headers()`에 허브 `next.config.mjs`의 `securityHeaders` 네 가지를 그대로 넣습니다. 빠지면 매일 점검 S3가 알립니다.
+    - `docs/ORCH_MANUAL.md`: 허브 매뉴얼 링크 + 이 저장소만의 차이 + **'## 이 저장소 설정'** 표(형식은 허브 매뉴얼 8장 표, 고유 Secrets·Variables·외부 서비스 환경변수의 이름·위치·쓰는 곳 — 값은 쓰지 않음, 확인 안 된 설정은 '미확인').
+-   - `docs/impact-map.json`: 구조 변경 ↔ 문서 규칙(`rules`), 설정표 위치(`envDoc`), 앱 코드 폴더(`codeDirs`), 모듈 폴더 `structureRoots`(예 `["app/*/", "lib/*/"]` — 이 폴더가 새로 생기면 `docs/architecture.json` '코드 지도'에 경로가 있어야 반영됨, 엔진 2.33.0, 없으면 `check-projects` D4 WARN), 프로젝트 예외.
++   - `docs/impact-map.json`: 구조 변경 ↔ 문서 규칙(`rules`), 설정표 위치(`envDoc`), 앱 코드 폴더(`codeDirs`), 모듈 폴더 `structureRoots`(예 `["app/*/", "lib/*/"]` — 옛 구조 글용이라 새 구조 그림에서는 안 씀 — 새 규칙의 설명이 빠졌는지는 엔진의 `explain.mjs`가 봄), 프로젝트 예외.
+    - `docs/PM_HANDOFF.md`: 절 '## 현재 상태'·'## 결정한 것'·'## 장애·원인'·'## 다음 할 일'.
+ 4. **Secrets** — `BOT_PAT`은 모든 저장소에 같은 토큰(All repositories·No expiration)을 넣는 것을 권장합니다(2026-12-11). 넣은 뒤 첫 순찰(G4)이 쓰기 권한을 확인하고, 빠졌으면 `orch:token` Issue를 엽니다. `CLAUDE_CODE_OAUTH_TOKEN`·`CODEX_AUTH_KEY`가 빠졌으면 순찰 G5가 넣을 곳 링크와 함께 `orch:setup` Issue를 엽니다(2.23.7). 설정 위치와 권한은 [ORCH_MANUAL 8장 '처음 한 번 설정'](ORCH_MANUAL.md#8-처음-한-번-설정-저장소마다) 표를 따릅니다: `CLAUDE_CODE_OAUTH_TOKEN`, `BOT_PAT`, `CODEX_AUTH_KEY`(Codex 검수·사용량). `CODEX_AUTH_KEY`를 넣은 뒤 그 저장소 Actions → `codex-login` → Run workflow를 한 번 돌리고 실행 요약의 주소에 코드를 넣어 승인합니다(폰으로 됨, 순서는 [사용량](ORCH_MANUAL.md#사용량은-어떻게-재나요) 절). 이 로그인은 저장소마다 따로라, 안 하면 그 저장소는 Codex 없이 Opus가 검수합니다.
+ 5. **외부 PR 승인 설정** — Settings → Actions → General에서 외부 기여자 PR의 워크플로는 승인 후에만 실행되게 둡니다(공개 저장소 필수).
+@@ -100,58 +100,7 @@
+ - **누가**: PM이 쓰고, 사용자가 상황판 구조 탭에서 확인.
+ - **끝난 기준**: 사용자가 구조 탭의 이 프로젝트 카드를 보고 확인함. **확인 전에는 작업 계획을 승인 요청하지 않습니다.**
+ 
+-`docs/architecture.json`을 씁니다. 구조 탭이 contents API로 읽어 프로젝트 카드(머리 = `purpose`, 펼치면 섹션)로 보여 줍니다. 섹션 `01`은 **목표 구조**이고, 오케스트레이터 팀(PM·구현·검수·CI)이 어디서 일하는지(예: GitHub Actions에서 구현·검수, 반영은 `main`)를 포함합니다.
+-
+-### 형식 요약
+-
+-```text
+-{ "version": 1,
+-  "purpose": 프로젝트 목적 한 줄,
+-  "sections": [ { "no": "01", "kicker": 분류, "title": 제목, "blocks": [블록…] } ] }
+-
+-블록:
+-  { "type": "text",  "lines": [문장…] }
+-  { "type": "table", "head": [열…], "rows": [[칸…]…] }
+-  { "type": "diagram", "width": 300, "height": 정수, "label": 그림 설명,
+-    "boxes":  [{ "x", "y", "w", "h", "lines": [1~3줄], "tone": "plain" | "accent" | "deep" }],
+-    "arrows": [{ "points": [[x, y], [x, y]…] }],
+-    "caption": 범례 한 줄 }
+-```
+-
+-| 제한 | 값 (넘으면) |
+-| --- | --- |
+-| 파일 크기 | 65,536바이트 초과 → 형식 오류 |
+-| 글자 수 | 목적 60·분류 12·제목 40·문장 120·표 칸 40·그림 설명 120·범례 80자 (자름), 상자 줄 18자 (말줄임표) |
+-| 개수 | 섹션 12·섹션당 블록 6·text 8줄·table 열 4×행 20·상자 24·화살표 30·화살표당 점 2~6 (넘는 것은 버림) |
+-| 좌표 | 유한한 숫자, `x ≥ 0`·`y ≥ 0`, `w`·`h` 양수, `x+w ≤ 300`, `y+h ≤ height`, `height`는 40~1200 정수, 점도 그림 안 → 아니면 그 상자·화살표만 버림 |
+-| 렌더 | 모든 문자열은 텍스트로만 표시 (HTML 해석 안 함) |
+-
+-섹션 번호는 두 자리 오름차순으로 `01`(목표 구조)부터 시작합니다. **외부에서 데이터를 받는 프로젝트**(수집기·예약 수집·동기화가 있는 경우)는 맨 위에 `00` '수집 일정' 섹션을 둡니다. 형식은 표 `데이터 | 수집 | 반영`(데이터 종류마다 한 줄)만 둡니다. 시각은 화면의 '지연' 판정 코드와 같은 값을 쓰고 테스트로 대조합니다(예: Personal-dashboard `SYNC_SCHEDULE`). `check-projects.mjs`는 첫 섹션이 `00` 또는 `01`인지 확인합니다.
+-
+-짧은 가짜 예시:
+-
+-```json
+-{
+-  "version": 1,
+-  "purpose": "예시 앱: 할 일을 모아 보여 주는 화면",
+-  "sections": [
+-    {
+-      "no": "01", "kicker": "목표 구조", "title": "폰에서 보고 AI 팀이 만든다",
+-      "blocks": [
+-        { "type": "text", "lines": ["사용자는 폰으로 화면을 본다.", "AI 팀은 GitHub Actions에서 구현·검수하고 main에 반영한다."] },
+-        { "type": "diagram", "width": 300, "height": 80, "label": "요청에서 반영까지",
+-          "boxes": [
+-            { "x": 10, "y": 20, "w": 120, "h": 40, "lines": ["사용자", "요청·승인"], "tone": "plain" },
+-            { "x": 170, "y": 20, "w": 120, "h": 40, "lines": ["AI 팀", "Actions"], "tone": "accent" }
+-          ],
+-          "arrows": [{ "points": [[130, 40], [170, 40]] }],
+-          "caption": "화살표 = 요청 방향" },
+-        { "type": "table", "head": ["구성", "위치"], "rows": [["화면", "예시 호스팅"], ["엔진", "GitHub Actions"]] }
+-      ]
+-    }
+-  ]
+-}
+-```
++글과 규칙 설명은 `docs/figure-source.json`에 쓰고, `node "$ORCH/explain.mjs"`(엔진)가 코드의 숫자를 끼워 `docs/figure.json`을 만듭니다. 구조 탭은 `docs/figure.json`만 읽습니다(`v`는 2). 코드에 한도 숫자·예약·저장하는 표·화면이 생겼는데 설명이 없으면 explain.mjs가 모든 작업에서 알립니다. `check-projects.mjs`는 `docs/figure.json`이 있고 JSON이며 `v`가 2인지만 확인합니다.
+ 
+ ## 4. 작업 시작
+ 
+diff --git a/docs/ORCH_MANUAL.md b/docs/ORCH_MANUAL.md
+index 528a3dd..221bc77 100644
+--- a/docs/ORCH_MANUAL.md
++++ b/docs/ORCH_MANUAL.md
+@@ -13,7 +13,7 @@
+ 1. **등록부**: 허브의 [`docs/projects.json`](projects.json) — 관리 프로젝트 목록(상황판도 이 목록을 읽음 — `ORCH_REPOS`에 없어도 다음 배포부터 보임), 역할, 필수 검사, 연결 판정 기록.
+ 2. **점검**: 허브와 각 프로젝트를 받아(`git clone --depth 1`) `node scripts/check-projects.mjs owner/repo=경로 …`. 엔진 버전 차이·문서 누락·스위치 미준수·연결 판정 누락·안 쓰는 환경변수(S2, 지울 후보)가 ❌/⚠️로 나옵니다. ❌는 그 세션의 첫 일입니다. C1(연결 판정 기록)의 ❌/⚠️는 [NEW_PROJECT 1장 연결 판정](NEW_PROJECT.md#연결-판정-등록만으로는-완료가-아님) 2·3번을 끝내 기록하는 일입니다.
+ 3. **인수인계**: 허브와 각 프로젝트의 `docs/PM_HANDOFF.md` — 현재 상태·결정한 것·**장애·원인**·다음 할 일.
+-4. **구조·진행**: 각 프로젝트의 `docs/architecture.json`(목표 구조), `docs/roadmap.json`(인프라·진행 단계), `docs/impact-map.json`(구조 변경 ↔ 문서 규칙), `docs/ORCH_MANUAL.md`의 '이 저장소 설정' 표(환경변수 명세).
++4. **구조·진행**: 각 프로젝트의 `docs/figure.json`(구조 그림), `docs/roadmap.json`(인프라·진행 단계), `docs/impact-map.json`(구조 변경 ↔ 문서 규칙), `docs/ORCH_MANUAL.md`의 '이 저장소 설정' 표(환경변수 명세).
+ 5. **열린 일**: 저장소마다 Issue 라벨 `orch:human`(사람 할 일 — 이미 끝난 항목이 남아 있으면 확인 후 체크), `orch:blocked`(중단 — 마지막 로그 댓글이 원인), `orch:run`(진행 중), `orch:wait`(선행 계획 대기 — `after`), 제목 `[plan]` 열린 Issue(감사·승인 대기, `orch:human`이 붙어 있으면 사람이 멈춰 둔 계획), `orch:ask`(부탁 — 엔진이 계획을 쓰는 중이거나 쉬는 중, 상태는 그 Issue 댓글), `orch:found`(자동 모드가 찾은 일 — 사용자가 고르기 전에는 시작하지 않음).
+ 6. 위에서 알게 된 것과 인수인계가 다르면 인수인계를 먼저 고칩니다(사실 = 코드·Issue, 문서는 그 요약).
+ 
+diff --git a/scripts/check-projects.mjs b/scripts/check-projects.mjs
+index 8807aa1..ef44a1f 100644
+--- a/scripts/check-projects.mjs
++++ b/scripts/check-projects.mjs
+@@ -9,7 +9,7 @@ import path from "node:path";
+ import crypto from "node:crypto";
+ import { fileURLToPath, pathToFileURL } from "node:url";
+ import { projectCaller, calleesOf, usesPrTarget, OLD_ENGINE_RE } from "./engine-callers.mjs";
+-import { globRe, structureRootsOf, modulesOf, mentionsPath, envViolations } from "./orch/doc-sync.mjs";
++import { globRe, envViolations } from "./orch/doc-sync.mjs";
+ import { engineVersion } from "./orch/changes.mjs";
+ import { countApi, API } from "./orch/github.mjs";
+ import { runInterpolations } from "./orch/workflow-lint.mjs";
+@@ -239,7 +239,7 @@ export function checkProject(proj, dir, registry, hubRoot = HUB_ROOT) {
+ 
+   // D1 필수 문서
+   const docs = ["CLAUDE.md", "AGENTS.md", "docs/ORCH_MANUAL.md", "docs/PM_HANDOFF.md", "docs/roadmap.json", "docs/impact-map.json"];
+-  if (!isHub) docs.push("docs/architecture.json");
++  if (!isHub) docs.push("docs/figure.json");
+   const dMiss = docs.filter((f) => !exists(path.join(dir, f)));
+   add("D1 문서", dMiss.length ? "FAIL" : "OK", dMiss.length ? `없음: ${dMiss.join(", ")}` : `${docs.length}개 있음`);
+ 
+@@ -269,9 +269,9 @@ export function checkProject(proj, dir, registry, hubRoot = HUB_ROOT) {
+   else if (!isHub && !Array.isArray(rm.v.phases)) d3.push("roadmap.json에 phases 없음");
+   if (rm.ok && rm.v.auto !== undefined && !["on", "hold"].includes(rm.v.auto)) d3.push('roadmap.json의 auto는 "on"·"hold"만(그 밖의 값이면 자동 모드가 로드맵 일을 시작하지 않음)');
+   if (!isHub) {
+-    const ar = readJson(path.join(dir, "docs/architecture.json"));
+-    if (!ar.ok) d3.push(`architecture.json ${ar.err}`);
+-    else if (ar.v.version !== 1 || typeof ar.v.purpose !== "string" || !Array.isArray(ar.v.sections) || !ar.v.sections.length || !ar.v.sections.every((s, i, a) => /^\d{2}$/.test(s?.no ?? "") && (i === 0 || s.no > a[i - 1].no)) || !["00", "01"].includes(ar.v.sections[0].no)) d3.push("architecture.json 형식(version 1·purpose·섹션 번호 00 또는 01부터 오름차순) 아님");
++    const fg = readJson(path.join(dir, "docs/figure.json"));
++    if (!fg.ok) { if (fg.err !== "없음") d3.push("figure.json 형식(JSON이 아님) 오류"); }
++    else if (fg.v?.v !== 2) d3.push("figure.json 형식(v가 2가 아님) 오류");
+   }
+   add("D3 로드맵·구조", d3.length ? "FAIL" : "OK", d3.length ? d3.join(", ") : "형식 맞음");
+ 
+@@ -282,20 +282,6 @@ export function checkProject(proj, dir, registry, hubRoot = HUB_ROOT) {
+     add("D5 규칙 경로", dead.length ? "WARN" : "OK", dead.length ? `docs/impact-map.json — ${dead.join(" / ")}` : "규칙·화면·데이터 경로가 모두 실제 파일에 걸림");
+   }
+ 
+-  // D4 구조 지도 (2.33.0): impact-map structureRoots의 모듈 폴더가 모두 architecture.json에 경로로 있는가.
+-  // 새 모듈은 doc-sync가 반영 때 막고, 여기서는 원래부터 빠진 것과 규칙이 없는 프로젝트를 알린다.
+-  if (!isHub) {
+-    const im = readJson(path.join(dir, "docs/impact-map.json"));
+-    const roots = im.ok ? structureRootsOf(im.v) : [];
+-    if (!roots.length) add("D4 구조 지도", "WARN", "docs/impact-map.json에 structureRoots(모듈 폴더 glob, 예 \"app/*/\") 없음 — 새 모듈이 구조 문서에 들어갔는지 확인하지 못함(NEW_PROJECT.md 1장 3번)");
+-    else {
+-      const arch = exists(path.join(dir, "docs/architecture.json")) ? read(path.join(dir, "docs/architecture.json")) : "";
+-      const mods = modulesOf(trackedFiles(dir), roots);
+-      const miss = mods.filter((m) => !mentionsPath(arch, m));
+-      add("D4 구조 지도", miss.length ? "WARN" : "OK", miss.length ? `docs/architecture.json에 없는 모듈 ${miss.length}개: ${miss.slice(0, 10).join(", ")}${miss.length > 10 ? " …" : ""} — '코드 지도' 표에 경로와 하는 일 추가` : `모듈 ${mods.length}개 모두 구조 문서에 있음`);
+-    }
+-  }
+-
+   // U1 디자인 방법론 (화면이 있는 프로젝트)
+   if (proj.ui) {
+     const skill = registry.engine.designSkill;
+diff --git a/scripts/check-projects.test.mjs b/scripts/check-projects.test.mjs
+index ac58499..48eb434 100644
+--- a/scripts/check-projects.test.mjs
++++ b/scripts/check-projects.test.mjs
+@@ -37,7 +37,7 @@ function makeProject() {
+   fs.writeFileSync(path.join(d, "docs/ORCH_MANUAL.md"), `https://github.com/${reg.hub}/blob/main/docs/ORCH_MANUAL.md\n## 이 저장소 설정\n`);
+   fs.writeFileSync(path.join(d, "docs/PM_HANDOFF.md"), "## 현재 상태\n## 결정한 것\n## 장애·원인\n## 다음 할 일\n");
+   fs.writeFileSync(path.join(d, "docs/roadmap.json"), JSON.stringify({ setup: [], phases: [] }));
+-  fs.writeFileSync(path.join(d, "docs/architecture.json"), JSON.stringify({ version: 1, purpose: "p", sections: [{ no: "01", blocks: [{ type: "table", head: ["경로", "하는 일"], rows: [["src/core", "핵심"]] }] }] }));
++  fs.writeFileSync(path.join(d, "docs/figure.json"), JSON.stringify({ v: 2, title: "p" }));
+   fs.writeFileSync(path.join(d, "docs/impact-map.json"), JSON.stringify({ envDoc: "docs/ORCH_MANUAL.md", rules: [], structureRoots: ["src/*/"] }));
+   fs.mkdirSync(path.join(d, "src/core"), { recursive: true });
+   fs.writeFileSync(path.join(d, "src/core/a.mjs"), "export {};\n");
+@@ -80,26 +80,6 @@ test("2.231.0 [경로·없음·빈 값] D5 규칙 경로: 옮기거나 이름을
+   assert.equal(byId(checkProject(PROJ, d, reg))["D5 규칙 경로"].level, "WARN");
+ });
+ 
+-test("D4 구조 지도 (2.33.0): 구조 문서에 없는 모듈·structureRoots 없음은 WARN", () => {
+-  const d = makeProject();
+-  fs.mkdirSync(path.join(d, "src/tax"), { recursive: true });
+-  fs.writeFileSync(path.join(d, "src/tax/t.mjs"), "export {};\n");
+-  let r = byId(checkProject(PROJ, d, reg));
+-  assert.equal(r["D4 구조 지도"].level, "WARN");
+-  assert.match(r["D4 구조 지도"].text, /없는 모듈 1개: src\/tax/);
+-  // 비슷한 이름(src/taxes)만 있으면 여전히 빠진 것으로 본다(경로 경계)
+-  const archPath = path.join(d, "docs/architecture.json");
+-  const archOrig = fs.existsSync(archPath) ? fs.readFileSync(archPath, "utf8") : "";
+-  fs.writeFileSync(archPath, archOrig + "\n" + JSON.stringify({ rows: [["src/taxes", "세금들"]] }));
+-  r = byId(checkProject(PROJ, d, reg));
+-  assert.match(r["D4 구조 지도"].text, /없는 모듈 1개: src\/tax/);
+-  fs.writeFileSync(archPath, archOrig);
+-  fs.writeFileSync(path.join(d, "docs/impact-map.json"), JSON.stringify({ envDoc: "docs/ORCH_MANUAL.md", rules: [] }));
+-  r = byId(checkProject(PROJ, d, reg));
+-  assert.equal(r["D4 구조 지도"].level, "WARN");
+-  assert.match(r["D4 구조 지도"].text, /structureRoots/);
+-});
+-
+ test("U3 화면 테스트 (2.46.0): 화면 프로젝트는 화면 테스트가 모든 화면을 여는지 본다", () => {
+   const d = makeProject();
+   const UI = { ...PROJ, ui: true };
+@@ -181,7 +161,7 @@ test("2.209.0 엔진 밖에서 Claude 액션을 쓰는 파일에 토큰 절약 
+ 
+ test("문서·형식·CI·연결 판정 누락을 잡음", () => {
+   const d = makeProject();
+-  fs.rmSync(path.join(d, "docs/architecture.json"));
++  fs.rmSync(path.join(d, "docs/figure.json"));
+   fs.writeFileSync(path.join(d, "docs/PM_HANDOFF.md"), "## 현재 상태\n");
+   fs.writeFileSync(path.join(d, ".github/workflows/ci.yml"), "name: build\non:\n  push:\njobs:\n  test:\n");
+   const r = byId(checkProject({ ...PROJ, connection: { run: null, control: null } }, d, reg));
+@@ -209,15 +189,19 @@ test("C1 FAIL·WARN 문구는 다음 할 일(연결 판정 2·3 기록)을 안
+   assert.match(ok.text, /실행 #1 · 제어 2026-12-01/);
+ });
+ 
+-test("구조 섹션은 00(예: 수집 일정) 또는 01부터, 두 자리 오름차순", () => {
+-  const d = makeProject();
+-  const put = (nos) => fs.writeFileSync(path.join(d, "docs/architecture.json"), JSON.stringify({ version: 1, purpose: "p", sections: nos.map((no) => ({ no })) }));
+-  put(["00", "01", "02"]);
+-  assert.equal(byId(checkProject(PROJ, d, reg))["D3 로드맵·구조"].level, "OK");
+-  put(["02", "01"]);
+-  assert.equal(byId(checkProject(PROJ, d, reg))["D3 로드맵·구조"].level, "FAIL");
+-  put(["1"]);
+-  assert.equal(byId(checkProject(PROJ, d, reg))["D3 로드맵·구조"].level, "FAIL");
++test("figure.json 형식: v가 2인 JSON만 통과, 없으면 D1, 깨졌거나 v가 다르면 D3", () => {
++  const d = makeProject(), f = path.join(d, "docs/figure.json"), r = () => byId(checkProject(PROJ, d, reg));
++  assert.equal(r()["D1 문서"].level, "OK");
++  assert.equal(r()["D3 로드맵·구조"].level, "OK");
++  for (const bad of ["{깨짐", JSON.stringify({ v: 1 }), "null"]) {
++    fs.writeFileSync(f, bad);
++    assert.equal(r()["D3 로드맵·구조"].level, "FAIL", bad);
++    assert.match(r()["D3 로드맵·구조"].text, /figure\.json 형식/);
++  }
++  fs.rmSync(f);
++  assert.equal(r()["D1 문서"].level, "FAIL");
++  assert.match(r()["D1 문서"].text, /docs\/figure\.json/);
++  assert.equal(r()["D4 구조 지도"], undefined);
+ });
+ 
+ test("화면 프로젝트: 디자인 스킬이 허브와 다르면 FAIL, 같고 기준 문서가 없으면 WARN", () => {

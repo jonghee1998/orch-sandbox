@@ -1,0 +1,100 @@
+diff --git a/docs/DATA_SOURCES.md b/docs/DATA_SOURCES.md
+index cb03845..e506405 100644
+--- a/docs/DATA_SOURCES.md
++++ b/docs/DATA_SOURCES.md
+@@ -7,7 +7,7 @@
+ | Secret 이름 | 소스 | 받는 데이터 | 무료 한도 |
+ |---|---|---|---|
+ | `DATABASE_URL` | Neon Postgres | 저장소(없으면 건수만 확인) | 무료 플랜 |
+-| `TIINGO_TOKEN` | Tiingo | 미국 ETF 일봉·수정주가, 긴 과거용 펀드(VFINX·VWIGX·VEIEX·FRESX·VFITX·VUSTX — 실험실 관문) | 시간당 50, 하루 1,000, 한 달 500종목·1GB(2026-12-31 가격 페이지). 500종목 나눔: 매일 수집·화면·lab-data etf-px 180 / 딥러닝 백필 300(`MONTH_SYMBOLS`) / 여유 20. 시간당 50번은 매일 수집이 먼저 쓰고 백필은 그날 수집이 끝난 뒤에만 쓴다(최근 60분 40번 `HOUR_REQUESTS`, 한 달 700MB `MONTH_BYTES`) |
++| `TIINGO_TOKEN` | Tiingo | 미국 ETF 일봉·수정주가, 긴 과거용 펀드(VFINX·VWIGX·VEIEX·FRESX·VFITX·VUSTX — 실험실 관문) | 시간당 50, 하루 1,000, 한 달 500종목·1GB(2026-12-31 가격 페이지). 500종목 나눔: 매일 수집·화면·lab-data etf-px 181 / 딥러닝 백필 300(`MONTH_SYMBOLS`) / 여유 19. 시간당 50번은 매일 수집이 먼저 쓰고 백필은 그날 수집이 끝난 뒤에만 쓴다(최근 60분 40번 `HOUR_REQUESTS`, 한 달 700MB `MONTH_BYTES`) |
+ | `FRED_API_KEY` | FRED | VIX, 원/달러, 금리, 물가, 실업률(발표일 포함) · 14차(설계 #314): OECD 월 3개월 금리 `IR3TIB01{CC}M156N`·CPI(17개국 — FRED가 이름을 바꿔 `{ISO3}CPALTT01IXNBM` → `CPALTT01{CC}M661S` 순으로 처음 있는 것을 `CPI_{CC}`로)과 일 환율 `DEX*`(독일·프랑스 등 옛 통화 DEX는 FRED에 없음) — 20차(설계 #380): 월 상품 수출 금액 `EXP_{CC}`(17개국 — `XTEXVA01{CC}M667N` 달러 원계열 → `M664N` 자국 통화 → `M667S`·`M664S` 계절 조정 순으로 처음 있는 것) — `lab-data` `oecd`(`quant/ingest/oecd.py`), R2 `macro/`(SHA-256), 발표 늦춤은 쓰는 쪽에서 | 넉넉함 |
+ | `DATA_GO_KR_KEY` | 공공데이터포털(금융위원회 주식·증권상품 시세) | 한국 주식·ETF 일봉 전 종목(T+1 13시) | 개발 하루 10,000 |
+ | (키 없음) | 유럽중앙은행(ECB) 기준환율 XML(`quant/ingest/sources.py` `ecb_usdkrw`, 최근 90일 또는 1999년부터 전체 파일) — 원/달러 = KRW ÷ USD(둘 다 1유로당 값, 소수 둘째 자리 반올림), 평일 하루 한 번(유럽 낮 14시쯤 시세, 한국 자정 무렵 발표). 주말과 유럽 결제망 휴일(1/1·성금요일·부활절 월요일·5/1·12/25·12/26)은 값이 없다 | 시장 화면 원/달러의 큰 숫자·1년 차트·통계(`macro_series` `ECB_USDKRW`, source `ecb`, 다음 날 반영). **화면 전용**이며 백테스트·실험실·예측·한국 종목 코드는 계속 `DEXKOUS`를 쓴다. 무료이되 출처를 밝히고 계산해 바꾼 값이면 그렇게 적는다(화면 출처 줄은 quote.source가 `ecb`일 때 'ECB 기준환율로 계산'). 첫 백필: 수집 워크플로를 `days=4000`, `sources=ecb`로 한 번 실행한다 — 그 전에 PM이 `app/indicator/[id]/page.tsx`가 quote.source를 읽는지(#793 반영) 확인한다. 새 소스가 처음 완료되는 날부터 14일 동안은 1단계 '2주 연속' 표시가 미달로 보이는 것이 정상이다 | 제한 안내 없음(수집 실행마다 1회 요청, 예약 수집은 하루 두 번) |
+@@ -80,7 +80,7 @@ KRX 지수·ETF 매일 받기(`quant.kr.krx_index`, `run_all`): 달력이 거래
+ 
+ 상세 표 점검 실행: `python -m quant.ingest.detail_check --days 7`(출력은 건수·날짜·항목 이름·예외 종류 이름뿐, --days(1~89)는 최근 행 수 구간에만 적용, 종료 코드 정상 0·점검 1·DB 연결 실패 1·인자 오류 2·DATABASE_URL 없음 0).
+ 
+-**종목별 시세 점검**: `quant/ingest/coverage_check.py`(읽기만)가 매일 수집 대상 종목마다 `prices_daily`의 마지막 날짜를 건수·날짜로만 본다. 대상은 미국 `US_ETFS`·`US_STOCKS`(중복 제거, `quant/ingest/universe.py`)와 한국 `KR_INDEXES`(`quant/ingest/sources.py`)이고, `US_HISTORY`는 긴 백필(days ≥ 365) 때만 받으므로 뺀다. 종목별 마지막 날짜는 유효일 — 그 시장 현지 오늘 이하·주말 아님·확인된 휴장일(달력 지원 연도 안에서 `is_us_session`/`is_kr_session`이 거짓인 평일) 아님 — 중 마지막 날이며 날짜 개수 제한 없이 본다(휴장일은 SQL 안에서 먼저 빼므로 휴장일 행이 몇 개 쌓여도 그 앞 유효일이 잘리지 않고, 같은 규칙 함수 `prices_check.last_trading_day`를 한 번 더 적용한다. 달력 밖 평일은 확인할 수 없어 유효일로 본다). 기준일은 대상들의 마지막 날짜 중 가장 최근 날이다. 유효 마지막 날짜가 없는 대상은 '없음', 기준일보다 평일 3일 넘게 뒤처진 대상은 '뒤처짐'(마지막 날짜·평일 수)으로 **점검**이다. 대상 전부 행이 없으면(또는 유효 평일 행이 없으면) 대상 전부를 '없음'으로 센다 — 대상 밖 종목 행은 기준일에도 출력에도 쓰지 않는다. 대상이 비면 문제 0(참고 '대상 없음'). 각 목록은 10개까지 쓰고 나머지는 '외 m개'다. 휴장일·미래·주말 행 자체의 개수와 값 규칙은 위 시세 점검(prices_check) 몫이라 여기서 세지 않는다. 출력 제한: SQL은 종목 코드와 `to_char(max(date), 'YYYY-MM-DD')` 텍스트만 고르며(가격·거래량·이름·source 없음), 출력에 나오는 코드는 저장소 상수의 공개 시장 코드(대상)뿐이다. 예외는 종류 이름만 쓴다. 매일 워크플로에는 아직 연결하지 않았다.
++**종목별 시세 점검**: `quant/ingest/coverage_check.py`(읽기만)가 매일 수집 대상 종목마다 `prices_daily`의 마지막 날짜를 건수·날짜로만 본다. 대상은 미국 `US_ETFS`·`US_STOCKS`·`LEDGER_ONLY`(중복 제거, `quant/ingest/universe.py`)와 한국 `KR_INDEXES`(`quant/ingest/sources.py`)이고, `US_HISTORY`는 긴 백필(days ≥ 365) 때만 받으므로 뺀다. 종목별 마지막 날짜는 유효일 — 그 시장 현지 오늘 이하·주말 아님·확인된 휴장일(달력 지원 연도 안에서 `is_us_session`/`is_kr_session`이 거짓인 평일) 아님 — 중 마지막 날이며 날짜 개수 제한 없이 본다(휴장일은 SQL 안에서 먼저 빼므로 휴장일 행이 몇 개 쌓여도 그 앞 유효일이 잘리지 않고, 같은 규칙 함수 `prices_check.last_trading_day`를 한 번 더 적용한다. 달력 밖 평일은 확인할 수 없어 유효일로 본다). 기준일은 대상들의 마지막 날짜 중 가장 최근 날이다. 유효 마지막 날짜가 없는 대상은 '없음', 기준일보다 평일 3일 넘게 뒤처진 대상은 '뒤처짐'(마지막 날짜·평일 수)으로 **점검**이다. 대상 전부 행이 없으면(또는 유효 평일 행이 없으면) 대상 전부를 '없음'으로 센다 — 대상 밖 종목 행은 기준일에도 출력에도 쓰지 않는다. 대상이 비면 문제 0(참고 '대상 없음'). 각 목록은 10개까지 쓰고 나머지는 '외 m개'다. 휴장일·미래·주말 행 자체의 개수와 값 규칙은 위 시세 점검(prices_check) 몫이라 여기서 세지 않는다. 출력 제한: SQL은 종목 코드와 `to_char(max(date), 'YYYY-MM-DD')` 텍스트만 고르며(가격·거래량·이름·source 없음), 출력에 나오는 코드는 저장소 상수의 공개 시장 코드(대상)뿐이다. 예외는 종류 이름만 쓴다. 매일 워크플로에는 아직 연결하지 않았다.
+ 
+ 종목별 시세 점검 실행: `python -m quant.ingest.coverage_check --days 7`(시장마다 '대상 N개, 기준일, 최근 days일 안에 마지막 날짜가 있는 대상 r개' 한 줄과 '합계: 정상 a, 점검 b', `--markets`는 KR,US 중 쉼표로, `--days`(1~89)는 최근 대상 수 구간에만 적용, 종료 코드 정상 0·점검 1·DB 연결 실패 1·인자 오류 2·DATABASE_URL 없음 0).
+ 
+diff --git a/docs/LAB.md b/docs/LAB.md
+index 7a6f355..99ca319 100644
+--- a/docs/LAB.md
++++ b/docs/LAB.md
+@@ -146,7 +146,7 @@ m = evaluate(prices, fx, MyStrategy(...), hypothesis="왜 될 것 같은지", pa
+ | 수정 종가 바뀜 | 나중 배당으로 과거 값이 같은 비율로 바뀜 | 수익·순위에 영향 없음 | 적은 날은 고치지 않음 |
+ 
+   - 날짜 잘라 비교 관문: 기록 날 d를 적기 전에 d 뒤 줄을 모두 지운 자료로 d의 결정·보유를 다시 계산해, 읽은 자료 그대로의 결과와 하나라도 다르면 적지 않고 종료 코드 1(로그에는 날짜와 '잘라 비교 다름').
+-  - 아직 없는 것(다음 카드들): SCHD 매일 수집·켄 프렌치 갱신, 판정기(`live_judge.py`)와 빠진 날 점검(`ledger_health.py`). 그 전에는 DB에 SCHD가 없어 BIGVAL은 자격이 없고 나머지 다섯에서 고른다.
++  - 아직 없는 것(다음 카드들): 켄 프렌치 갱신. SCHD 매일 수집과 판정기(`live_judge.py`)·빠진 날 점검(`ledger_health.py`)은 이미 있다.
+ 
+ ### 후보 장부(사람 결정 2026-12-03, 판정 #318 ⑧) — 발견 관문은 못 넘었지만 가까웠던 규칙
+ - 무엇: B_SPX(S&P500 ETF)와 견줄 5줄 — E2_QUAL(미국 퀄리티 ETF 고정, 14차 E2), C1_JAN(1월만 러셀2000·중소형 ETF, 14차 C1), D1_HDIV(미국배당다우존스 ETF 고정, 13차 D1), D2_NDX(나스닥100 ETF 고정, 13차 D2), B1_TILT(코스피200 ↔ S&P500 원화 기울이기 0.2/0.5/0.8, 13차 B1). 모두 국내 상장 환노출 ETF. **주문 없음.** 발견을 넘은 칸이 아니라 '장부 후보'.
+diff --git a/docs/figure-source.json b/docs/figure-source.json
+index 69923fd..a985616 100644
+--- a/docs/figure-source.json
++++ b/docs/figure-source.json
+@@ -23,7 +23,7 @@
+        {
+         "name": "출처",
+         "list": [
+-         "미국 ETF 35개, 주식 10개: Tiingo",
++         "미국 ETF 36개, 주식 10개: Tiingo",
+          "한국 주식·ETF 전 종목, 지수 4개: 공공데이터포털"
+         ]
+        },
+diff --git a/docs/figure.json b/docs/figure.json
+index afdcf16..54b1aef 100644
+--- a/docs/figure.json
++++ b/docs/figure.json
+@@ -22,7 +22,7 @@
+       {
+        "name": "출처",
+        "list": [
+-        "미국 ETF 35개, 주식 10개: Tiingo",
++        "미국 ETF 36개, 주식 10개: Tiingo",
+         "한국 주식·ETF 전 종목, 지수 4개: 공공데이터포털"
+        ]
+       },
+diff --git a/quant/lab/track/data.py b/quant/lab/track/data.py
+index 30902c6..d42d52e 100644
+--- a/quant/lab/track/data.py
++++ b/quant/lab/track/data.py
+@@ -5,6 +5,7 @@
+   줄 하나뿐, 날짜가 모두 달력 밖). 시장 파일은 달력에 SPX 모름이 하루라도 있으면 missing(장부가 거부하는 자료).
+   NaN을 0 수익으로 채우거나 열을 조용히 지우지 않는다. 부르는 쪽은 meta['missing']이 비어 있지 않으면 '자료 대기'로 처리한다.
+ - ETF 가격은 DB prices_daily를 먼저 읽고, 없거나 쓸 수 있는 수익이 없으면 R2 us/etf_shares/px/<티커>.parquet(adj_close)를 읽는다(같은 fail-closed).
++  예외 SCHD(장부 전용): R2 긴 이력을 먼저 읽고, R2를 못 읽으면 DB의 짧은 값으로 대신하지 않고 없는 자료(meta['missing'])로 적는다.
+ - 2025-07-01 뒤 줄은 읽자마자 버린다(rules.LAST, round21.load_raw와 같은 방식).
+ - 인터넷·DB 없는 테스트를 위해 store(get_frame·get_json)·conn(cursor)을 주입받는다.
+ - 열 이름: 시장 파일(rules.MKT_FILE)은 'SPX'(= Mkt-RF + RF, 총수익), 그 밖의 켄 프렌치 파일은 '<파일>/<계열>', ETF는 티커.
+@@ -185,8 +186,6 @@ def load(conn, store, ff_names, etf_tickers):
+         if s is None or not _usable(s):                       # DB에 없거나 쓸 수 있는 수익이 없으면 R2 가격 파일(같은 fail-closed)
+             g2 = _r2_etf_group(store, t)
+             s = _align(_etf_returns(_cut(g2))) if g2 is not None and len(_cut(g2)) else None
+-        if (s is None or not _usable(s)) and len(g) and t in LEDGER_ONLY:  # 장부 전용인데 R2가 없으면 DB 값
+-            s = _align(_etf_returns(g))
+         if s is None or not _usable(s):
+             missing.append(t)
+         else:
+diff --git a/tests/test_track_frame1.py b/tests/test_track_frame1.py
+index 2f17356..ae48fce 100644
+--- a/tests/test_track_frame1.py
++++ b/tests/test_track_frame1.py
+@@ -244,6 +244,13 @@ def test_etf_r2_read_failure_is_missing():
+         assert "R2ETF" in meta["missing"] and "R2ETF" not in rets.columns
+ 
+ 
++def test_schd_r2_unreadable_is_missing_not_short_db_value():
++    db = TV.FakeDb(TV.FX, [("SCHD", d.date(), 10.0 + i) for i, d in enumerate(TV.DAYS)])     # DB에는 짧은 SCHD가 있다
++    key = "us/etf_shares/px/SCHD.parquet"
++    rets, _, _, meta = TV.load(TV.FakeStore(TV.GOOD, boom=[key]), db, etf=["SCHD"])
++    assert "SCHD" in meta["missing"] and "SCHD" not in rets.columns
++
++
+ def test_etf_r2_rows_after_last_are_cut():
+     late = pd.DataFrame({"date": [D("2025-07-01"), D("2025-07-02")], "close": 1.0, "adj_close": [10.0, 11.0]})
+     rets, _, _, meta = TV.load(TV.FakeStore({**TV.GOOD, R2_KEY: late}), TV.FakeDb(TV.FX, TV.PX), etf=["R2ETF"])
