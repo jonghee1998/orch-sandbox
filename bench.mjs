@@ -3,16 +3,30 @@ import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 const [, , eng, name, who] = process.argv, T = process.env.RUNNER_TEMP, plan = JSON.parse(fs.readFileSync("make.json", "utf8"));
-const slot = JSON.parse(fs.readFileSync("run.json", "utf8")).indexOf(name) * 3 + ["1", "2", "[1,2]"].indexOf(who);
-if (slot < 0 || slot >= plan.runs) { console.log("쉬는 자리"); process.exit(0); }
-const how = Object.keys(plan.engines)[slot % 2], git = (d, ...a) => execFileSync("git", ["-C", d, ...a], { encoding: "utf8" }).trim(), w = path.join(T, "make");
-git(eng, "fetch", "-q", "https://github.com/jonghee1998/ai-orchestrator.git", "improve"); git(eng, "checkout", "-q", plan.engines[how]);
-execFileSync("git", ["clone", "-q", "https://github.com/jonghee1998/orch-sandbox.git", w]); git(w, "checkout", "-q", "--detach", plan.base);
-const { newState, render } = await import(path.resolve(eng, "engine/state.mjs")), body = fs.readFileSync("cases/specA.md", "utf8"), me = { login: "me" }, hub = path.join(T, "hub.json");
-fs.writeFileSync(hub, JSON.stringify({ issue: { number: 1, title: "[카드] 자료 API 사용량의 달을 한국 시각으로", body, state: "open", user: me }, labels: ["orch:run"], comments: [{ id: 1, user: me, body: render(newState(Date.now())) }], log: [] }));
+const slot = JSON.parse(fs.readFileSync("run.json", "utf8")).indexOf(name) * 3 + ["1", "2", "[1,2]"].indexOf(who), x = plan.items[slot];
+if (!x) { console.log("쉬는 자리"); process.exit(0); }
+const how = x.how, git = (d, ...a) => execFileSync("git", ["-C", d, ...a], { encoding: "utf8" }).trim(), w = path.join(T, "make"), bin = path.join(T, "bin"), times = path.join(T, "times.jsonl");
+git(eng, "fetch", "-q", "https://github.com/jonghee1998/ai-orchestrator.git", "improve", "review-list"); git(eng, "fetch", "-q", "https://github.com/jonghee1998/ai-orchestrator.git", x.eng); git(eng, "checkout", "-q", x.eng);
+execFileSync("git", ["clone", "-q", `https://github.com/jonghee1998/${x.repo}.git`, w]); git(w, "checkout", "-q", "--detach", x.base);
+if (x.py) { const r = spawnSync("bash", ["-c", "python3 -m venv ~/.venv-b && ~/.venv-b/bin/pip install -q -r requirements.txt pytest 2>&1 | tail -2"], { cwd: w, stdio: "inherit" }); process.env.PATH = `${process.env.HOME}/.venv-b/bin:${process.env.PATH}`; if (r.status) console.log("pip 실패"); }
+// 진짜 claude를 부르면서, 말하는 시간과 도구가 도는 시간만 따로 적는다. 명령의 내용은 종류만 남긴다.
+fs.mkdirSync(bin); const real = execFileSync("bash", ["-c", "command -v claude"], { encoding: "utf8" }).trim();
+fs.writeFileSync(path.join(bin, "claude"), `#!${process.execPath}
+const { spawn } = require("child_process"), fs = require("fs"), p = spawn(${JSON.stringify(real)}, process.argv.slice(2), { stdio: ["inherit", "pipe", "inherit"] }); let buf = "";
+const kind = (c) => /tests\\.mjs/.test(c) ? "시험 도구" : /pytest|node --test/.test(c) ? "시험 직접" : /^\\s*(python3?|node)\\b|<<|&& (python3?|node) /.test(c) ? "짧은 프로그램" : /\\bgit\\b/.test(c) ? "git" : "읽기";
+p.stdout.on("data", (d) => { process.stdout.write(d); buf += d; for (let i; (i = buf.indexOf("\\n")) >= 0;) { let e; try { e = JSON.parse(buf.slice(0, i)); } catch {} buf = buf.slice(i + 1); if (!e) continue;
+  for (const b of Array.isArray(e.message?.content) ? e.message.content : []) { if (b.type === "tool_use") fs.appendFileSync(${JSON.stringify(times)}, JSON.stringify({ t: Date.now(), id: b.id, tool: b.name, kind: b.name === "Bash" ? kind(b.input?.command ?? "") : b.name, size: JSON.stringify(b.input ?? {}).length }) + "\\n"); if (b.type === "tool_result") fs.appendFileSync(${JSON.stringify(times)}, JSON.stringify({ t: Date.now(), done: b.tool_use_id }) + "\\n"); }
+  if (e.type === "result" || e.type === "system") fs.appendFileSync(${JSON.stringify(times)}, JSON.stringify({ t: Date.now(), mark: e.type }) + "\\n"); } });
+p.on("close", (c) => process.exit(c ?? 1)); for (const s of ["SIGTERM", "SIGINT"]) process.on(s, () => p.kill(s));
+`, { mode: 0o755 }); process.env.PATH = `${bin}:${process.env.PATH}`;
+const { newState, render } = await import(path.resolve(eng, "engine/state.mjs")), card = JSON.parse(fs.readFileSync(`cases/card-${x.card}.json`, "utf8")), me = { login: "me" }, hub = path.join(T, "hub.json");
+fs.writeFileSync(hub, JSON.stringify({ issue: { number: 1, title: card.title, body: card.body, state: "open", user: me }, labels: ["orch:run"], comments: [{ id: 1, user: me, body: render(newState(Date.now())) }], log: [] }));
 const t = Date.now(), env = { ...process.env, FAKE_HUB: hub, ISSUE: "1", READ_TOKEN: "x", GITHUB_REPOSITORY: "me/r", GITHUB_REPOSITORY_OWNER: "me", GITHUB_API_URL: "https://api.github.com" };
-const r = spawnSync(process.execPath, ["--import", path.resolve(eng, "engine/test/hub.mjs"), path.resolve(eng, "engine/main.mjs"), "make"], { cwd: w, env, stdio: "inherit", timeout: 10 * 60_000 });
+const r = spawnSync(process.execPath, ["--import", path.resolve(eng, "engine/test/hub.mjs"), path.resolve(eng, "engine/main.mjs"), "make"], { cwd: w, env, stdio: "inherit", timeout: 20 * 60_000 });
 const out = path.join(T, "out"), read = (f) => { try { return fs.readFileSync(path.join(out, f), "utf8"); } catch { return ""; } }, json = (f) => { try { return JSON.parse(read(f)); } catch { return null; } };
-const files = [...read("work.patch").matchAll(/^diff --git a\/(\S+)/gm)].map((m) => m[1]), spent = (fs.existsSync(out) ? fs.readdirSync(out) : []).filter((f) => f.startsWith("spent")).map(json);
-const line = { slot, how, code: r.status, seconds: Math.round((Date.now() - t) / 1000), files, found: files.includes("scripts/quota-line.mjs"), end: json("result.json")?.end, left: json("result.json")?.left, spent, examples: json("done.json")?.examples, extra: json("done.json")?.extra };
+const files = [...read("work.patch").matchAll(/^diff --git a\/(\S+)/gm)].map((m) => m[1]), spent = [];
+const T2 = (fs.existsSync(times) ? fs.readFileSync(times, "utf8") : "").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)), use = {}, runs = [];
+{ const open = new Map; let last = null, think = 0; for (const e of T2) { if (e.id) { if (last !== null && !open.size) think += e.t - last; open.set(e.id, e); } else if (e.done && open.has(e.done)) { const o = open.get(e.done), s = (e.t - o.t) / 1000; open.delete(e.done); const u = use[o.kind] ??= { n: 0, s: 0, size: 0 }; u.n++; u.s += s; u.size += o.size; runs.push([o.kind, Math.round(s * 10) / 10]); } else if (e.mark && last !== null && !open.size) think += e.t - last; last = e.t; } use.말하기 = { s: think / 1000 }; }
+console.log(`[시간] ${JSON.stringify({ slot, card: x.card, use, runs })}`);
+const line = { slot, how, code: r.status, seconds: Math.round((Date.now() - t) / 1000), files, card: x.card, end: json("result.json")?.end, left: json("result.json")?.left, spent, examples: json("done.json")?.examples, extra: json("done.json")?.extra };
 console.log(`[결과] ${JSON.stringify(line)}`);
