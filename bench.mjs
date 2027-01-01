@@ -6,7 +6,7 @@ const [, , eng, name, who] = process.argv, T = process.env.RUNNER_TEMP, plan = J
 const slot = JSON.parse(fs.readFileSync("run.json", "utf8")).indexOf(name) * 3 + ["1", "2", "[1,2]"].indexOf(who), x = plan.items[slot];
 if (!x) { console.log("쉬는 자리"); process.exit(0); }
 const how = x.how, git = (d, ...a) => execFileSync("git", ["-C", d, ...a], { encoding: "utf8" }).trim(), w = path.join(T, "make"), bin = path.join(T, "bin"), times = path.join(T, "times.jsonl");
-git(eng, "fetch", "-q", "https://github.com/jonghee1998/ai-orchestrator.git", "improve", "review-list"); git(eng, "fetch", "-q", "https://github.com/jonghee1998/ai-orchestrator.git", x.eng); git(eng, "checkout", "-q", x.eng);
+git(eng, "fetch", "-q", "https://github.com/jonghee1998/ai-orchestrator.git", "improve", "own-helper"); git(eng, "fetch", "-q", "https://github.com/jonghee1998/ai-orchestrator.git", x.eng); git(eng, "checkout", "-q", x.eng);
 execFileSync("git", ["clone", "-q", `https://github.com/jonghee1998/${x.repo}.git`, w]); git(w, "checkout", "-q", "--detach", x.base);
 if (x.pre) { git(w, "apply", "--index", path.resolve(`pre/${x.pre}.patch`)); git(w, "-c", "user.name=o", "-c", "user.email=o@x", "commit", "-qm", "앞 카드"); }
 if (x.py) { const r = spawnSync("bash", ["-c", "set -o pipefail; P=$(ls -d /opt/hostedtoolcache/Python/3.12.*/x64/bin/python3 | tail -1); ${P:-python3} -m venv ~/.venv-b && ~/.venv-b/bin/pip install -q -r requirements.txt pytest 2>&1 | tail -2"], { cwd: w, stdio: "inherit" }); process.env.PATH = `${process.env.HOME}/.venv-b/bin:${process.env.PATH}`; if (r.status) console.log("pip 실패"); }
