@@ -1,68 +1,20 @@
 {
  "items": [
   {
-   "how": "\uc9c0\uae08 \uae00 \uccab\uc9f8",
-   "card": 8571,
+   "how": "888 첫째",
+   "card": 8881,
    "repo": "Quant-Auto-Trade",
-   "base": "5e7a61b1f7efedb73694b6e49bda8cac38bf5a79",
+   "base": "67c58c511583500408b5894d5757214194fb7a7a",
    "py": true,
-   "eng": "00a99917efc21e810c7c7ab43cb68bbfc0f1c30f"
+   "eng": "cec7a35fb4257009976aff4d18a33b9b3d556fa4"
   },
   {
-   "how": "\ubc14\uafbc \uae00 \uccab\uc9f8",
-   "card": 8571,
+   "how": "891",
+   "card": 8911,
    "repo": "Quant-Auto-Trade",
-   "base": "5e7a61b1f7efedb73694b6e49bda8cac38bf5a79",
+   "base": "07631d686234bda471164c7ec12458a757420079",
    "py": true,
-   "eng": "4e8d52997a238c68cc069231de15c6ccd81bfb3f"
-  },
-  {
-   "how": "\uc9c0\uae08 \uae00 \uccab\uc9f8",
-   "card": 8571,
-   "repo": "Quant-Auto-Trade",
-   "base": "5e7a61b1f7efedb73694b6e49bda8cac38bf5a79",
-   "py": true,
-   "eng": "00a99917efc21e810c7c7ab43cb68bbfc0f1c30f"
-  },
-  {
-   "how": "\ubc14\uafbc \uae00 \uccab\uc9f8",
-   "card": 8571,
-   "repo": "Quant-Auto-Trade",
-   "base": "5e7a61b1f7efedb73694b6e49bda8cac38bf5a79",
-   "py": true,
-   "eng": "4e8d52997a238c68cc069231de15c6ccd81bfb3f"
-  },
-  {
-   "how": "\uc9c0\uae08 \uae00 \uccab\uc9f8",
-   "card": 8571,
-   "repo": "Quant-Auto-Trade",
-   "base": "5e7a61b1f7efedb73694b6e49bda8cac38bf5a79",
-   "py": true,
-   "eng": "00a99917efc21e810c7c7ab43cb68bbfc0f1c30f"
-  },
-  {
-   "how": "\ubc14\uafbc \uae00 \uccab\uc9f8",
-   "card": 8571,
-   "repo": "Quant-Auto-Trade",
-   "base": "5e7a61b1f7efedb73694b6e49bda8cac38bf5a79",
-   "py": true,
-   "eng": "4e8d52997a238c68cc069231de15c6ccd81bfb3f"
-  },
-  {
-   "how": "\uc9c0\uae08 \uae00 \uccab\uc9f8",
-   "card": 8571,
-   "repo": "Quant-Auto-Trade",
-   "base": "5e7a61b1f7efedb73694b6e49bda8cac38bf5a79",
-   "py": true,
-   "eng": "00a99917efc21e810c7c7ab43cb68bbfc0f1c30f"
-  },
-  {
-   "how": "\uc9c0\uae08 \uae00 \uccab\uc9f8",
-   "card": 8571,
-   "repo": "Quant-Auto-Trade",
-   "base": "5e7a61b1f7efedb73694b6e49bda8cac38bf5a79",
-   "py": true,
-   "eng": "00a99917efc21e810c7c7ab43cb68bbfc0f1c30f"
+   "eng": "cec7a35fb4257009976aff4d18a33b9b3d556fa4"
   }
  ]
 }
