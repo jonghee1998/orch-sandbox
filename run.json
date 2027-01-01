@@ -1,1 +1,1 @@
-{"minutes": 25, "five": 85, "week": 76, "n": "1798836294", "items": [{"k": "n8885", "eng": "cec7a35fb4257009976aff4d18a33b9b3d556fa4", "est": 6}]}
+{"minutes": 30, "five": 80, "week": 76, "after": "2027-01-02T08:12:00+09:00", "items": [{"k": "drop", "m": "gpt-6.3-astra", "e": "medium", "est": 12}, {"k": "bugs", "m": "gpt-6.3-astra", "e": "medium", "est": 6}, {"k": "settings", "m": "gpt-6.3-astra", "e": "medium", "est": 5}]}
