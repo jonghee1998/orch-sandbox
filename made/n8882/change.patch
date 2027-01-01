@@ -1,0 +1,359 @@
+diff --git a/docs/DATA_SOURCES.md b/docs/DATA_SOURCES.md
+index ded2f6f..7ab7891 100644
+--- a/docs/DATA_SOURCES.md
++++ b/docs/DATA_SOURCES.md
+@@ -123,6 +123,7 @@ KRX 지수·ETF 매일 받기(`quant.kr.krx_index`, `run_all`): 달력이 거래
+ - 17차(설계 #335) 미국 ETF 좌수(설정·환매): `lab-data` `etf-shares-probe`(티커 몇 개로 주소·형식·기간 확인, 저장 안 함) → `etf-shares`(전부). SSGA(SPDR 업종 11·SPY·DIA·MDY·산업·스타일 SPDR, 'NAV 이력' 엑셀)와 ProShares(SSO·QLD·DDM·SDS·QID·DXD, 'Historical NAV' CSV), 키 없음. 원본은 R2 `us/etf_shares/raw/<운용사>/<티커>`(SHA-256은 `us/etf_shares/manifest.json`), 정리본은 `us/etf_shares/<운용사>/<티커>.parquet`(date·nav·shares·net_assets). 주소는 운용사마다 후보를 차례로 시도(`quant/ingest/etf_shares.py`). 로그는 티커·줄 수·기간만. 새 환경변수 없음. 받은 결과(2026-12-05): 48개 모두, SSGA 파일은 2003-12부터 줄이 있으나 **좌수는 2006년 중반부터**(업종 SPDR·SPY 앞쪽 약 630줄이 빈 칸), ProShares는 상장일(2006-06~07)부터. M 학습 패널 가격: `lab-data` `etf-px`가 DB 수집 목록(`universe.py`)에 없는 SSGA ETF 29개의 일별 가격(종가·배당 포함 수정 종가·거래량)을 Tiingo로 한 번 받아 R2 `us/etf_shares/px/<티커>.parquet` + `manifest.json`에 둔다(`TIINGO_TOKEN`, 이미 있는 비밀값). 18차(설계 #341) K 분배 대리용으로 SCHD(미국배당다우존스 묶음)를 같은 작업(`files=SCHD`)으로 한 번 더 받는다. K는 R2 `kr/etf_all/`의 상장주식수·순자산(2010~)으로 국내 ETF 좌수를 쓰고, 다른 분배 대리(SPY·QQQ·DIA·SOXX·IWM·업종 SPDR)는 DB 가격을 쓴다. 18차 실시간 줄 K1(`quant/forecast/ledger18.py`, `ledger` 워크플로)은 `kr/etf_all`(2026-12-02까지) + `kr/etf`(그 뒤 미국 주식 ETF 매일)와 `kr/idx`(거래일)를 읽고 R2 `ledger/r18/v1/`에 적는다(종가만, 새 환경변수 없음). K1 그릇과 맞추려고 2026-12-05부터 `kr/etf` 매일 수집의 '미국 주식' 낱말에 DOWJONES·RUSSELL·러셀·PHLX·필라델피아를 더했다(`krx_index.US_WORDS` — 그 전 며칠 그런 이름만 든 ETF의 줄은 비어 그 달 설정에서 빠질 수 있음).
+ - 20차 발견(`lab-kr ids=R20_GATES`·`R20`, 진입점 `quant/kr/run.py`)은 R2만 읽는다: `ff/` 나라 묶음(달러 Not Reqd)·미국 팩터 달, `macro/`(FRED OECD 수출 `EXP_{CC}`·3개월 금리 `IR3TIB01{CC}M156N`, 1999-12 뒤 줄은 읽자마자 버림), 국내 실행(S2)은 `kr/etf_all`(2024-01~2025-06). DB는 잠금·장부만. 새 환경변수 없음(잠금 해제 `R20_RERUN`만).
+ - 21차 발견(`lab-kr ids=R21_GATES`·`R21`, 진입점 `quant/kr/run.py`)은 R2 `ff/`만 읽는다: 미국 팩터 일, 12산업·6 Portfolios 2x3·OP 정렬의 일 수익과 달 파일의 BE/ME·기업 수·평균 크기 표(1999-12 뒤 줄은 읽자마자 버림), 국내 실행(S2)은 `kr/etf_all`(2024-01~2025-06). DB는 원/달러(보고)·잠금·장부만. 새 자료·키·환경변수 없음(잠금 해제 `R21_RERUN`만).
++- 21차 V1 장부(`quant/forecast/us_ledger21.py`, `ledger` 워크플로 '21차 V1 장부 적기', 주문 없음)는 DB `prices_daily`의 미국 ETF 수정 종가(2024-07-01부터)와 R2 `ff/`의 켄 프렌치 표를 읽고, R2 `ledger/r21/v1/<날>.json`(V1 줄과 같은 파일의 그림자 줄 둘)에 쓴다. 새 키·환경변수 없음(`DATABASE_URL`·R2 열쇠는 같은 워크플로의 다른 단계와 같다).
+ - 새 자료 없음 — 트랙 테스트 분기만(`quant/kr/run.py`의 `ids=TK…`가 `quant/lab/track/run.py`를 부름. 읽는 자료는 `quant/lab/track/data.py` 그대로, 새 환경변수는 잠금 해제 `TK_RERUN`뿐).
+ - 16차(설계 #331): `lab-kr ids=R16_TRAIN`이 R2 `ff/`(시장·10산업 HiTec·D/P·OP, 1963-07~2025-06만)로 한 번 학습해 `ledger/r16/models/ml16.json`(+ `manifest.json`의 SHA-256)에 둔다. 실시간 장부 `ledger16`은 `ledger/cand/v1/index.json`의 고정 ETF, `kr/etf_all/`(2026-12-02까지)·`kr/etf/`(그 뒤)·`kr/idx/`(거래일)를 읽고 `ledger/r16/v1/`에 적는다. 새 환경변수 없음.
+ - 15차 발견(`lab-kr ids=R15_GATES`·`R15`, 진입점 `quant/kr/run.py`)은 R2 `kr/etf_all/`(ETF 일별)과 `kr/idx/`(거래일만)를 읽는다. DB는 잠금·장부·N_eff 다시 셈(실험 기록 이름·params만).
+diff --git a/docs/LAB.md b/docs/LAB.md
+index 3036e3d..92d8e4b 100644
+--- a/docs/LAB.md
++++ b/docs/LAB.md
+@@ -128,7 +128,7 @@ m = evaluate(prices, fx, MyStrategy(...), hypothesis="왜 될 것 같은지", pa
+ - 평가: 12개월 이상 쌓인 뒤 따로(판정 #270). 새 후보가 생기면 같은 틀에 줄을 더한다(판을 올림).
+ - 코드: `quant/forecast/ledger10.py`.
+ - U의 재료인 DB의 미국 수정 종가와 원/달러가 매일 수집의 고침(수정계수 이어 고치기·FRED 창 넓힘, [DATA_SOURCES.md](DATA_SOURCES.md))으로 바로잡혔다. 장부 규칙과 VERSION은 그대로이며, 이미 적은 날은 고치지 않는다.
+-- 21차 V1_VMT(판정 #561) 미국 장부(2027-01-04~, **주문 없음**, 코드 `quant/forecast/us_ledger21.py`, 실행 `python -m quant.forecast.us_ledger21`, 아직 부르는 곳 없음 — 매일 돌리는 단계는 다음 일): 규칙은 R21X 1~5 그대로(그릇·ETF: HITEC QQQ, ENRGY XLE, MONEY XLF, MANUF XLI, BIGVAL SCHD, U SPY). 미국 거래일(`market_calendar.us_sessions`)마다 R2 `ledger/r21/v1/<날>.json`에 네 묶음(1·4·7·10월)의 보유·평가액·그날의 결정·체결을 한 번 적고 덮어쓰지 않는다. 체결·비용은 `round11.book`과 같다(결정 다음 거래일 종가, 편도 0.15%, SPY가 아닌 몫에 연 0.20%p).
++- 21차 V1_VMT(판정 #561) 미국 장부(2027-01-04~, **주문 없음**, 코드 `quant/forecast/us_ledger21.py`, 실행 `python -m quant.forecast.us_ledger21`, 매일 돌리는 단계: 장부 워크플로의 '21차 V1 장부 적기' — 복사본 `docs/workflows/ledger.yml`): 규칙은 R21X 1~5 그대로(그릇·ETF: HITEC QQQ, ENRGY XLE, MONEY XLF, MANUF XLI, BIGVAL SCHD, U SPY). 미국 거래일(`market_calendar.us_sessions`)마다 R2 `ledger/r21/v1/<날>.json`에 네 묶음(1·4·7·10월)의 보유·평가액·그날의 결정·체결을 한 번 적고 덮어쓰지 않는다. 체결·비용은 `round11.book`과 같다(결정 다음 거래일 종가, 편도 0.15%, SPY가 아닌 몫에 연 0.20%p). 같은 파일의 `shadow`에 그림자 줄 둘(판정 #561)을 같이 적는다: V0_MT(같은 규칙에서 가치를 뺀 것, 점수에 m·r만, 같은 네 묶음)와 고루 들기(`round21.ew_book`처럼 첫 결정 날과 해마다 12월 마지막 거래일에 자격 있는 그릇을 같은 비중으로). 둘 다 체결·비용은 V1과 같고, 2027-01-04에 셋 다 평가액 1로 시작한다.
+   - 시작: 2027-01-04 기록은 2025-07-31부터 이어 온 네 묶음의 2026-01-30·04-30·07-31·10-30 결정을 그날 종가에 비용 없이 산 것으로 보고 묶음마다 4분의 1, 평가액 1로 시작한다. 그 뒤 날은 앞 날 기록에서 보유와 평가액을 잇는다. 결정은 달력상 1·4·7·10월 마지막 거래일에만 한다(달 중간 날은 자료의 마지막 날이어도 결정 없음). 2025-07~2026-12의 수익은 보유를 정하는 데만 쓰고 찍지도 남기지도 않는다.
+   - 시세: DB `prices_daily`의 수정 종가(close × adj_factor)를 2024-07-01부터만 읽는다. 가치 표: R2 `ff/`(쓸 수 있는 날 + 6개월). SCHD처럼 줄이 하나도 없는 그릇은 자격이 없는 것으로 두고 나머지로 적는다.
+   - 멈춤: 줄이 있는 ETF 가운데 하나라도 그날까지 빈 거래일이 있으면 그날과 뒤 날은 적지 않고 다음 실행에 맡긴다(종료 0). 이미 적은 날은 그대로 두고 그다음 날부터 이어 적는다. 날 d를 적기 전에 d 뒤의 시세와 '쓸 수 있는 날 + 6개월'이 d 뒤인 가치 값을 지운 자료로 한 번 더 계산해 맞춰 보고, 다르거나 규칙 칸 해시(`round21.cells`)가 첫 기록과 다르거나 시세·가치 표를 못 읽으면 적지 않고 종료 코드 1이다. 공개 로그에는 날짜·건수·멈춘 이유만 남긴다(ETF 이름·비중·평가액 없음).
+diff --git a/docs/figure-source.json b/docs/figure-source.json
+index 22d4f29..2d0d8b7 100644
+--- a/docs/figure-source.json
++++ b/docs/figure-source.json
+@@ -355,18 +355,19 @@
+        {
+         "name": "하는 일",
+         "list": [
+-         "규칙 12개가 그날 낸 신호를 기록\n주문 없음",
++         "규칙 13개가 그날 낸 신호를 기록\n주문 없음",
+          "옛 기준으로 고른 규칙\n새 트랙 테스트와는 별개",
+          "한국 실적·가치 장부는 월 1회 따로 기록\n첫 신호는 2026년 12월 말"
+         ]
+        },
+        {
+-        "name": "기록하는 규칙 12개",
++        "name": "기록하는 규칙 13개",
+         "list": [
+          "S&P 500과 한국 80:{W_8020 * 100}, 12개월 상대 모멘텀",
+          "ETF 후보 5개: 미국 퀄리티, 1월 소형주, 배당다우존스, 나스닥 100, 한국 비중 조절",
+          "그 뒤 추가한 5개: 후보 5개를 똑같이 나눈 묶음, 나스닥 추세, 릿지 예측, 트리 예측, ETF 자금 흐름",
+-         "비교 기준으로 S&P 500 보유도 함께 기록"
++         "비교 기준으로 S&P 500 보유도 함께 기록",
++         "21차 미국 ETF 규칙(V1): 같은 파일에 가치를 뺀 판과 고루 들기도 함께 기록, 2027-01-04부터"
+         ]
+        },
+        {
+diff --git a/docs/figure.json b/docs/figure.json
+index c303bbf..c099333 100644
+--- a/docs/figure.json
++++ b/docs/figure.json
+@@ -354,18 +354,19 @@
+       {
+        "name": "하는 일",
+        "list": [
+-        "규칙 12개가 그날 낸 신호를 기록\n주문 없음",
++        "규칙 13개가 그날 낸 신호를 기록\n주문 없음",
+         "옛 기준으로 고른 규칙\n새 트랙 테스트와는 별개",
+         "한국 실적·가치 장부는 월 1회 따로 기록\n첫 신호는 2026년 12월 말"
+        ]
+       },
+       {
+-       "name": "기록하는 규칙 12개",
++       "name": "기록하는 규칙 13개",
+        "list": [
+         "S&P 500과 한국 80:20, 12개월 상대 모멘텀",
+         "ETF 후보 5개: 미국 퀄리티, 1월 소형주, 배당다우존스, 나스닥 100, 한국 비중 조절",
+         "그 뒤 추가한 5개: 후보 5개를 똑같이 나눈 묶음, 나스닥 추세, 릿지 예측, 트리 예측, ETF 자금 흐름",
+-        "비교 기준으로 S&P 500 보유도 함께 기록"
++        "비교 기준으로 S&P 500 보유도 함께 기록",
++        "21차 미국 ETF 규칙(V1): 같은 파일에 가치를 뺀 판과 고루 들기도 함께 기록, 2027-01-04부터"
+        ]
+       },
+       {
+diff --git a/docs/workflows/ledger.yml b/docs/workflows/ledger.yml
+index b848205..8c6d6f3 100644
+--- a/docs/workflows/ledger.yml
++++ b/docs/workflows/ledger.yml
+@@ -71,6 +71,15 @@ jobs:
+           R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+           R2_BUCKET: ${{ secrets.R2_BUCKET }}
+         run: python -u -m quant.forecast.ledger18
++      - name: 21차 V1 장부 적기(주문 없음)
++        if: ${{ !cancelled() }}
++        env:
++          DATABASE_URL: ${{ secrets.DATABASE_URL }}
++          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
++          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
++          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
++          R2_BUCKET: ${{ secrets.R2_BUCKET }}
++        run: python -u -m quant.forecast.us_ledger21
+       - name: 장부 빠진 날 점검(주문 없음)
+         if: always()
+         env:
+diff --git a/quant/forecast/us_ledger21.py b/quant/forecast/us_ledger21.py
+index e0a9312..47306c3 100644
+--- a/quant/forecast/us_ledger21.py
++++ b/quant/forecast/us_ledger21.py
+@@ -1,9 +1,10 @@
+-"""21차 V1_VMT 규칙의 매일 보유·평가액 장부(미국 거래일). 주문 없음 — 적기만 한다. `python -m quant.forecast.us_ledger21`.
++"""21차 V1_VMT 규칙의 매일 보유·평가액 장부(미국 거래일)와 그림자 줄 둘(V0_MT·고루 들기, 판정 #561). 주문 없음 — 적기만 한다. `python -m quant.forecast.us_ledger21`.
+ 
+ - 규칙은 R21X 1~5 그대로(`round21x.exec_frames`·`late_x`, `round21.scores`·`sleeve_decisions`·`pick`). 체결·비용은 `round11.book`과 같다:
+   결정 다음 거래일 종가, 편도 COST, SPY가 아닌 몫에 연 FEE(하루 FEE/252).
+ - 시세: DB `prices_daily` 수정 종가(close × adj_factor)를 2024-07-01부터만. 가치 표: R2 `ff/`(`french.load`), 쓸 수 있는 날 + 6개월.
+ - 저장: R2 `ledger/r21/v1/<미국 거래일>.json` — 한 번 적은 날은 덮어쓰지 않는다. 2027-01-04 기록은 네 묶음의 2026년 결정을 그날 종가에 비용 없이 산 것으로 보고 평가액 1로 시작한다.
++  같은 파일의 `shadow`에 V0_MT(`round21.cells`의 점수에 m·r만, 같은 묶음·체결)와 EW(`round21.ew_book`처럼 해마다 12월 마지막 거래일에 자격 그릇 같은 비중)가 V1과 같이 평가액 1로 시작한다.
+ - 적기 전에 그날 뒤의 시세와 '쓸 수 있는 날 + 6개월'이 그날 뒤인 가치 값을 지운 자료로 한 번 더 계산해 맞춰 보고, 규칙 칸 해시가 첫 기록과 같은지 본다. 다르면 적지 않고 종료 코드 1.
+ - 공개 로그: 날짜·건수·멈춘 이유만(ETF 이름·비중·평가액 없음). 2025-07~2026-12의 수익은 보유를 정하는 데만 쓰고 남기지 않는다.
+ - 파일 이름을 ledger로 시작하지 않는다(한국 거래일 빠진 날 점검 대상이 아님).
+@@ -21,6 +22,7 @@ import pandas as pd
+ from quant import dbconn
+ from quant.market_calendar import MAX_YEAR, us_sessions
+ 
++from . import round11 as R11
+ from . import round21 as R21
+ from . import round21x as X
+ 
+@@ -79,10 +81,13 @@ def _panel(prices: dict[str, pd.Series], cal: pd.DatetimeIndex, upto: pd.Timesta
+     return P, P.pct_change(fill_method=None)
+ 
+ 
+-def _decide(P, R, xl, d, allowed) -> dict:
+-    """결정 날 T → 점수(d까지의 자료만). 달력 끝 날이 아닌 d(달 중간)는 exec_frames가 달말로 보더라도 cal이 달 끝까지 있어 걸러진다."""
+-    fr = X.exec_frames(R, xl, P, last=d)
+-    return R21.scores(fr, ["v", "m", "r"], allowed)
++def _frames(P, R, xl, d) -> dict:
++    """d까지의 자료만으로 만든 결정 날별 점수 틀(달 중간 d는 달력이 달 끝까지 있어 걸러진다)."""
++    return X.exec_frames(R, xl, P, last=d)
++
++
++def _decide(P, R, xl, d, allowed, parts=("v", "m", "r"), fr=None) -> dict:
++    return R21.scores(fr if fr is not None else _frames(P, R, xl, d), list(parts), allowed)
+ 
+ 
+ def _start_targets(sc: dict) -> list[dict]:
+@@ -93,40 +98,49 @@ def _start_targets(sc: dict) -> list[dict]:
+     return [x[max(x)] for x in decs]
+ 
+ 
++def _eligible_weights(fr: dict, allowed: list[str]) -> dict:
++    """고루 들기(`round21.ew_book`): 가장 나중 점수 틀에서 자격 있는 그릇을 같은 비중으로."""
++    if not fr:
++        raise Stop("시작 보유를 정할 수 없음")
++    g = fr[max(fr)].loc[[c for c in allowed if c in fr[max(fr)].index]]
++    el = list(g.index[g["elig"].to_numpy(bool)])
++    if not el:
++        raise Stop("시작 보유를 정할 수 없음")
++    return {b: 1.0 / len(el) for b in el}
++
++
+ def _sleeve(mo, h, cash, target, decision, trade) -> dict:
+     nav = float(sum(h.values()) + cash)
+     return {"month": mo, "nav": nav, "hold": {b: float(v) for b, v in h.items() if v > 0}, "cash": float(cash),
+             "weights": {b: float(v / nav) for b, v in h.items() if v > 0}, "target": target, "decision": decision, "trade": trade}
+ 
+ 
+-def day_record(prev: dict | None, d: pd.Timestamp, P, R, xl, allowed: list[str]) -> dict:
+-    """d의 기록(메타 없음). prev = 앞 거래일 기록(없으면 시작 기록). d 뒤 자료는 쓰지 않아야 한다."""
+-    sl = []
+-    if prev is None:
+-        sc = _decide(P, R, xl, d, allowed)
+-        for mo, tgt in zip(MONTHS, _start_targets(sc)):
+-            sl.append(_sleeve(mo, dict(tgt), 0.0, dict(tgt), None, None))
+-        return {"date": str(d.date()), "nav": float(np.mean([s["nav"] for s in sl])), "sleeves": sl}
+-    sc = None
+-    undecided = []
+-    is_dec = d in _decision_days(P.index, d)
+-    if is_dec:
+-        sc = _decide(P, R, xl, d, allowed)
+-    for ps in prev["sleeves"]:
++def _move(ps: dict, d: pd.Timestamp, R) -> tuple[dict, float, dict | None, dict]:
++    """한 줄(묶음)의 하루: 수익·보수 차이를 반영하고, 앞 날 결정이 있으면 오늘 종가에 체결."""
++    h = {b: v * (1.0 + float(np.nan_to_num(R.at[d, b]))) for b, v in ps["hold"].items()}
++    h = {b: v * ((1 - R21.FEE / 252) if b in R21.BOWLS else 1.0) for b, v in h.items()}
++    cash, trade, target = ps["cash"], None, ps["target"]
++    if ps["decision"]:
++        V = sum(h.values()) + cash
++        new = {b: w * V for b, w in ps["decision"].items()}
++        tr = sum(abs(new.get(b, 0.0) - h.get(b, 0.0)) for b in set(new) | set(h))
++        share = tr / max(V, 1e-12)
++        V -= R21.COST * tr
++        h = {b: w * V for b, w in ps["decision"].items()}
++        cash = (1 - sum(ps["decision"].values())) * V
++        trade = {"turnover": float(share), "cost": float(R21.COST * tr)}
++        target = ps["decision"]
++    return h, cash, trade, target
++
++
++def _sleeves_day(prev_sl: list[dict] | None, d, R, sc: dict | None, is_dec: bool) -> tuple[list[dict], list[int]]:
++    """네 묶음의 하루(V1·V0_MT 공통). prev_sl이 None이면 시작 기록(sc의 2026 결정을 비용 없이 산 것)."""
++    if prev_sl is None:
++        return [_sleeve(mo, dict(t), 0.0, dict(t), None, None) for mo, t in zip(MONTHS, _start_targets(sc or {}))], []
++    sl, undecided = [], []
++    for ps in prev_sl:
+         mo = ps["month"]
+-        h = {b: v * (1.0 + float(np.nan_to_num(R.at[d, b]))) for b, v in ps["hold"].items()}
+-        h = {b: v * ((1 - R21.FEE / 252) if b in R21.BOWLS else 1.0) for b, v in h.items()}
+-        cash, trade, target = ps["cash"], None, ps["target"]
+-        if ps["decision"]:                                              # 앞 날 결정을 오늘 종가에 체결
+-            V = sum(h.values()) + cash
+-            new = {b: w * V for b, w in ps["decision"].items()}
+-            tr = sum(abs(new.get(b, 0.0) - h.get(b, 0.0)) for b in set(new) | set(h))
+-            share = tr / max(V, 1e-12)
+-            V -= R21.COST * tr
+-            h = {b: w * V for b, w in ps["decision"].items()}
+-            cash = (1 - sum(ps["decision"].values())) * V
+-            trade = {"turnover": float(share), "cost": float(R21.COST * tr)}
+-            target = ps["decision"]
++        h, cash, trade, target = _move(ps, d, R)
+         decision = None
+         if is_dec and d.month == mo:
+             if d in (sc or {}):
+@@ -135,15 +149,41 @@ def day_record(prev: dict | None, d: pd.Timestamp, P, R, xl, allowed: list[str])
+             else:
+                 undecided.append(mo)
+         sl.append(_sleeve(mo, h, cash, target, decision, trade))
+-    rec = {"date": str(d.date()), "nav": float(np.mean([s["nav"] for s in sl])), "sleeves": sl}
++    return sl, undecided
++
++
++def _line(sl: list[dict], undecided: list[int]) -> dict:
++    out = {"nav": float(np.mean([s["nav"] for s in sl])), "sleeves": sl}
+     if undecided:
+-        rec["undecided"] = undecided
++        out["undecided"] = undecided
++    return out
++
++
++def day_record(prev: dict | None, d: pd.Timestamp, P, R, xl, allowed: list[str]) -> dict:
++    """d의 기록(메타 없음): V1 줄 + 그림자 줄 둘(V0_MT, EW). prev = 앞 거래일 기록(없으면 시작 기록). d 뒤 자료는 쓰지 않아야 한다."""
++    v0_parts = next(c["parts"] for c in R21.cells() if c["name"] == "V0_MT")
++    me = P.index[R11.month_ends(P.index)]
++    is_dec = d in _decision_days(P.index, d)
++    ew_dec = d.month == 12 and d in me
++    fr = _frames(P, R, xl, d) if (prev is None or is_dec or ew_dec) else None
++    sc1 = _decide(P, R, xl, d, allowed, ("v", "m", "r"), fr) if fr is not None else None
++    sc0 = _decide(P, R, xl, d, allowed, v0_parts, fr) if fr is not None else None
++    sl, und = _sleeves_day(prev["sleeves"] if prev else None, d, R, sc1, is_dec)
++    sl0, und0 = _sleeves_day(prev["shadow"]["V0_MT"]["sleeves"] if prev else None, d, R, sc0, is_dec)
++    if prev is None:
++        t = _eligible_weights(fr, allowed)
++        ew = _sleeve(None, dict(t), 0.0, dict(t), None, None)
++    else:
++        pe = prev["shadow"]["EW"]
++        h, cash, trade, target = _move(pe, d, R)
++        ew = _sleeve(None, h, cash, target, _eligible_weights(fr, allowed) if ew_dec else None, trade)
++    rec = {"date": str(d.date())} | _line(sl, und)
++    rec["shadow"] = {"V0_MT": _line(sl0, und0), "EW": ew}
+     return rec
+ 
+ 
+ def _decision_days(cal: pd.DatetimeIndex, d: pd.Timestamp) -> list[pd.Timestamp]:
+     """달력 기준 1·4·7·10월 마지막 거래일 가운데 d 이하(달력은 d의 달 끝까지 있다)."""
+-    from quant.forecast import round11 as R11
+     me = cal[R11.month_ends(cal)]
+     return [t for t in me if t.month in MONTHS and t <= d]
+ 
+diff --git a/tests/test_us_ledger21.py b/tests/test_us_ledger21.py
+index 94ad47e..a702ff1 100644
+--- a/tests/test_us_ledger21.py
++++ b/tests/test_us_ledger21.py
+@@ -192,3 +192,91 @@ def test_unreadable_inputs_exit_one_and_load_prices_query():
+     out = L.load_prices(Conn())
+     assert "close * p.adj_factor" in seen["sql"] and seen["params"][1] == pd.Timestamp("2024-07-01").date()
+     assert list(out["SPY"]) == [2.0, 3.0] and "SCHD" not in out
++
++
++def old_shadow(px, upto):
++    """옛 코드(round21.scores·sleeve_decisions, round21.ew_book의 자격 틀)만으로 구한 V0_MT 묶음 결정과 고루 들기 비중."""
++    P, R = L._panel(px, CAL)
++    allowed = [b for b in R21.ALL if R21.ETF[b] in px]
++    fr = X.exec_frames(R, synth_x(), P, last=pd.Timestamp(upto))
++    f = fr[max(fr)]
++    el = [b for b in allowed if f.loc[b, "elig"]]
++    return R21.sleeve_decisions(R21.scores(fr, ["m", "r"], allowed)), {b: 1.0 / len(el) for b in el}, R
++
++
++# 바뀜: 2027-01-04 그림자 줄 둘이 V1과 같은 기록에 평가액 1로 시작
++def test_first_record_has_two_shadow_lines_at_one():
++    store = Store()
++    px = synth_prices("2027-01-04")
++    run(px, store)
++    r = rec(store, "2027-01-04")
++    decs, ew, _ = old_shadow(px, "2027-01-04")
++    v0, e = r["shadow"]["V0_MT"], r["shadow"]["EW"]
++    assert r["nav"] == 1.0 and v0["nav"] == 1.0 and e["nav"] == 1.0
++    want = [decs[k][pd.Timestamp(d)] for k, d in enumerate(["2026-01-30", "2026-04-30", "2026-07-31", "2026-10-30"])]
++    assert [sl["target"] for sl in v0["sleeves"]] == want and all(sl["nav"] == 1.0 for sl in v0["sleeves"])
++    assert e["target"] == ew and e["weights"] == pytest.approx(ew) and e["decision"] is None and e["trade"] is None
++
++
++# 바뀜: 2027-01-29 V0_MT도 1월 묶음만 다시 고르고 고루 들기는 안 맞춤. 평가액은 round11.book과 같음
++def test_january_shadow_decision_and_book_parity():
++    store = Store()
++    px = synth_prices("2027-02-12")
++    run(px, store)
++    decs, ew, R = old_shadow(px, "2027-02-12")
++    r29, r201 = rec(store, "2027-01-29"), rec(store, "2027-02-01")
++    v0 = r29["shadow"]["V0_MT"]["sleeves"]
++    assert v0[0]["decision"] == decs[0][pd.Timestamp("2027-01-29")] and all(s["decision"] is None for s in v0[1:])
++    assert r29["shadow"]["EW"]["decision"] is None and r201["shadow"]["EW"]["trade"] is None
++    assert r201["shadow"]["V0_MT"]["sleeves"][0]["trade"]["turnover"] > 0
++    days = days_of(store)
++    start = pd.Timestamp("2027-01-04")
++    cs = pd.Series(R21.COST, index=CAL)
++    cs.loc[start] = 0.0
++    fee = dict.fromkeys(R21.BOWLS, R21.FEE)
++    prev = CAL[CAL.searchsorted(start) - 1]
++    navs = []
++    for k in range(4):
++        dd = {prev: rec(store, "2027-01-04")["shadow"]["V0_MT"]["sleeves"][k]["target"]}
++        for d in days:
++            x = rec(store, d)["shadow"]["V0_MT"]["sleeves"][k]["decision"]
++            if x:
++                dd[pd.Timestamp(d)] = x
++        navs.append(R11.book(R[R21.ALL], pd.Series(0.0, index=CAL), dd, start, cs, 0.0, extra_fee=fee)[0])
++    want = pd.concat(navs, axis=1).mean(axis=1)
++    ewn = R11.book(R[R21.ALL], pd.Series(0.0, index=CAL), {prev: ew}, start, cs, 0.0, extra_fee=fee)[0]
++    for d in days:
++        assert rec(store, d)["shadow"]["V0_MT"]["nav"] == pytest.approx(float(want[pd.Timestamp(d)]), rel=1e-9)
++        assert rec(store, d)["shadow"]["EW"]["nav"] == pytest.approx(float(ewn[pd.Timestamp(d)]), rel=1e-9)
++
++
++# 바뀜: 고루 들기는 2027-12-31(12월 마지막 거래일)에 처음 다시 맞추고 다음 거래일에 체결
++def test_equal_weight_rebalances_on_last_december_session():
++    cal = pd.DatetimeIndex(pd.to_datetime(us_sessions(pd.Timestamp("2024-07-01").date(), pd.Timestamp("2028-02-29").date())))
++    rng = np.random.default_rng(7)
++    px = {t: pd.Series(100 * np.exp(np.cumsum(rng.normal(0.0002 * (i + 1), 0.01, len(cal)))), index=cal)
++          for i, t in enumerate(NAMES)}
++    px = {t: s[s.index <= pd.Timestamp("2028-01-04")] for t, s in px.items()}
++    store = Store()
++    s, _ = run(px, store)
++    ew = {d: rec(store, d)["shadow"]["EW"] for d in days_of(store)}
++    assert s["적음"] == len(ew) and ew["2027-12-30"]["decision"] is None and ew["2027-06-30"]["decision"] is None
++    assert ew["2027-12-31"]["decision"] is not None and sum(ew["2027-12-31"]["decision"].values()) == pytest.approx(1.0)
++    assert ew["2028-01-03"]["trade"] is not None and ew["2028-01-03"]["target"] == ew["2027-12-31"]["decision"]
++    assert sum(1 for e in ew.values() if e["decision"]) == 1
++
++
++# 없을 때: 그림자 줄만 d 뒤 자료를 쓰면 그날은 셋 다 안 적고 종료 1
++def test_shadow_only_look_ahead_stops_all_three(monkeypatch):
++    real = R21.scores
++
++    def leaky(fr, parts, allowed):
++        out = real(fr, parts, allowed)
++        if list(parts) == ["m", "r"]:
++            for T in out:
++                out[T] = out[T] + np.random.default_rng().normal(0, 1, len(out[T]))      # 계산할 때마다 다른 값
++        return out
++    monkeypatch.setattr(R21, "scores", leaky)
++    store = Store()
++    px = synth_prices("2027-01-08")
++    assert L.execute(lambda: (px, synth_x()), store, log=lambda *_: None) == 1 and days_of(store) == []
