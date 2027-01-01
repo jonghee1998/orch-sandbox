@@ -25,7 +25,7 @@ index 843da3b..91a23a8 100644
  ### 후보 장부(사람 결정 2026-12-03, 판정 #318 ⑧) — 발견 관문은 못 넘었지만 가까웠던 규칙
  - 무엇: B_SPX(S&P500 ETF)와 견줄 5줄 — E2_QUAL(미국 퀄리티 ETF 고정, 14차 E2), C1_JAN(1월만 러셀2000·중소형 ETF, 14차 C1), D1_HDIV(미국배당다우존스 ETF 고정, 13차 D1), D2_NDX(나스닥100 ETF 고정, 13차 D2), B1_TILT(코스피200 ↔ S&P500 원화 기울이기 0.2/0.5/0.8, 13차 B1). 모두 국내 상장 환노출 ETF. **주문 없음.** 발견을 넘은 칸이 아니라 '장부 후보'.
 diff --git a/quant/forecast/us_ledger21.py b/quant/forecast/us_ledger21.py
-index 31684da..9b0f527 100644
+index 31684da..c5c2b90 100644
 --- a/quant/forecast/us_ledger21.py
 +++ b/quant/forecast/us_ledger21.py
 @@ -1,6 +1,7 @@
@@ -59,7 +59,7 @@ index 31684da..9b0f527 100644
  
  
  def _month_end(d: date) -> bool:
-@@ -138,3 +147,135 @@ def ledger_day(d, etf: dict, x: pd.DataFrame, prev: dict | None = None) -> dict:
+@@ -138,3 +147,139 @@ def ledger_day(d, etf: dict, x: pd.DataFrame, prev: dict | None = None) -> dict:
          s["value"] = sum(s["hold"].values())
      return out | {"status": OK, "value": sum(s["value"] for s in sleeves), "sleeves": sleeves, "decisions": decisions,
                    "fills": fills, "notes": notes}
@@ -160,12 +160,16 @@ index 31684da..9b0f527 100644
 +
 +
 +def load_x(store, end) -> pd.DataFrame | None:
-+    """R2 `ff/`의 가치 표 → 늦추기 전 가치 표. 파일 하나라도 못 읽으면 None."""
++    """R2 `ff/`의 가치 표 → 늦추기 전 가치 표. 파일 하나라도 못 읽거나 그릇의 가치 표가 비면 None."""
 +    from quant.ingest import french as F
 +    raw = {f: F.load(store, f) for f in R21.FILES}
 +    if any(v is None for v in raw.values()):
 +        return None
-+    return R21.build(raw, end=pd.Timestamp(end).normalize()).x
++    x = R21.build(raw, end=pd.Timestamp(end).normalize()).x
++    for b in X.EXEC_BOWLS:                              # BE/ME 표가 통째로 없거나 비면 '값 없음'이 아니라 못 읽은 것
++        if b != R21.U and (b not in x.columns or not x[b].notna().any()):
++            return None
++    return x
 +
 +
 +def main() -> int:
@@ -196,7 +200,7 @@ index 31684da..9b0f527 100644
 +if __name__ == "__main__":
 +    raise SystemExit(main())
 diff --git a/tests/test_us_ledger21.py b/tests/test_us_ledger21.py
-index 46e64cd..7deba71 100644
+index 46e64cd..670daa4 100644
 --- a/tests/test_us_ledger21.py
 +++ b/tests/test_us_ledger21.py
 @@ -1,4 +1,5 @@
@@ -205,7 +209,7 @@ index 46e64cd..7deba71 100644
  from datetime import date
  
  import numpy as np
-@@ -193,3 +194,186 @@ def test_empty_value_table_keeps_holdings_and_makes_no_decision():
+@@ -193,3 +194,193 @@ def test_empty_value_table_keeps_holdings_and_makes_no_decision():
      r = L.ledger_day("2027-01-29", cut(ETF, "2027-01-29"), empty, p)
      assert r["status"] == L.OK and r["decisions"] == [] and r["value"] > 0
      assert [s["hold"].keys() for s in r["sleeves"]] == [s["hold"].keys() for s in p["sleeves"]]
@@ -388,7 +392,14 @@ index 46e64cd..7deba71 100644
 +    assert "OSError" in out and "TEST01" not in out
 +
 +
-+def test_load_x_is_none_when_a_value_file_is_missing():
++def test_load_x_is_none_when_a_value_file_is_missing_or_be_me_table_is_empty_but_only_latest_year_missing_is_fine(monkeypatch):
 +    st = Store()
 +    st.get_frame = lambda k: None
 +    assert L.load_x(st, "2027-01-12") is None
++    from types import SimpleNamespace
++    from quant.ingest import french as F
++    monkeypatch.setattr(F, "load", lambda st, f: pd.DataFrame({"a": [1]}))
++    monkeypatch.setattr(R21, "build", lambda raw, end: SimpleNamespace(x=pd.DataFrame(index=pd.DatetimeIndex([]))))
++    assert L.load_x(Store(), "2027-01-12") is None            # BE/ME 표가 통째로 없음 → 못 읽음(1)
++    monkeypatch.setattr(R21, "build", lambda raw, end: SimpleNamespace(x=XT))
++    assert L.load_x(Store(), "2027-01-12").equals(XT)         # 과거 값 있음(최신 해만 빠짐) → 읽힘
