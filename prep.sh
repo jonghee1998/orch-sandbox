@@ -10,7 +10,7 @@ if [ -f reads/$K.json ]; then
   cd $D/w; git fetch -q --depth 1 https://github.com/jonghee1998/$R.git $B $H; [ -n "$B" ] && b=$($C commit-tree -m base "$B^{tree}") || b=$($C commit-tree -m empty "$(git hash-object -t tree -w /dev/null)"); h=$($C commit-tree -m change -p $b "$H^{tree}")
 elif [ -d made/$K ]; then   # 다시 만들어 본 것: 시작 커밋에 고침을 얹는다
   m=made/$K/meta.json; R=$(jq -r .repo $m); B=$(jq -r .base $m)
-  cd $D/w; git fetch -q --depth 1 https://github.com/jonghee1998/$R.git $B; b=$($C commit-tree -m base "$B^{tree}"); git checkout -q --detach $b; git apply --index $S/made/$K/change.patch; h=$($C commit-tree -m change -p $b "$(git write-tree)")
+  cd $D/w; git fetch -q --depth 1 https://github.com/jonghee1998/$R.git $B; git checkout -q --detach $B; [ ! -f $S/made/$K/pre.patch ] || git apply --index $S/made/$K/pre.patch; b=$($C commit-tree -m base "$(git write-tree)"); git apply --index $S/made/$K/change.patch; h=$($C commit-tree -m change -p $b "$(git write-tree)")
 elif [ -d planted/$K ]; then
   cp planted/$K/ask.json $D/one/; cd $D/w; git fetch -q --depth 1 https://github.com/$GITHUB_REPOSITORY.git "$(jq -r .base $S/planted/$K/meta.json)"; git checkout -q --detach FETCH_HEAD
   rm -rf .oneshot .github/workflows/oneshot.yml; git add -A; b=$($C commit-tree -m base "$(git write-tree)"); git checkout -q --detach $b; git apply --index $S/planted/$K/change.patch; h=$(msg | $C commit-tree -p $b "$(git write-tree)")
