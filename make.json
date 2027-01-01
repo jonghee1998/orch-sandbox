@@ -1,4 +1,52 @@
-{ "items": [
- { "how": "새 글", "card": 892, "repo": "Quant-Auto-Trade", "base": "dd29abfe8298c52c9e9f52d486d26822f7a8d58b", "py": true, "eng": "99f998ed47a52d46af85eb20931894f873cf0dc9" },
- { "how": "새 글", "card": 892, "repo": "Quant-Auto-Trade", "base": "dd29abfe8298c52c9e9f52d486d26822f7a8d58b", "py": true, "eng": "99f998ed47a52d46af85eb20931894f873cf0dc9" },
- { "how": "새 글", "card": 876, "repo": "Quant-Auto-Trade", "base": "cbd2de52ded669a85d0e2bb6dcc657adeaa46694", "py": true, "eng": "99f998ed47a52d46af85eb20931894f873cf0dc9" } ] }
+{
+ "items": [
+  {
+   "how": "지금",
+   "card": "C",
+   "repo": "orch-sandbox",
+   "base": "e10eda5669b751ce31e0e9456065252553fa07ba",
+   "py": true,
+   "eng": "590b8c092ec17bb85a7fffc263f37b68b9a381ad"
+  },
+  {
+   "how": "바꿈",
+   "card": "C",
+   "repo": "orch-sandbox",
+   "base": "e10eda5669b751ce31e0e9456065252553fa07ba",
+   "py": true,
+   "eng": "b6bcd3cb146d330e981ea17149033a2afab7e499"
+  },
+  {
+   "how": "지금",
+   "card": "C",
+   "repo": "orch-sandbox",
+   "base": "e10eda5669b751ce31e0e9456065252553fa07ba",
+   "py": true,
+   "eng": "590b8c092ec17bb85a7fffc263f37b68b9a381ad"
+  },
+  {
+   "how": "바꿈",
+   "card": "C",
+   "repo": "orch-sandbox",
+   "base": "e10eda5669b751ce31e0e9456065252553fa07ba",
+   "py": true,
+   "eng": "b6bcd3cb146d330e981ea17149033a2afab7e499"
+  },
+  {
+   "how": "지금",
+   "card": "C",
+   "repo": "orch-sandbox",
+   "base": "e10eda5669b751ce31e0e9456065252553fa07ba",
+   "py": true,
+   "eng": "590b8c092ec17bb85a7fffc263f37b68b9a381ad"
+  },
+  {
+   "how": "바꿈",
+   "card": "C",
+   "repo": "orch-sandbox",
+   "base": "e10eda5669b751ce31e0e9456065252553fa07ba",
+   "py": true,
+   "eng": "b6bcd3cb146d330e981ea17149033a2afab7e499"
+  }
+ ]
+}
