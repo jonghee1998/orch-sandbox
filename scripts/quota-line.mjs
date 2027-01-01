@@ -8,7 +8,7 @@ export function quotaLine(text, now) {
   let s;
   try { s = JSON.parse(text); } catch { return null; }
   if (!Array.isArray(s?.asks) || typeof s.month !== "string" || !Number.isFinite(s.bytes)) return null;
-  const sameMonth = s.month === new Date(now).toISOString().slice(0, 7);
+  const sameMonth = s.month === new Date(now + 9 * HOUR).toISOString().slice(0, 7);
   return `최근 60분 ${s.asks.filter((a) => now - a <= HOUR).length}번 · 이번 달 ${sameMonth ? s.bytes : 0}바이트`;
 }
 
