@@ -1,58 +1,12 @@
 {
  "items": [
   {
-   "how": "\ubc14\uafbc \uae00 \ub458\uc9f8",
-   "card": 8572,
+   "how": "\uc9c0\uae08 \uae00 \uccab\uc9f8",
+   "card": 8571,
    "repo": "Quant-Auto-Trade",
    "base": "5e7a61b1f7efedb73694b6e49bda8cac38bf5a79",
    "py": true,
-   "eng": "4e8d52997a238c68cc069231de15c6ccd81bfb3f",
-   "pre": "s8572"
-  },
-  {
-   "how": "\uc9c0\uae08 \uae00 \ub458\uc9f8",
-   "card": 8572,
-   "repo": "Quant-Auto-Trade",
-   "base": "5e7a61b1f7efedb73694b6e49bda8cac38bf5a79",
-   "py": true,
-   "eng": "00a99917efc21e810c7c7ab43cb68bbfc0f1c30f",
-   "pre": "s8572"
-  },
-  {
-   "how": "\ubc14\uafbc \uae00 \ub458\uc9f8",
-   "card": 8572,
-   "repo": "Quant-Auto-Trade",
-   "base": "5e7a61b1f7efedb73694b6e49bda8cac38bf5a79",
-   "py": true,
-   "eng": "4e8d52997a238c68cc069231de15c6ccd81bfb3f",
-   "pre": "s8572"
-  },
-  {
-   "how": "\ubc14\uafbc \uae00 \ub458\uc9f8",
-   "card": 8572,
-   "repo": "Quant-Auto-Trade",
-   "base": "5e7a61b1f7efedb73694b6e49bda8cac38bf5a79",
-   "py": true,
-   "eng": "4e8d52997a238c68cc069231de15c6ccd81bfb3f",
-   "pre": "s8572"
-  },
-  {
-   "how": "\uc9c0\uae08 \uae00 \ub458\uc9f8",
-   "card": 8572,
-   "repo": "Quant-Auto-Trade",
-   "base": "5e7a61b1f7efedb73694b6e49bda8cac38bf5a79",
-   "py": true,
-   "eng": "00a99917efc21e810c7c7ab43cb68bbfc0f1c30f",
-   "pre": "s8572"
-  },
-  {
-   "how": "\ubc14\uafbc \uae00 \ub458\uc9f8",
-   "card": 8572,
-   "repo": "Quant-Auto-Trade",
-   "base": "5e7a61b1f7efedb73694b6e49bda8cac38bf5a79",
-   "py": true,
-   "eng": "4e8d52997a238c68cc069231de15c6ccd81bfb3f",
-   "pre": "s8572"
+   "eng": "00a99917efc21e810c7c7ab43cb68bbfc0f1c30f"
   },
   {
    "how": "\ubc14\uafbc \uae00 \uccab\uc9f8",
@@ -63,12 +17,12 @@
    "eng": "4e8d52997a238c68cc069231de15c6ccd81bfb3f"
   },
   {
-   "how": "\ubc14\uafbc \uae00 \uccab\uc9f8",
+   "how": "\uc9c0\uae08 \uae00 \uccab\uc9f8",
    "card": 8571,
    "repo": "Quant-Auto-Trade",
    "base": "5e7a61b1f7efedb73694b6e49bda8cac38bf5a79",
    "py": true,
-   "eng": "4e8d52997a238c68cc069231de15c6ccd81bfb3f"
+   "eng": "00a99917efc21e810c7c7ab43cb68bbfc0f1c30f"
   },
   {
    "how": "\ubc14\uafbc \uae00 \uccab\uc9f8",
@@ -77,6 +31,38 @@
    "base": "5e7a61b1f7efedb73694b6e49bda8cac38bf5a79",
    "py": true,
    "eng": "4e8d52997a238c68cc069231de15c6ccd81bfb3f"
+  },
+  {
+   "how": "\uc9c0\uae08 \uae00 \uccab\uc9f8",
+   "card": 8571,
+   "repo": "Quant-Auto-Trade",
+   "base": "5e7a61b1f7efedb73694b6e49bda8cac38bf5a79",
+   "py": true,
+   "eng": "00a99917efc21e810c7c7ab43cb68bbfc0f1c30f"
+  },
+  {
+   "how": "\ubc14\uafbc \uae00 \uccab\uc9f8",
+   "card": 8571,
+   "repo": "Quant-Auto-Trade",
+   "base": "5e7a61b1f7efedb73694b6e49bda8cac38bf5a79",
+   "py": true,
+   "eng": "4e8d52997a238c68cc069231de15c6ccd81bfb3f"
+  },
+  {
+   "how": "\uc9c0\uae08 \uae00 \uccab\uc9f8",
+   "card": 8571,
+   "repo": "Quant-Auto-Trade",
+   "base": "5e7a61b1f7efedb73694b6e49bda8cac38bf5a79",
+   "py": true,
+   "eng": "00a99917efc21e810c7c7ab43cb68bbfc0f1c30f"
+  },
+  {
+   "how": "\uc9c0\uae08 \uae00 \uccab\uc9f8",
+   "card": 8571,
+   "repo": "Quant-Auto-Trade",
+   "base": "5e7a61b1f7efedb73694b6e49bda8cac38bf5a79",
+   "py": true,
+   "eng": "00a99917efc21e810c7c7ab43cb68bbfc0f1c30f"
   }
  ]
 }
