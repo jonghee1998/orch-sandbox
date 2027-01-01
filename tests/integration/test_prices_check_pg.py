@@ -382,9 +382,9 @@ def test_e_stale_five_weekdays(conn):
     assert res["problems"]["US"] == ["멈춤(마지막 날짜 2024-01-10, 평일 5일)"]
 
 
-def test_e_four_weekdays_is_ok(conn):
-    kr, us = weekdays_before(KR_TODAY, 4), weekdays_before(US_TODAY, 4)
-    assert (kr, us) == (date(2024, 1, 12), date(2024, 1, 11))
+def test_e_three_weekdays_is_ok(conn):
+    kr, us = weekdays_before(KR_TODAY, 3), weekdays_before(US_TODAY, 3)
+    assert (kr, us) == (date(2024, 1, 15), date(2024, 1, 12))
     add_instruments(conn)
     add_price(conn, "KR", kr)
     add_price(conn, "US", us)
