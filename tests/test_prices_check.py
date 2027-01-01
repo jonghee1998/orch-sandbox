@@ -116,9 +116,9 @@ def test_judge_holidays():
 
 def test_judge_stale_boundary():
     assert pc.judge("US", ok_stats(), [], date(2030, 1, 11), None, TODAY) == []   # 금 → 수: 3일
-    assert pc.judge("US", ok_stats(), [], date(2030, 1, 10), None, TODAY) == []   # 목 → 수: 4일도 조용
+    assert pc.judge("US", ok_stats(), [], date(2030, 1, 10), None, TODAY) == []   # 목 → 수: 4일까지 조용
     assert pc.judge("US", ok_stats(), [], date(2030, 1, 9), None, TODAY) == [
-        "멈춤(마지막 날짜 2030-01-09, 평일 5일)"]
+        "멈춤(마지막 날짜 2030-01-09, 평일 5일)"]   # 5일부터 멈춤
     assert pc.judge("US", ok_stats(), [], date(2030, 1, 11), None, date(2030, 1, 14)) == []  # 금 → 월: 1일
     assert fc.weekdays_after(date(2030, 1, 11), date(2030, 1, 14)) == 1
 
