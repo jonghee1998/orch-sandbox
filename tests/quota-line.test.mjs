@@ -16,6 +16,11 @@ test("지난달 기록이면 받은 양은 0", () => {
 test("지난해 같은 달 기록이면 받은 양은 0", () => {
   assert.equal(quotaLine(JSON.stringify({ asks: [], month: "2025-12", bytes: 500 }), NOW), "최근 60분 0번 · 이번 달 0바이트");
 });
+test("한국 2월 1일 0시 30분에는 2027-02 기록을 이번 달로 본다", () => {
+  const t = Date.UTC(2027, 0, 31, 15, 30);
+  assert.equal(quotaLine(JSON.stringify({ asks: [], month: "2027-02", bytes: 10 }), t), "최근 60분 0번 · 이번 달 10바이트");
+  assert.equal(quotaLine(JSON.stringify({ asks: [], month: "2027-01", bytes: 700 }), t), "최근 60분 0번 · 이번 달 0바이트");
+});
 test("파일이 없으면 기록 없음, 깨졌으면 종료 코드 1", () => {
   const dir = mkdtempSync(path.join(tmpdir(), "ql-")), bad = path.join(dir, "bad.json");
   assert.equal(execFileSync(process.execPath, [CLI, path.join(dir, "none.json")], { encoding: "utf8" }).trim(), "기록 없음");
