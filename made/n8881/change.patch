@@ -1,0 +1,501 @@
+diff --git a/docs/LAB.md b/docs/LAB.md
+index 843da3b..3036e3d 100644
+--- a/docs/LAB.md
++++ b/docs/LAB.md
+@@ -128,7 +128,19 @@ m = evaluate(prices, fx, MyStrategy(...), hypothesis="왜 될 것 같은지", pa
+ - 평가: 12개월 이상 쌓인 뒤 따로(판정 #270). 새 후보가 생기면 같은 틀에 줄을 더한다(판을 올림).
+ - 코드: `quant/forecast/ledger10.py`.
+ - U의 재료인 DB의 미국 수정 종가와 원/달러가 매일 수집의 고침(수정계수 이어 고치기·FRED 창 넓힘, [DATA_SOURCES.md](DATA_SOURCES.md))으로 바로잡혔다. 장부 규칙과 VERSION은 그대로이며, 이미 적은 날은 고치지 않는다.
+-- 21차 V1_VMT(판정 #561): 실시간 줄로 열기 전에 실행 가능한 신호 판 검산(R21X)이 먼저 — 사슬 차이 ≤ 0이거나 모름이면 열지 않고, 넘어도 여는 것은 사람 결정. (코드 `quant/forecast/round21x.py`)
++- 21차 V1_VMT(판정 #561) 미국 장부(2027-01-04~, **주문 없음**, 코드 `quant/forecast/us_ledger21.py`, 실행 `python -m quant.forecast.us_ledger21`, 아직 부르는 곳 없음 — 매일 돌리는 단계는 다음 일): 규칙은 R21X 1~5 그대로(그릇·ETF: HITEC QQQ, ENRGY XLE, MONEY XLF, MANUF XLI, BIGVAL SCHD, U SPY). 미국 거래일(`market_calendar.us_sessions`)마다 R2 `ledger/r21/v1/<날>.json`에 네 묶음(1·4·7·10월)의 보유·평가액·그날의 결정·체결을 한 번 적고 덮어쓰지 않는다. 체결·비용은 `round11.book`과 같다(결정 다음 거래일 종가, 편도 0.15%, SPY가 아닌 몫에 연 0.20%p).
++  - 시작: 2027-01-04 기록은 2025-07-31부터 이어 온 네 묶음의 2026-01-30·04-30·07-31·10-30 결정을 그날 종가에 비용 없이 산 것으로 보고 묶음마다 4분의 1, 평가액 1로 시작한다. 그 뒤 날은 앞 날 기록에서 보유와 평가액을 잇는다. 결정은 달력상 1·4·7·10월 마지막 거래일에만 한다(달 중간 날은 자료의 마지막 날이어도 결정 없음). 2025-07~2026-12의 수익은 보유를 정하는 데만 쓰고 찍지도 남기지도 않는다.
++  - 시세: DB `prices_daily`의 수정 종가(close × adj_factor)를 2024-07-01부터만 읽는다. 가치 표: R2 `ff/`(쓸 수 있는 날 + 6개월). SCHD처럼 줄이 하나도 없는 그릇은 자격이 없는 것으로 두고 나머지로 적는다.
++  - 멈춤: 줄이 있는 ETF 가운데 하나라도 그날까지 빈 거래일이 있으면 그날과 뒤 날은 적지 않고 다음 실행에 맡긴다(종료 0). 이미 적은 날은 그대로 두고 그다음 날부터 이어 적는다. 날 d를 적기 전에 d 뒤의 시세와 '쓸 수 있는 날 + 6개월'이 d 뒤인 가치 값을 지운 자료로 한 번 더 계산해 맞춰 보고, 다르거나 규칙 칸 해시(`round21.cells`)가 첫 기록과 다르거나 시세·가치 표를 못 읽으면 적지 않고 종료 코드 1이다. 공개 로그에는 날짜·건수·멈춘 이유만 남긴다(ETF 이름·비중·평가액 없음).
++  - 쓰는 값이 그날 알 수 있었는지:
++
++| 쓰는 값 | 그날 알 수 있었나 |
++|---|---|
++| 수정 종가(close × adj_factor) | 그날 종가까지만 쓴다. 뒤 배당으로 옛 값이 같은 비율로 바뀌어도 비율(수익)은 그대로 |
++| 모멘텀 m | 결정 달 앞의 11개 달(t−11~t−1) 수익 — 결정 날 전에 끝난 달만 |
++| 추세 r | 결정 날 종가와 결정 달을 포함한 최근 10개 달말 종가 — 결정 날까지의 값만 |
++| 가치 v | 켄 프렌치 BE/ME의 쓸 수 있는 날 + 6개월이 결정 날 이하인 줄만 |
++| 체결가 | 결정 날 다음 거래일 종가 — 결정 날엔 모르는 값이라 신호에 쓰지 않고 체결에만 쓴다 |
+ 
+ ### 후보 장부(사람 결정 2026-12-03, 판정 #318 ⑧) — 발견 관문은 못 넘었지만 가까웠던 규칙
+ - 무엇: B_SPX(S&P500 ETF)와 견줄 5줄 — E2_QUAL(미국 퀄리티 ETF 고정, 14차 E2), C1_JAN(1월만 러셀2000·중소형 ETF, 14차 C1), D1_HDIV(미국배당다우존스 ETF 고정, 13차 D1), D2_NDX(나스닥100 ETF 고정, 13차 D2), B1_TILT(코스피200 ↔ S&P500 원화 기울이기 0.2/0.5/0.8, 13차 B1). 모두 국내 상장 환노출 ETF. **주문 없음.** 발견을 넘은 칸이 아니라 '장부 후보'.
+diff --git a/quant/forecast/us_ledger21.py b/quant/forecast/us_ledger21.py
+new file mode 100644
+index 0000000..e0a9312
+--- /dev/null
++++ b/quant/forecast/us_ledger21.py
+@@ -0,0 +1,270 @@
++"""21차 V1_VMT 규칙의 매일 보유·평가액 장부(미국 거래일). 주문 없음 — 적기만 한다. `python -m quant.forecast.us_ledger21`.
++
++- 규칙은 R21X 1~5 그대로(`round21x.exec_frames`·`late_x`, `round21.scores`·`sleeve_decisions`·`pick`). 체결·비용은 `round11.book`과 같다:
++  결정 다음 거래일 종가, 편도 COST, SPY가 아닌 몫에 연 FEE(하루 FEE/252).
++- 시세: DB `prices_daily` 수정 종가(close × adj_factor)를 2024-07-01부터만. 가치 표: R2 `ff/`(`french.load`), 쓸 수 있는 날 + 6개월.
++- 저장: R2 `ledger/r21/v1/<미국 거래일>.json` — 한 번 적은 날은 덮어쓰지 않는다. 2027-01-04 기록은 네 묶음의 2026년 결정을 그날 종가에 비용 없이 산 것으로 보고 평가액 1로 시작한다.
++- 적기 전에 그날 뒤의 시세와 '쓸 수 있는 날 + 6개월'이 그날 뒤인 가치 값을 지운 자료로 한 번 더 계산해 맞춰 보고, 규칙 칸 해시가 첫 기록과 같은지 본다. 다르면 적지 않고 종료 코드 1.
++- 공개 로그: 날짜·건수·멈춘 이유만(ETF 이름·비중·평가액 없음). 2025-07~2026-12의 수익은 보유를 정하는 데만 쓰고 남기지 않는다.
++- 파일 이름을 ledger로 시작하지 않는다(한국 거래일 빠진 날 점검 대상이 아님).
++"""
++from __future__ import annotations
++
++import math
++import os
++import subprocess
++from datetime import date, timedelta
++
++import numpy as np
++import pandas as pd
++
++from quant import dbconn
++from quant.market_calendar import MAX_YEAR, us_sessions
++
++from . import round21 as R21
++from . import round21x as X
++
++VERSION = "v1"
++ROOT = f"ledger/r21/{VERSION}"
++START = pd.Timestamp("2027-01-04")
++PRICE_FROM = pd.Timestamp("2024-07-01")
++IDX = f"{ROOT}/index.json"
++MONTHS = list(R21.SLEEVE_MONTHS)
++FAR = pd.Timestamp("2100-01-01")
++
++
++class Stop(Exception):
++    """적지 않고 멈출 이유(로그에는 이 글만 찍는다)."""
++
++
++# ---------------------------------------------------------------- 읽기
++
++def load_prices(conn) -> dict[str, pd.Series]:
++    """미국 ETF 수정 종가(close × adj_factor), PRICE_FROM부터. 줄이 없는 ETF는 키가 없다."""
++    codes = sorted({v for b, v in R21.ETF.items() if b in R21.ALL})
++    with conn.cursor() as cur:
++        cur.execute("""select i.code, p.date, p.close * p.adj_factor from prices_daily p join instruments i on i.id = p.instrument_id
++                       where i.market = 'US' and i.code = any(%s) and p.date >= %s""", (codes, PRICE_FROM.date()))
++        rows = cur.fetchall()
++    out: dict[str, pd.Series] = {}
++    df = pd.DataFrame(rows, columns=["code", "date", "adj"])
++    for t, g in df.groupby("code"):
++        s = pd.Series(g["adj"].astype(float).to_numpy(), index=pd.DatetimeIndex(pd.to_datetime(g["date"])))
++        s = s[~s.index.duplicated(keep="last")].sort_index()
++        s = s.where(np.isfinite(s) & (s > 0)).dropna()
++        if len(s):
++            out[t] = s
++    return out
++
++
++def load_values(store) -> pd.DataFrame:
++    """가치 표(쓸 수 있는 날 + 6개월 × 그릇). 파일이 하나라도 없으면 ValueError."""
++    from quant.ingest import french as F
++    raw = {f: F.load(store, f) for f in R21.FILES}
++    if any(v is None or not len(v) for v in raw.values()):
++        raise ValueError("가치 표 없음")
++    return X.late_x(R21.build(raw, end=FAR).x)
++
++
++# ---------------------------------------------------------------- 계산
++
++def _panel(prices: dict[str, pd.Series], cal: pd.DatetimeIndex, upto: pd.Timestamp | None = None) -> tuple[pd.DataFrame, pd.DataFrame]:
++    """달력 위의 그릇별 수정 종가 P와 일 수익 R(빈 날은 빈 값). upto가 있으면 그 뒤 시세는 지운다."""
++    P = pd.DataFrame(np.nan, index=cal, columns=R21.ALL)
++    for b in R21.ALL:
++        s = prices.get(R21.ETF.get(b, ""))
++        if s is not None and len(s):
++            s = s.reindex(cal)
++            P[b] = s.where(s.index <= upto) if upto is not None else s
++    return P, P.pct_change(fill_method=None)
++
++
++def _decide(P, R, xl, d, allowed) -> dict:
++    """결정 날 T → 점수(d까지의 자료만). 달력 끝 날이 아닌 d(달 중간)는 exec_frames가 달말로 보더라도 cal이 달 끝까지 있어 걸러진다."""
++    fr = X.exec_frames(R, xl, P, last=d)
++    return R21.scores(fr, ["v", "m", "r"], allowed)
++
++
++def _start_targets(sc: dict) -> list[dict]:
++    """네 묶음의 마지막 결정(d까지 이어 온 사슬)."""
++    decs = R21.sleeve_decisions(sc)
++    if not sc or any(not x for x in decs):
++        raise Stop("시작 보유를 정할 수 없음")
++    return [x[max(x)] for x in decs]
++
++
++def _sleeve(mo, h, cash, target, decision, trade) -> dict:
++    nav = float(sum(h.values()) + cash)
++    return {"month": mo, "nav": nav, "hold": {b: float(v) for b, v in h.items() if v > 0}, "cash": float(cash),
++            "weights": {b: float(v / nav) for b, v in h.items() if v > 0}, "target": target, "decision": decision, "trade": trade}
++
++
++def day_record(prev: dict | None, d: pd.Timestamp, P, R, xl, allowed: list[str]) -> dict:
++    """d의 기록(메타 없음). prev = 앞 거래일 기록(없으면 시작 기록). d 뒤 자료는 쓰지 않아야 한다."""
++    sl = []
++    if prev is None:
++        sc = _decide(P, R, xl, d, allowed)
++        for mo, tgt in zip(MONTHS, _start_targets(sc)):
++            sl.append(_sleeve(mo, dict(tgt), 0.0, dict(tgt), None, None))
++        return {"date": str(d.date()), "nav": float(np.mean([s["nav"] for s in sl])), "sleeves": sl}
++    sc = None
++    undecided = []
++    is_dec = d in _decision_days(P.index, d)
++    if is_dec:
++        sc = _decide(P, R, xl, d, allowed)
++    for ps in prev["sleeves"]:
++        mo = ps["month"]
++        h = {b: v * (1.0 + float(np.nan_to_num(R.at[d, b]))) for b, v in ps["hold"].items()}
++        h = {b: v * ((1 - R21.FEE / 252) if b in R21.BOWLS else 1.0) for b, v in h.items()}
++        cash, trade, target = ps["cash"], None, ps["target"]
++        if ps["decision"]:                                              # 앞 날 결정을 오늘 종가에 체결
++            V = sum(h.values()) + cash
++            new = {b: w * V for b, w in ps["decision"].items()}
++            tr = sum(abs(new.get(b, 0.0) - h.get(b, 0.0)) for b in set(new) | set(h))
++            share = tr / max(V, 1e-12)
++            V -= R21.COST * tr
++            h = {b: w * V for b, w in ps["decision"].items()}
++            cash = (1 - sum(ps["decision"].values())) * V
++            trade = {"turnover": float(share), "cost": float(R21.COST * tr)}
++            target = ps["decision"]
++        decision = None
++        if is_dec and d.month == mo:
++            if d in (sc or {}):
++                p = R21.pick(sc[d], list(target))
++                decision = {b: 1.0 / R21.TOP for b in p}
++            else:
++                undecided.append(mo)
++        sl.append(_sleeve(mo, h, cash, target, decision, trade))
++    rec = {"date": str(d.date()), "nav": float(np.mean([s["nav"] for s in sl])), "sleeves": sl}
++    if undecided:
++        rec["undecided"] = undecided
++    return rec
++
++
++def _decision_days(cal: pd.DatetimeIndex, d: pd.Timestamp) -> list[pd.Timestamp]:
++    """달력 기준 1·4·7·10월 마지막 거래일 가운데 d 이하(달력은 d의 달 끝까지 있다)."""
++    from quant.forecast import round11 as R11
++    me = cal[R11.month_ends(cal)]
++    return [t for t in me if t.month in MONTHS and t <= d]
++
++
++def same(a, b) -> bool:
++    if isinstance(a, dict) and isinstance(b, dict):
++        return a.keys() == b.keys() and all(same(a[k], b[k]) for k in a)
++    if isinstance(a, (list, tuple)) and isinstance(b, (list, tuple)):
++        return len(a) == len(b) and all(same(x, y) for x, y in zip(a, b))
++    if isinstance(a, float) or isinstance(b, float):
++        return isinstance(a, (int, float)) and isinstance(b, (int, float)) and math.isclose(a, b, rel_tol=1e-9, abs_tol=1e-12)
++    return a == b
++
++
++# ---------------------------------------------------------------- 적기
++
++def _first_hole(prices: dict, cal: pd.DatetimeIndex, last: pd.Timestamp) -> pd.Timestamp | None:
++    """줄이 있는 ETF마다 첫 값 뒤 ~ last 사이에 비는 첫 거래일 가운데 가장 이른 날."""
++    best = None
++    for s in prices.values():
++        days = cal[(cal >= s.index.min()) & (cal <= last)]
++        miss = days[~days.isin(s.index)]
++        if len(miss) and (best is None or miss[0] < best):
++            best = miss[0]
++    return best
++
++
++def record(prices: dict[str, pd.Series], xl: pd.DataFrame, store, *, sha: str = "", log=print) -> dict:
++    prices = {t: s for t, s in prices.items() if s is not None and len(s)}
++    idx = store.get_json(IDX, {}) or {}
++    done = set(idx.get("days", []))
++    summary: dict = {}
++    wrote = 0
++
++    def finish(extra: dict) -> dict:
++        days = sorted(done)
++        if wrote or done != set(idx.get("days", [])):
++            store.put_json(IDX, {"version": VERSION, "start": str(START.date()), "days": days})
++        s = {"적음": wrote, "적은 날 수(전체)": len(days), "마지막 날": days[-1] if days else None} | extra
++        log(f"미국 장부(주문 없음) 요약: {s}")
++        return s
++
++    rule = R21.cells_hash(R21.cells())
++    first = store.get_json(f"{ROOT}/{START.date()}.json", None)
++    if first is not None and first.get("rule") != rule:
++        return finish({"이유": "규칙 칸 해시가 첫 기록과 다름"})
++    spy = prices.get(R21.ETF[R21.U])
++    if spy is None:
++        return finish({"이유": "SPY 시세 없음"})
++    last_px = max(s.index.max() for s in prices.values())
++    if last_px < START:
++        return finish({})
++    try:
++        end = min(last_px + pd.Timedelta(days=40), pd.Timestamp(MAX_YEAR, 12, 31))
++        cal = pd.DatetimeIndex(pd.to_datetime(us_sessions(PRICE_FROM.date(), end.date())))
++    except ValueError:
++        return finish({"이유": "미국 달력 밖"})
++    allowed = [b for b in R21.ALL if R21.ETF.get(b) in prices]
++    hole = _first_hole(prices, cal, last_px)
++    P, R = _panel(prices, cal)
++    sessions = list(cal[(cal >= START) & (cal <= last_px)])
++    prev_day = None
++    for d in sessions:
++        path = f"{ROOT}/{d.date()}.json"
++        ds = str(d.date())
++        if ds in done or store.get_json(path, None) is not None:       # 한 번 적은 날은 그대로
++            done.add(ds)
++            prev_day = d
++            continue
++        if hole is not None and d >= hole:                              # 빈 거래일이 낀 날과 뒤 날은 다음 실행에
++            log(f"미국 장부: {ds} 기다림(시세 빈 날)")
++            return finish({"기다림": ds})
++        prev = None
++        if prev_day is not None:
++            prev = store.get_json(f"{ROOT}/{prev_day.date()}.json", None)
++            if prev is None:
++                return finish({"이유": "앞 날 기록 없음"})
++        try:
++            rec = day_record(prev, d, P, R, xl, allowed)
++            P2, R2 = _panel(prices, cal, upto=d)                        # 뒤 시세를 지운 자료로 한 번 더
++            chk = day_record(prev, d, P2, R2, xl[xl.index <= d], allowed)
++        except Stop as e:
++            return finish({"이유": str(e)})
++        if not same(rec, chk):
++            log(f"미국 장부: {ds} 뒤 자료를 지운 계산과 다름 → 안 적음")
++            return finish({"이유": "뒤 자료를 지운 계산과 다름"})
++        store.put_json(path, rec | {"version": VERSION, "rule": rule, "code": sha,
++                                    "written_at": pd.Timestamp.now(tz="UTC").isoformat(timespec="seconds")})
++        done.add(ds)
++        prev_day = d
++        wrote += 1
++    return finish({})
++
++
++def execute(load, store, *, sha: str = "", log=print) -> int:
++    """load() → (시세, 가치 표). 못 읽으면 적지 않고 1. 종료 코드: 이유가 있으면 1, 기다림·정상은 0."""
++    try:
++        prices, xl = load()
++        s = record(prices, xl, store, sha=sha, log=log)
++    except Exception as e:  # noqa: BLE001 — 메시지에 자료 이름이 들어갈 수 있어 종류 이름만
++        log(f"미국 장부: 실패({type(e).__name__})")
++        return 1
++    return 1 if "이유" in s else 0
++
++
++def main() -> int:
++    from quant.dl.store import R2, configured
++    if not configured():
++        print("미국 장부: R2 키 없음 → 적지 못함")
++        return 1
++    if not os.environ.get("DATABASE_URL"):
++        print("미국 장부: DATABASE_URL 키 없음 → 적지 못함")
++        return 1
++    sha = subprocess.run(["git", "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip() or "unknown"
++    store = R2()
++
++    def load():
++        with dbconn.connect(os.environ["DATABASE_URL"]) as conn:
++            return load_prices(conn), load_values(store)
++    return execute(load, store, sha=sha)
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/tests/test_us_ledger21.py b/tests/test_us_ledger21.py
+new file mode 100644
+index 0000000..94ad47e
+--- /dev/null
++++ b/tests/test_us_ledger21.py
+@@ -0,0 +1,194 @@
++"""21차 V1_VMT 미국 장부(주문 없음): 합성 시세·합성 가치 표·가짜 저장소만, 인터넷·DB 없음."""
++from __future__ import annotations
++
++import json
++
++import numpy as np
++import pandas as pd
++import pytest
++
++from quant.forecast import round11 as R11
++from quant.forecast import round21 as R21
++from quant.forecast import round21x as X
++from quant.forecast import us_ledger21 as L
++from quant.market_calendar import us_sessions
++
++CAL = pd.DatetimeIndex(pd.to_datetime(us_sessions(pd.Timestamp("2024-07-01").date(), pd.Timestamp("2027-03-31").date())))
++NAMES = ["QQQ", "XLE", "XLF", "XLI", "SPY"]
++
++
++class Store:
++    def __init__(self):
++        self.j = {}
++
++    def get_json(self, k, default=None):
++        return self.j.get(k, default)
++
++    def put_json(self, k, v):
++        self.j[k] = json.loads(json.dumps(v, default=str))
++
++
++def synth_prices(end="2027-02-12", short=None) -> dict:
++    """합성 수정 종가. short={'XLE': 2}면 그 ETF의 마지막 2일을 뺀다."""
++    rng = np.random.default_rng(7)
++    out = {}
++    for i, t in enumerate(NAMES):
++        s = pd.Series(100 * np.exp(np.cumsum(rng.normal(0.0002 * (i + 1), 0.01, len(CAL)))), index=CAL)
++        s = s[s.index <= pd.Timestamp(end)]
++        out[t] = s.iloc[:-(short or {}).get(t, 0) or None]
++    return out
++
++
++def synth_x() -> pd.DataFrame:
++    rng = np.random.default_rng(11)
++    idx = pd.DatetimeIndex([pd.Timestamp(y, 1, 1) for y in range(1990, 2028)])
++    return pd.DataFrame(rng.normal(0, 1, (len(idx), 5)), index=idx, columns=["HITEC", "ENRGY", "MONEY", "MANUF", "BIGVAL"])
++
++
++def run(prices, store, x=None):
++    logs = []
++    s = L.record(prices, synth_x() if x is None else x, store, log=logs.append)
++    return s, logs
++
++
++def days_of(store):
++    return sorted(k[len(L.ROOT) + 1:-5] for k in store.j if not k.endswith("index.json"))
++
++
++def rec(store, day):
++    return store.j[f"{L.ROOT}/{day}.json"]
++
++
++def old_chain(prices, upto):
++    """같은 자료에 옛 코드(round21x.exec_frames → round21.scores·sleeve_decisions)만 돌린 묶음별 결정."""
++    P, R = L._panel(prices, CAL)
++    allowed = [b for b in R21.ALL if R21.ETF[b] in prices]
++    fr = X.exec_frames(R, synth_x(), P, last=pd.Timestamp(upto))
++    return R21.sleeve_decisions(R21.scores(fr, ["v", "m", "r"], allowed)), R
++
++
++# 바뀜·그대로·없을 때(SCHD): 2027-01-04 첫 기록과 공개 로그
++def test_first_record_holds_2026_decisions_without_schd_and_logs_nothing_private():
++    store = Store()
++    px = synth_prices("2027-01-04")
++    s, logs = run(px, store)
++    r = rec(store, "2027-01-04")
++    decs, _ = old_chain(px, "2027-01-04")
++    assert s["적음"] == 1 and r["nav"] == 1.0 and days_of(store) == ["2027-01-04"]
++    assert [sl["month"] for sl in r["sleeves"]] == [1, 4, 7, 10]
++    want = [decs[k][pd.Timestamp(d)] for k, d in enumerate(["2026-01-30", "2026-04-30", "2026-07-31", "2026-10-30"])]
++    for sl, w in zip(r["sleeves"], want):
++        assert sl["target"] == w and sl["weights"] == w and sl["nav"] == 1.0
++        assert sl["decision"] is None and sl["trade"] is None and "BIGVAL" not in sl["hold"]
++    assert r["rule"] == R21.cells_hash(R21.cells())
++    text = " ".join(map(str, logs))
++    for bad in NAMES + ["SCHD", "HITEC", "ENRGY", "MONEY", "MANUF", "BIGVAL", "nav", "weights"]:
++        assert bad not in text
++
++
++# 바뀜·다른 곳: 1월 결정(01-29)과 02-01 체결·비용, 달 중간 01-15 무결정, 평가액이 round11.book과 같음
++def test_january_decision_trade_cost_mid_month_and_book_parity():
++    store = Store()
++    run(synth_prices("2027-01-15"), store)
++    assert all(sl["decision"] is None for sl in rec(store, "2027-01-15")["sleeves"])
++    before = json.dumps(rec(store, "2027-01-15"), sort_keys=True)
++    px = synth_prices("2027-02-12")
++    run(px, store)
++    assert json.dumps(rec(store, "2027-01-15"), sort_keys=True) == before
++    decs, R = old_chain(px, "2027-02-12")
++    r29, r201 = rec(store, "2027-01-29"), rec(store, "2027-02-01")
++    assert r29["sleeves"][0]["decision"] == decs[0][pd.Timestamp("2027-01-29")]
++    assert all(sl["decision"] is None for sl in r29["sleeves"][1:])
++    t = [sl["trade"] for sl in r201["sleeves"]]
++    assert t[1:] == [None, None, None] and 0 < t[0]["turnover"] <= 1.0
++    assert t[0]["cost"] == pytest.approx(R21.COST * t[0]["turnover"] * (r201["sleeves"][0]["nav"] + t[0]["cost"]), rel=1e-9)
++    days = days_of(store)
++    start = pd.Timestamp("2027-01-04")
++    cs = pd.Series(R21.COST, index=CAL)
++    cs.loc[start] = 0.0
++    navs = []
++    for k in range(4):
++        dd = {CAL[CAL.searchsorted(start) - 1]: rec(store, "2027-01-04")["sleeves"][k]["target"]}
++        dd |= {pd.Timestamp(d): rec(store, d)["sleeves"][k]["decision"] for d in days if rec(store, d)["sleeves"][k]["decision"]}
++        navs.append(R11.book(R[R21.ALL], pd.Series(0.0, index=CAL), dd, start, cs, 0.0, extra_fee={b: R21.FEE for b in R21.BOWLS})[0])
++    want = pd.concat(navs, axis=1).mean(axis=1)
++    assert len(days) == 29
++    for d in days:
++        assert rec(store, d)["nav"] == pytest.approx(float(want[pd.Timestamp(d)]), rel=1e-9)
++
++
++# 바뀜: d 뒤 시세·가치 줄을 쓰면 적지 않고 종료 1, 규칙 칸 해시가 다르면 종료 1
++def test_look_ahead_and_rule_hash_stop_with_exit_one(monkeypatch):
++    a, b = Store(), Store()
++    run(synth_prices("2027-01-08"), a)
++    x = synth_x()
++    x.loc[pd.Timestamp("2027-01-06")] = 50.0                       # d 뒤 쓸 수 있는 값은 01-04 기록에 안 쓰임
++    run(synth_prices("2027-01-08"), b, x=x)
++    assert rec(a, "2027-01-04")["sleeves"] == rec(b, "2027-01-04")["sleeves"]
++    real = X.exec_frames
++
++    def leaky(R, xl, P, *, last=None):
++        fr = real(R, xl, P, last=last)
++        peek = float(P.loc[P.index > last, "U"].notna().sum())
++        for f in fr.values():
++            f.loc["ENRGY", "m"] += peek * 100.0
++        return fr
++    monkeypatch.setattr(X, "exec_frames", leaky)
++    store = Store()
++    px = synth_prices("2027-01-08")
++    assert L.execute(lambda: (px, synth_x()), store, log=lambda *_: None) == 1 and days_of(store) == []
++    monkeypatch.setattr(X, "exec_frames", real)
++    monkeypatch.setattr(R21, "cells_hash", lambda cs: "다른해시")
++    assert L.execute(lambda: (px, synth_x()), a, log=lambda *_: None) == 1
++    assert days_of(a) == ["2027-01-04", "2027-01-05", "2027-01-06", "2027-01-07", "2027-01-08"]
++
++
++# 없을 때: XLE만 늦음 → 그날과 뒤 날은 다음 실행에(종료 0), 채워지면 이어 적음
++def test_late_etf_waits_then_resumes():
++    store = Store()
++    s, _ = run(synth_prices("2027-01-08", short={"XLE": 2}), store)
++    assert s["기다림"] == "2027-01-07" and s["적음"] == 3 and "이유" not in s
++    assert L.execute(lambda: (synth_prices("2027-01-08", short={"XLE": 2}), synth_x()), store, log=lambda *_: None) == 0
++    s2, _ = run(synth_prices("2027-01-08"), store)
++    assert s2["적음"] == 2 and "기다림" not in s2 and days_of(store)[-1] == "2027-01-08"
++
++
++# 없을 때: 파일만 쓰고 끊긴 뒤 다시 돌림 → 적은 파일은 그대로, 그다음 날부터 이어 적음
++def test_rerun_keeps_written_and_continues_after_crash():
++    store = Store()
++    run(synth_prices("2027-01-06"), store)
++    store.j[L.IDX]["days"] = ["2027-01-04"]
++    rec(store, "2027-01-05")["marker"] = "keep"
++    s, _ = run(synth_prices("2027-01-08"), store)
++    assert rec(store, "2027-01-05")["marker"] == "keep"
++    assert s["적음"] == 2 and s["적은 날 수(전체)"] == 5
++
++
++# 없을 때: 시세나 가치 표를 못 읽음 → 적지 않고 종료 1, 시세는 수정 종가를 2024-07-01부터만 읽음
++def test_unreadable_inputs_exit_one_and_load_prices_query():
++    store, logs = Store(), []
++
++    def boom():
++        raise ValueError("가치 표 없음")
++    assert L.execute(boom, store, log=logs.append) == 1 and store.j == {} and "ValueError" in logs[0]
++    seen = {}
++
++    class Cur:
++        def __enter__(self):
++            return self
++
++        def __exit__(self, *a):
++            return False
++
++        def execute(self, sql, params):
++            seen["sql"], seen["params"] = sql, params
++
++        def fetchall(self):
++            return [("SPY", pd.Timestamp("2027-01-04").date(), 2.0), ("SPY", pd.Timestamp("2027-01-05").date(), 3.0)]
++
++    class Conn:
++        def cursor(self):
++            return Cur()
++    out = L.load_prices(Conn())
++    assert "close * p.adj_factor" in seen["sql"] and seen["params"][1] == pd.Timestamp("2024-07-01").date()
++    assert list(out["SPY"]) == [2.0, 3.0] and "SCHD" not in out
