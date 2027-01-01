@@ -1,18 +1,11 @@
 {
  "items": [
   {
-   "how": "888 첫째",
-   "card": 8881,
+   "how": "888 둘째",
+   "card": 8882,
    "repo": "Quant-Auto-Trade",
    "base": "67c58c511583500408b5894d5757214194fb7a7a",
-   "py": true,
-   "eng": "cec7a35fb4257009976aff4d18a33b9b3d556fa4"
-  },
-  {
-   "how": "891",
-   "card": 8911,
-   "repo": "Quant-Auto-Trade",
-   "base": "07631d686234bda471164c7ec12458a757420079",
+   "pre": "n8881",
    "py": true,
    "eng": "cec7a35fb4257009976aff4d18a33b9b3d556fa4"
   }
