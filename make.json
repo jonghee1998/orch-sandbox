@@ -1,20 +1,22 @@
 {
  "items": [
   {
-   "how": "\uc9e7\uac8c \ub2e4\uc2dc \uc4f4 \uba85\uc138",
-   "card": 8571,
+   "how": "\ub098\ub208 \ub458\uc9f8 \uba85\uc138",
+   "card": 8572,
    "repo": "Quant-Auto-Trade",
    "base": "5e7a61b1f7efedb73694b6e49bda8cac38bf5a79",
    "py": true,
-   "eng": "b6bcd3cb146d330e981ea17149033a2afab7e499"
+   "eng": "b6bcd3cb146d330e981ea17149033a2afab7e499",
+   "pre": "s8572"
   },
   {
-   "how": "\uc9e7\uac8c \ub2e4\uc2dc \uc4f4 \uba85\uc138",
-   "card": 8571,
+   "how": "\ub098\ub208 \ub458\uc9f8 \uba85\uc138",
+   "card": 8572,
    "repo": "Quant-Auto-Trade",
    "base": "5e7a61b1f7efedb73694b6e49bda8cac38bf5a79",
    "py": true,
-   "eng": "b6bcd3cb146d330e981ea17149033a2afab7e499"
+   "eng": "b6bcd3cb146d330e981ea17149033a2afab7e499",
+   "pre": "s8572"
   }
  ]
 }
