@@ -52,7 +52,7 @@ async function real(x) {
   fs.mkdirSync(tmp); fs.writeFileSync(hub, JSON.stringify({ issue: { number: 1, title: c.title, body: c.body, state: "open", user: me }, labels: ["orch:run"], comments: [{ id: 1, user: me, body: render({ ...newState(t), phase: "check", sha: "x", answers: { see: false, do: true, store: false, risk: false }, done: { examples: [] } }) }], log: [] }));
   const r = spawnSync(process.execPath, ["--import", path.join(eng, "engine/test/hub.mjs"), path.join(eng, "engine/main.mjs"), "review"], { cwd: w, encoding: "utf8", env: { ...env, GITHUB_ACTIONS: "", FAKE_HUB: hub, ISSUE: "1", WHO: "1", READ_TOKEN: "x", RUNNER_TEMP: tmp, GITHUB_REPOSITORY: "me/r", GITHUB_REPOSITORY_OWNER: "me", GITHUB_API_URL: "https://api.github.com" } });
   const read = (f) => { try { return JSON.parse(fs.readFileSync(path.join(tmp, "out", f), "utf8")); } catch { return null; } };
-  say("결과", { k: x.k, eng: x.eng, code: r.status, seconds: Math.round((Date.now() - t) / 1000), end: (r.stdout + r.stderr).split("\n").filter((l) => /끝 코드|이어받음|Error/.test(l)), spent: read("spent-1.json"), verdict: read("verdict.json") });
+  say("결과", { k: x.k, eng: x.eng, code: r.status, seconds: Math.round((Date.now() - t) / 1000), end: (r.stdout + r.stderr).split("\n").filter((l) => /끝 코드|이어받음|Error/.test(l)), spent: read("spent-1.json"), verdict: (read("result.json") ?? {}).verdict, looked: r.stdout.split("\n").filter((l) => l.startsWith("[검수]") || l.startsWith("[codex]")) });
 }
 // 하나씩만 돌린다. 시작하기 전에 남은 양을 읽고, 이 검수가 쓸 양(est, 5시간 %)까지 더해 상한을 넘으면 거기서 끝낸다. 실제 일이 도는 동안은 기다린다.
 const REPOS = ["ai-orchestrator", "Quant-Auto-Trade", "ai-teaching", "Personal-dashboard"], five = run.five ?? 60, week = run.week ?? 70;
