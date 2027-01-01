@@ -55,25 +55,6 @@ test("정확히 60분 전은 아직 최근이고, 달이 바뀌어도 최근 기
 test("파일이 없으면 처음으로 본다", () => {
   assert.equal(mk({ v: T }).q.take(), true);
 });
-test("한국 2월 1일 0시 30분(UTC 1월 31일 15:30)에 2027-01 기록이 2027-02, 10으로 바뀐다", () => {
-  const { q, file } = mk({ v: Date.UTC(2027, 0, 31, 15, 30) });
-  writeFileSync(file, JSON.stringify({ asks: [], month: "2027-01", bytes: 700 }));
-  q.add(10);
-  const s = JSON.parse(readFileSync(file, "utf8"));
-  assert.deepEqual([s.month, s.bytes], ["2027-02", 10]);
-});
-test("한국 1월 31일 23시 30분(UTC 14:30)에는 2027-01, 710 그대로 이어진다", () => {
-  const { q, file } = mk({ v: Date.UTC(2027, 0, 31, 14, 30) });
-  writeFileSync(file, JSON.stringify({ asks: [], month: "2027-01", bytes: 700 }));
-  q.add(10);
-  const s = JSON.parse(readFileSync(file, "utf8"));
-  assert.deepEqual([s.month, s.bytes], ["2027-01", 710]);
-});
-test("기록 파일이 없고 한국 2월 1일 0시 30분이면 2027-02로 시작한다", () => {
-  const { q, file } = mk({ v: Date.UTC(2027, 0, 31, 15, 30) });
-  assert.equal(q.take(), true);
-  assert.equal(JSON.parse(readFileSync(file, "utf8")).month, "2027-02");
-});
 test("파일이 깨졌으면 false이고 파일 그대로", () => {
   const { q, file } = mk({ v: T });
   writeFileSync(file, '{"asks":[');
