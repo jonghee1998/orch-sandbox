@@ -104,7 +104,7 @@ test('page.tsx가 lib/filings의 getFilings를 쓴다', () => {
 });
 
 test('세 상태 문구와 안전한 원문 링크가 있다', () => {
-  for (const s of ['최근 공시', '최근 90일 공시가 없어요', '공시는 수집이 연결되면 채워져요', '전자공시(OpenDART)', '미국 SEC 공시',
+  for (const s of ['최근 공시', '최근 90일 공시가 없어요', '공시는 수집이 연결되면 표시', '전자공시(OpenDART)', '미국 SEC 공시',
     '접수일 기준이에요. 같은 날 안의 순서는 정확하지 않을 수 있어요.', '>원문</a>']) {
     assert.ok(page.includes(s), s);
   }
@@ -119,7 +119,7 @@ test('카드는 재무 카드 조건 안, 재무 카드 바로 아래에만 있�
   assert.ok(start > 0);
   const end = page.indexOf('</>) : item && (', start);
   assert.ok(end > start, '재무 조건 분기의 끝');
-  const fund = page.indexOf('재무는 다음 수집 뒤 채워져요', start);
+  const fund = page.indexOf('재무는 다음 수집 뒤 표시', start);
   const card = page.indexOf('<h2>최근 공시', start);
   assert.ok(fund > start && card > fund && card < end, '재무 카드 다음, 조건 안');
   assert.equal(page.split('최근 공시').length - 1, 1, "'최근 공시' 제목은 한 곳");
@@ -128,7 +128,7 @@ test('카드는 재무 카드 조건 안, 재무 카드 바로 아래에만 있�
 });
 
 test('기존 섹션 순서는 그대로다', () => {
-  const order = ['기간 수익률', '왜 올랐나', '<h2>근거</h2>', '1년 흐름과 위험', '<h2>재무', '<h2>최근 공시', '<TermsLink />'];
+  const order = ['기간 수익률', '왜 움직였나', '<h2>근거</h2>', '1년 흐름과 위험', '<h2>재무', '<h2>최근 공시', '<TermsLink />'];
   const idx = order.map((s) => page.indexOf(s));
   idx.forEach((v, i) => assert.ok(v >= 0, order[i]));
   for (let i = 1; i < idx.length; i++) assert.ok(idx[i] > idx[i - 1], `${order[i - 1]} → ${order[i]}`);

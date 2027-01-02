@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, statSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { ROUTES, serverErrorIn, overflowed } from '../scripts/screens/routes.mjs';
+import { ROUTES, serverErrorIn, overflowed, retBroken } from '../scripts/screens/routes.mjs';
 
 function pages(dir) {
   const out = [];
@@ -30,8 +30,30 @@ test('서버 오류 화면·가로 넘침 판정', () => {
   assert.equal(overflowed({ scrollWidth: 392, clientWidth: 390 }), true);
 });
 
+test('하루 늦은 장면(/?late)이 늦음 안내 글자를 찾는다', () => {
+  const r = ROUTES.find((x) => x.path === '/?late');
+  assert.ok(r && r.data === 'late' && r.text === '미국 시세 늦음');
+  assert.ok(!ROUTES.some((x) => x.path === '/?stopped'));
+});
+
+test('종목 고른 기준·종목 글·지표 빈 글 장면이 목록에 있다', () => {
+  const by = (p) => ROUTES.find((x) => x.path === p);
+  assert.equal(by('/trend?data')?.data, true);
+  assert.deepEqual(by('/trend?data&kr')?.click, ['한국', '주식']);
+  assert.ok(by('/trend?data&kr').text.includes('전체 2,884개 중 거래대금(최근 20거래일 평균) 상위 300개'));
+  for (const p of ['/stock/TEST01?data', '/stock/TEST02?data', '/stock/TEST04?data', '/stock/TEST05?data', '/indicator/spx?data']) assert.equal(by(p)?.data, true, p);
+  assert.equal(new Set(['TEST01', 'TEST02', 'TEST04', 'TEST05'].map((c) => by(`/stock/${c}?data`).text)).size, 4);   // 글 있음·이유 없음·작성 전·밀림이 서로 다른 글자
+});
+
 test("CI가 부르는 npm run screens가 화면 테스트를 실행한다", () => {
   // 재발 방지: CI(ci.yml screens 잡)는 `npm run screens`를 부른다. 스크립트가 빠지면 잡이 "Missing script"로 실패했다(#468 첫 CI).
   const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
   assert.match(pkg.scripts?.screens ?? "", /scripts\/screens\/run\.mjs/);
+});
+
+test('수익률 칸: 두 줄이거나 넘치면 문제, 한 줄이면 통과', () => {
+  assert.equal(retBroken({ lines: 2, scrollWidth: 58, clientWidth: 58 }), true); // '+408.7' / '%'
+  assert.equal(retBroken({ lines: 1, scrollWidth: 80, clientWidth: 70 }), true);
+  assert.equal(retBroken({ lines: 1, scrollWidth: 67, clientWidth: 70 }), false);
+  assert.ok(ROUTES.find((x) => x.path === '/trend?data&kr').watch.includes('Q:copper'));
 });

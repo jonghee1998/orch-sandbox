@@ -18,7 +18,7 @@ from . import dart, sec, sources as S, store, universe as U
 from .http import Fetch, HttpError, redact, requests_fetch
 from quant.kr_calendar import is_kr_session, is_kr_weekend, kr_sessions
 
-from .quality import check_prices
+from .quality import check_prices, split_us_holiday_rows
 
 ENV = {"tiingo": ["TIINGO_TOKEN"], "fred": ["FRED_API_KEY"], "kr": ["DATA_GO_KR_KEY"],
        "naver": ["NAVER_CLIENT_ID", "NAVER_CLIENT_SECRET"], "finnhub": ["FINNHUB_TOKEN"], "sec": ["SEC_USER_AGENT"], "opendart": ["OPENDART_KEY"]}
@@ -96,8 +96,10 @@ def plan(env: dict, today: date, days: int, kr_have: set[tuple[str, str]] | None
     if env.get("TIINGO_TOKEN"):
         # Tiingo 무료 한도는 시간당 50건인데 대상이 그보다 많다 → 긴 과거용 펀드(실험실 관문 전용)는 긴 백필(days ≥ 365) 때만, 맨 먼저 받는다
         hist = U.US_HISTORY if days >= 365 else []
-        for t in hist + U.US_ETFS + U.US_STOCKS:  # 주식도 시세가 있어야 트렌드의 '주식'이 채워진다
+        for t in hist + U.US_ETFS + U.US_STOCKS + U.LEDGER_ONLY:  # 주식도 시세가 있어야 트렌드의 '주식'이 채워진다
             begin = min(start, us_last[t] - timedelta(days=ADJ_OVERLAP_DAYS)) if t in us_last else start
+            if t in U.LEDGER_ONLY and t not in us_last:  # 장부 전용을 처음 받을 때는 장부 시작 날부터(그 뒤는 다른 종목과 같은 길)
+                begin = min(begin, date.fromisoformat(U.LEDGER_FROM))
             jobs.append(("tiingo", t, lambda f, t=t, begin=begin: S.tiingo_daily(
                 f, t, begin, today, env["TIINGO_TOKEN"], strict_adj=True), "prices"))
     if env.get("FRED_API_KEY"):
@@ -161,14 +163,18 @@ def plan(env: dict, today: date, days: int, kr_have: set[tuple[str, str]] | None
     return jobs
 
 
+SLOW_SOURCES = ("opendart", "sec")  # 오늘 받았으면 뒤로 미루는 재무 소스
+
+
 def order_jobs(jobs: list, done: dict[Key, str], gap_keys: set[Key]) -> list:
-    """① 매일 몫 중 오늘 못 받은 것(data.go.kr stock:·etf:는 success여도) ② 빈 날 채우기 ③ 오늘 success·partial인 매일 몫.
+    """① 앞 묶음: 시세·지표·뉴스는 오늘 받았어도 매번(1~2분이라 아낄 시간이 없다), 재무는 오늘 못 받은 것
+    ② 한국 빈 날 채우기 ③ 오늘 success·partial인 재무(opendart·sec: 하루에 새 값이 거의 없고 오래 걸린다).
     묶음 안은 plan 순서(안정 정렬)."""
     def group(j) -> int:
         key = j[:2]
         if key in gap_keys:
             return 1
-        if done.get(key) in ("success", "partial") and not (j[0] == "data.go.kr" and j[1].startswith(("stock:", "etf:"))):
+        if j[0] in SLOW_SOURCES and done.get(key) in ("success", "partial"):
             return 2
         return 0
     return sorted(jobs, key=group)
@@ -202,7 +208,7 @@ def run(env: dict, fetch: Fetch, conn=None, today: date | None = None, days: int
         reconnect: Callable[[], object] | None = None, now: datetime | None = None) -> dict:
     """budget_s: 이 시간을 넘기면 남은 작업은 시작하지 않고 '시간 부족'으로 남긴다.
     (Actions 제한 시간에 걸려 로그·요약 없이 통째로 취소되는 일을 막는다)
-    DB가 있으면 오늘 아직 못 받은 작업부터 돌고, 매일 몫을 시작하지 못한 소스를 ingest_runs에 실패로 적는다.
+    DB가 있으면 시세·지표·뉴스는 매번 먼저, 재무는 오늘 못 받은 것부터 돌고, 매일 몫을 시작하지 못한 소스를 ingest_runs에 실패로 적는다.
     reconnect: 새 DB 연결을 여는 함수. 오래 걸리는 수집 동안 DB(Neon)가 잠들어 연결이 끊기면
     다시 연결해 그 작업의 저장부터 이어 간다(전에는 실행 전체가 실패했다).
     now: 실행 시작 시각(시간대 필수, 기본은 지금). KST 자정을 넘겨 끝나도 시간 부족은 시작한 날에 적는다."""
@@ -219,6 +225,7 @@ def run(env: dict, fetch: Fetch, conn=None, today: date | None = None, days: int
         out(f"키 없음 → 건너뜀: {', '.join(missing)}")
     summary = {"ok": 0, "failed": 0, "rows": 0, "issues": 0, "skipped": 0}
     state = {"conn": conn, "reconnects": 0}
+    dropped_by_day: dict[str, int] = {}  # 버린 미국 휴장일 줄 수(날짜별)
 
     def relink():
         """끊긴 연결을 버리고 새 연결로 바꾼다. 그 뒤의 DB 작업은 모두 새 연결을 쓴다."""
@@ -282,7 +289,7 @@ def run(env: dict, fetch: Fetch, conn=None, today: date | None = None, days: int
     done: dict[Key, str] = {}
     if track:  # 위 조회들은 db()를 거치지 않고 conn을 그대로 쓰므로, 다시 연결할 수 있는 이 읽기는 반드시 그 뒤에 둔다
         done = db(lambda c: store.runs_today(c, at))
-        jobs = order_jobs(jobs, done, gap_keys)  # 안정 정렬: 오늘 못 받은 매일 몫 → 빈 날 채우기 → 오늘 받은 매일 몫
+        jobs = order_jobs(jobs, done, gap_keys)  # 안정 정렬: 앞 묶음(시세·지표·뉴스 + 못 받은 재무) → 빈 날 채우기 → 오늘 받은 재무
     tried: set[Key] = set()
     skipped: set[Key] = set()
     kr_saved = False  # 이번 실행에서 한국 전 종목 일별 시세가 1줄 이상 저장됐는지
@@ -312,6 +319,7 @@ def run(env: dict, fetch: Fetch, conn=None, today: date | None = None, days: int
             results = list(pool.map(lambda j: timed(j[2]), batch)) if len(batch) > 1 else [timed(batch[0][2])]
             for (source, dataset, _, kind), (rows, err, secs) in zip(batch, results):
                 issues: list[str] = []
+                keep, dropped = rows, []
                 n = fixed = 0
                 if err is None:
                     try:
@@ -338,11 +346,12 @@ def run(env: dict, fetch: Fetch, conn=None, today: date | None = None, days: int
                                 issues = [*issues, why]
                         if is_kr_daily(source, dataset) and (why := kr_base_issue(rows)):
                             issues.insert(0, why)  # 저장은 앞 20개·500자까지라 맨 앞이어야 다른 점검에 밀려 사라지지 않는다
+                        keep, dropped = split_us_holiday_rows(rows) if kind == "prices" else (rows, [])
                         if conn:
-                            def save(c, source=source, dataset=dataset, kind=kind, rows=rows, issues=issues):
+                            def save(c, source=source, dataset=dataset, kind=kind, rows=keep, issues=issues):
                                 run_id = store.start_run(c, source, dataset)
                                 # 새 줄을 저장하기 전에(겹치는 날의 옛 계수가 남아 있을 때) 옛 줄의 수정계수를 이어 고친다
-                                fx = store.rescale_us_adj(c, rows) if source == "tiingo" else 0
+                                fx = store.rescale_us_adj(c, rows) if source == "tiingo" and rows else 0
                                 k = SAVE[kind](c, rows) if rows else 0
                                 store.finish_run(c, run_id, "partial" if issues else "success", k, "; ".join(issues[:20]) or None)
                                 c.commit()
@@ -350,14 +359,17 @@ def run(env: dict, fetch: Fetch, conn=None, today: date | None = None, days: int
                             n, fixed = db(save)
                             kr_saved = kr_saved or (n > 0 and is_kr_daily(source, dataset))
                         else:
-                            n = len(rows)
+                            n = len(keep)
                     except Exception as e:  # 한 소스 실패가 나머지를 막지 않는다
                         err = e
                 if err is None:
                     summary["ok"] += 1
                     summary["rows"] += n
                     summary["issues"] += len(issues)
-                    out(f"{source} {dataset}: {n}건" + (f", 점검 {len(issues)}" if issues else "") + f" ({secs:.0f}초)"
+                    for r in dropped:
+                        dropped_by_day[str(r["date"])] = dropped_by_day.get(str(r["date"]), 0) + 1
+                    out(f"{source} {dataset}: {n}건" + (f", 점검 {len(issues)}" if issues else "")
+                        + (f", 휴장일 버림 {len(dropped)}줄" if dropped else "") + f" ({secs:.0f}초)"
                         + (f", 수정계수 이어 고침 {fixed}줄" if fixed else ""))
                     continue
                 if conn:
@@ -412,7 +424,13 @@ def run(env: dict, fetch: Fetch, conn=None, today: date | None = None, days: int
     short = [f"{source} {left}개" for source, left in notes.items() if left]
     if short:  # Actions 화면에 경고로 뜨는 줄 — 소스 이름과 개수만
         out(f"::warning title=수집 시간 부족::{', '.join(short)}")
-    out(f"합계: 성공 {summary['ok']}, 실패 {summary['failed']}, {summary['rows']}건, 점검 {summary['issues']}, 건너뜀 {summary['skipped']}")
+    drop_note = ""
+    if dropped_by_day:
+        total = sum(dropped_by_day.values())
+        days_txt = (next(iter(dropped_by_day)) if len(dropped_by_day) == 1
+                    else ", ".join(f"{d} {c}줄" for d, c in sorted(dropped_by_day.items())))
+        drop_note = f", 휴장일 버림 {total}줄({days_txt})"
+    out(f"합계: 성공 {summary['ok']}, 실패 {summary['failed']}, {summary['rows']}건, 점검 {summary['issues']}, 건너뜀 {summary['skipped']}{drop_note}")
     return summary
 
 

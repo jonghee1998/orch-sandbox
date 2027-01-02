@@ -1,13 +1,13 @@
 // 화면 DB 읽기 공유 캐시: 작업자 메모리(memo) → Cloudflare Workers 캐시(caches.default) → DB 순서로 읽는다.
 // 바인딩·배포 설정이 필요 없다. caches.default가 없는 곳(로컬·테스트·Node)에서는 메모리 → DB로 바로 읽는다.
-// 모든 방문자가 같이 쓰는 저장소다. 누구에게나 같은 공용 시장 데이터만 넣는다(로그인·관심 종목·관리자·상황판 값 금지).
+// 모든 방문자가 같이 쓰는 저장소다. 누구에게나 같은 공용 시장 데이터(종목 설명 글 포함)만 넣는다(로그인·관심 종목·관리자·상황판 값 금지).
 import { memo } from './memo';
 
 /** DB에서 읽은 지 이 시간이 지나면 다시 읽는다(메모리에 머문 시간까지 합쳐서). */
 export const SHARED_TTL_MS = 600_000;
 
 // 담는 값의 타입(MarketData·Detail·EventData·Filing)을 바꾸면 SHAPE를 올린다 — 배포 직후 옛 모양이 새 화면에 섞이지 않게.
-const SHAPE = 'v3';
+const SHAPE = 'v5';
 const cacheUrl = (key: string) => `http://cache.local/quant-auto-trade/${SHAPE}/${encodeURIComponent(key)}`;
 
 type Stamped<T> = { at: number; value: T };

@@ -371,15 +371,15 @@ def weekdays_before(today, n):
     return d
 
 
-def test_e_stale_five_weekdays(conn):
-    kr, us = weekdays_before(KR_TODAY, 5), weekdays_before(US_TODAY, 5)
-    assert (kr, us) == (date(2024, 1, 11), date(2024, 1, 10))
+def test_e_stale_four_weekdays(conn):
+    kr, us = weekdays_before(KR_TODAY, 4), weekdays_before(US_TODAY, 4)
+    assert (kr, us) == (date(2024, 1, 12), date(2024, 1, 11))
     add_instruments(conn)
     add_price(conn, "KR", kr)
     add_price(conn, "US", us)
     res, _ = check(conn)
-    assert res["problems"]["KR"] == ["멈춤(마지막 날짜 2024-01-11, 평일 5일)"]
-    assert res["problems"]["US"] == ["멈춤(마지막 날짜 2024-01-10, 평일 5일)"]
+    assert res["problems"]["KR"] == ["멈춤(마지막 날짜 2024-01-12, 평일 4일)"]
+    assert res["problems"]["US"] == ["멈춤(마지막 날짜 2024-01-11, 평일 4일)"]
 
 
 def test_e_three_weekdays_is_ok(conn):
@@ -394,10 +394,10 @@ def test_e_three_weekdays_is_ok(conn):
 
 def test_e2_weekend_row_does_not_hide_stale(conn):
     base_rows(conn, markets=("US",))
-    add_price(conn, "KR", weekdays_before(KR_TODAY, 5))
+    add_price(conn, "KR", weekdays_before(KR_TODAY, 4))
     add_price(conn, "KR", date(2024, 1, 13))
     res, _ = check(conn)
-    assert res["problems"]["KR"] == ["weekend 1", "멈춤(마지막 날짜 2024-01-11, 평일 5일)"]
+    assert res["problems"]["KR"] == ["weekend 1", "멈춤(마지막 날짜 2024-01-12, 평일 4일)"]
     assert res["problems"]["US"] == []
 
 

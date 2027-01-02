@@ -28,7 +28,7 @@ def test_build_payload_shape_and_nulls():
     assert p["breadth"] == {"above": 1, "total": 2}
     kinds = {(u["market"], u["kind"]) for u in p["universe"]}
     assert ("US", "업종") in kinds and ("W", "나라") in kinds and ("US", "주식") in kinds
-    assert "미국은" in p["summary"] and "VIX" in p["summary"]
+    assert "미국 " in p["summary"] and "VIX" in p["summary"]
     assert [n["where"] for n in p["news"]] == ["미국", "한국"]
 
 
@@ -95,11 +95,29 @@ def test_signals_three_lights():
     assert SN.signals(px, {})["state"] is None  # 위험 데이터 없으면 판단 안 함
 
 
+def _uni():
+    return ([{"market": "KR", "kind": "주식"}] * 3 + [{"market": "KR", "kind": "업종"}] * 2 + [{"market": "US", "kind": "주식"}]
+            + [{"market": "US", "kind": "업종"}] * 2 + [{"market": "W", "kind": "나라"}])
+
+
 def test_coverage_counts():
-    uni = [{"market": "KR", "kind": "주식"}] * 3 + [{"market": "US", "kind": "업종"}] * 2
-    c = SN.coverage(uni, {"stock": 2879})
-    assert c["KR/주식"] == {"shown": 3, "total": 2879, "note": "거래대금 상위"}
-    assert c["US/업종"]["note"] == "직접 고른 대표 목록" and "total" not in c["US/업종"]
+    c = SN.coverage(_uni(), {"stock": 2879, "etf": 1206})
+    days = SN.KR_VALUE_DAYS
+    assert c["KR/주식"] == {"shown": 3, "total": 2879, "note": f"거래대금(최근 {days}거래일 평균) 상위"}
+    assert c["KR/업종"] == {"shown": 2, "total": 1206, "note": f"거래대금(최근 {days}거래일 평균, 레버리지·인버스 제외) 상위"}
+    assert c["US/주식"] == {"shown": 1, "note": "미국 대형주"}
+    assert c["US/업종"] == {"shown": 2, "note": "업종 대표·반도체·금·장기 국채 ETF"}
+    assert c["W/나라"] == {"shown": 1, "note": "나라·지역 대표 ETF"}
+
+
+def test_coverage_kr_without_totals_keeps_same_note():
+    c = SN.coverage(_uni(), {})
+    assert "total" not in c["KR/주식"] and c["KR/주식"]["note"] == f"거래대금(최근 {SN.KR_VALUE_DAYS}거래일 평균) 상위"
+    assert not any("직접 고른" in v["note"] for v in c.values())
+
+
+def test_pick_kr_window_uses_same_constant():
+    assert SN.KR_VALUE_DAYS == 20
 
 
 def test_copper_quote_has_unit_and_note():
@@ -126,3 +144,67 @@ def test_quote_dates_differ_per_kr_index():
     kospi = pd.Series([1.0, 2.0], index=pd.to_datetime(["2026-12-17", "2026-12-18"]))
     vkospi = pd.Series([1.0, 2.0], index=pd.to_datetime(["2026-12-16", "2026-12-17"]))
     assert SN.quote("korea", "가짜", kospi)["date"] == "2026-12-18" and SN.quote("vkospi", "가짜", vkospi)["date"] == "2026-12-17"
+
+
+def test_gap_day_달력으로_아는_것():
+    from datetime import date as D
+    # 성탄절 주: 미국 12-25 휴장·주말, 12-28 거래일(값은 다음 날 들어옴)
+    assert SN.gap_day(D(2026, 12, 25), "US") == {"date": "2026-12-25", "closed": "성탄절"}
+    assert SN.gap_day(D(2026, 12, 26), "US") == {"date": "2026-12-26", "closed": "주말"}
+    assert SN.gap_day(D(2026, 12, 28), "US") == {"date": "2026-12-28", "due": "2026-12-29"}
+    assert SN.gap_day(D(2027, 7, 5), "US")["closed"] == "독립기념일 대체휴일"
+    # 한국: 12-24 값은 다음 한국 거래일(12-28)에 들어오고, 12-31은 '연말'(휴장을 또 붙이지 않는다)
+    assert SN.gap_day(D(2026, 12, 24), "KR") == {"date": "2026-12-24", "due": "2026-12-28"}
+    assert SN.gap_day(D(2026, 12, 31), "KR") == {"date": "2026-12-31", "closed": "연말"}
+    # 달력 범위 밖(한국 2028년)은 지어내지 않고 모른다. 12-30은 거래일이지만 들어올 날이 2028년
+    assert SN.gap_day(D(2027, 12, 30), "KR") == {"date": "2027-12-30"}
+    assert SN.gap_day(D(2028, 1, 3), "KR") == {"date": "2028-01-03"}
+    assert SN.gap_day(D(2028, 1, 1), "KR") == {"date": "2028-01-01", "closed": "주말"}
+
+
+def test_build_payload_gap_칸():
+    p = SN.build_payload(_px(), {}, [], as_of="2024-02-23")  # 미국 마지막 시세 금요일 2024-02-23, 한국 시세 없음
+    json.dumps(p)
+    us = p["gap"]["US"]
+    assert len(us) == SN.GAP_DAYS and us[0] == {"date": "2024-02-24", "closed": "주말"}
+    assert us[2] == {"date": "2024-02-26", "due": "2024-02-27"}
+    assert p["gap"]["KR"] is None  # 마지막 시세 날이 없으면 null
+
+
+def test_sync_since_fills_missing_clears_dropped_and_payload_has_note_round():
+    import datetime as dt
+
+    class Conn:
+        def __init__(self):
+            self.ran = []
+
+        def cursor(self):
+            return self
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def executemany(self, q, rows):
+            self.ran.append((" ".join(q.split()), rows))
+
+        def execute(self, q, args=None):
+            self.ran.append((" ".join(q.split()), args))
+
+        def commit(self):
+            pass
+    uni = [{"market": "KR", "code": "TEST01"}, {"market": "W", "code": "EWJ"}, {"market": "KR", "code": "TEST01"}]
+    c = Conn()
+    SN.sync_since(c, {"universe": uni})
+    (ins, rows), (clr, args) = c.ran
+    assert rows == [("KR:TEST01",), ("W:EWJ",)] and "coalesce(stock_notes.since, now())" in ins          # 없거나 비면 지금, 이미 있으면 그대로
+    assert clr.startswith("update stock_notes set since = null") and args == (["KR:TEST01", "W:EWJ"],)    # 목록에서 빠진 종목은 비움
+    c = Conn()
+    SN.sync_since(c, {"universe": []})
+    assert c.ran == []                                                                                   # 목록을 모르면 건드리지 않음
+    now = dt.datetime(2027, 1, 2, 22, tzinfo=SN.KST9)
+    assert SN.note_round(now) == (dt.datetime(2027, 1, 2, 12, tzinfo=SN.KST9), dt.datetime(2027, 1, 9, 12, tzinfo=SN.KST9))
+    notes = SN.build_payload(_px(), {}, [], as_of="2024-02-23", now=now)["notes"]
+    assert notes == {"round": "2027-01-02T12:00+09:00", "next": "2027-01-09T12:00+09:00"}

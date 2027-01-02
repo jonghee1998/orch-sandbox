@@ -37,7 +37,7 @@ def first_weekday(year: int) -> date:
 # 규칙 표·재사용
 
 def test_rules_and_reuse():
-    assert pc.MARKETS == ("KR", "US") and pc.STALE_WEEKDAYS == 3 and pc.PRICES_STALE_WEEKDAYS == 3 and pc.MAX_DAYS == 89
+    assert pc.MARKETS == ("KR", "US") and pc.STALE_WEEKDAYS == 3 and pc.MAX_DAYS == 89
     assert pc.RULES["US"]["source"] == "tiingo" and pc.RULES["KR"]["source"] == "data.go.kr"
     assert pc.RULES["US"]["cal_min"] == MIN_YEAR and pc.RULES["KR"]["cal_max"] == KR_MAX_YEAR
     assert pc.weekdays_after is fc.weekdays_after and pc.local_today is fc.local_today
@@ -115,9 +115,9 @@ def test_judge_holidays():
 
 
 def test_judge_stale_boundary():
-    assert pc.judge("US", ok_stats(), [], date(2030, 1, 11), None, TODAY) == []   # 금 → 수: 3일까지 조용
+    assert pc.judge("US", ok_stats(), [], date(2030, 1, 11), None, TODAY) == []   # 금 → 수: 3일
     assert pc.judge("US", ok_stats(), [], date(2030, 1, 10), None, TODAY) == [
-        "멈춤(마지막 날짜 2030-01-10, 평일 4일)"]   # 목 → 수: 4일부터 멈춤
+        "멈춤(마지막 날짜 2030-01-10, 평일 4일)"]
     assert pc.judge("US", ok_stats(), [], date(2030, 1, 11), None, date(2030, 1, 14)) == []  # 금 → 월: 1일
     assert fc.weekdays_after(date(2030, 1, 11), date(2030, 1, 14)) == 1
 
@@ -135,15 +135,15 @@ def test_out_of_range_is_not_problem():
 
 
 def test_non_trading_rows_do_not_hide_stale():
-    thu = date(2030, 1, 9)
+    thu = date(2030, 1, 10)
     sat = date(2030, 1, 12)
-    assert fc.weekdays_after(thu, TODAY) == 5 and sat.weekday() == 5
+    assert fc.weekdays_after(thu, TODAY) == 4 and sat.weekday() == 5
     dates = [thu, sat]
     latest = pc.last_trading_day("US", dates, TODAY)
     assert latest == thu
     hol, _ = pc.calendar_issues("US", dates)
     assert pc.judge("US", ok_stats(weekend=1), hol, latest, None, TODAY) == [
-        "weekend 1", "멈춤(마지막 날짜 2030-01-09, 평일 5일)"]
+        "weekend 1", "멈춤(마지막 날짜 2030-01-10, 평일 4일)"]
 
 
 # run · main (가짜 conn)
