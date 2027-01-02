@@ -52,13 +52,19 @@ export function encode(entries) {
 const STAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z ?/;
 
 export function decode(text) {
+  return decodeAll(text).shots;
+}
+
+// shots: 되돌린 사진, missed: 시작 줄은 있는데 되돌리지 못한 사진 이름(끝 줄 없음·다른 글 끼임·PNG 아님)
+export function decodeAll(text) {
   const shots = new Map();
+  const seen = [];
   let cur = null;
   let buf = [];
   for (const raw of String(text).split(/\r?\n/)) {
     // 로그 조각 경계마다 줄 앞에 BOM(U+FEFF)이 끼는 일이 있다(12-18 #693 실제 로그: 큰 사진 1장이 그래서 안 풀림).
     const line = raw.replace(/^\uFEFF/, "").replace(STAMP, "");
-    if (line.startsWith(BEGIN)) { cur = line.slice(BEGIN.length).trim(); buf = []; continue; }
+    if (line.startsWith(BEGIN)) { cur = line.slice(BEGIN.length).trim(); seen.push(cur); buf = []; continue; }
     if (cur && line.startsWith(END)) {
       const name = line.slice(END.length).trim();
       if (name === cur && /^[\w.-]+\.png$/.test(name)) {
@@ -74,7 +80,8 @@ export function decode(text) {
       else { cur = null; buf = []; } // 중간에 다른 글이 끼면 그 사진은 버린다
     }
   }
-  return shots;
+  const missed = [...new Set(seen)].filter((n) => !shots.has(n));
+  return { shots, missed };
 }
 
 function main(argv) {
@@ -90,10 +97,11 @@ function main(argv) {
     return 0;
   }
   if (mode === "in" && a && b) {
-    const shots = decode(fs.readFileSync(a, "utf8"));
+    const { shots, missed } = decodeAll(fs.readFileSync(a, "utf8"));
     fs.mkdirSync(b, { recursive: true });
     for (const [name, data] of shots) fs.writeFileSync(path.join(b, name), data);
     console.log(`사진 ${shots.size}장 저장: ${[...shots.keys()].join(", ") || "(없음)"}`);
+    if (missed.length) console.log(`못 되돌린 사진: ${missed.join(", ")}`);
     return shots.size ? 0 : 1;
   }
   console.error("쓰는 법: log-dump.mjs out [폴더] | log-dump.mjs in <로그> <폴더>");
