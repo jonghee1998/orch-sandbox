@@ -97,7 +97,12 @@ function main(argv) {
     return 0;
   }
   if (mode === "in" && a && b) {
-    const { shots, missed } = decodeAll(fs.readFileSync(a, "utf8"));
+    let text;
+    try { text = fs.readFileSync(a, "utf8"); } catch (e) {
+      if (e && e.code === "ENOENT") { console.error(`로그 파일 ${a} 없음`); return 1; }
+      throw e; // 있는데 못 읽는 다른 오류는 전처럼 그대로
+    }
+    const { shots, missed } = decodeAll(text);
     fs.mkdirSync(b, { recursive: true });
     for (const [name, data] of shots) fs.writeFileSync(path.join(b, name), data);
     console.log(`사진 ${shots.size}장 저장: ${[...shots.keys()].join(", ") || "(없음)"}`);
