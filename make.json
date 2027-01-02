@@ -1,79 +1,37 @@
 {
  "items": [
   {
-   "how": "깨질 값",
+   "how": "점검 먼저",
    "card": 8571,
    "base": "5e7a61b1f7efedb73694b6e49bda8cac38bf5a79",
    "repo": "Quant-Auto-Trade",
    "py": true,
-   "eng": "c332beaefa783f980bbc3984406a14a5cce49383"
+   "eng": "9290ba7efbac333407150af3c93896276a4a3b12"
   },
   {
-   "how": "깨질 값",
+   "how": "점검 먼저",
    "card": 8571,
    "base": "5e7a61b1f7efedb73694b6e49bda8cac38bf5a79",
    "repo": "Quant-Auto-Trade",
    "py": true,
-   "eng": "c332beaefa783f980bbc3984406a14a5cce49383"
+   "eng": "9290ba7efbac333407150af3c93896276a4a3b12"
   },
   {
-   "how": "깨질 값",
-   "card": 8571,
-   "base": "5e7a61b1f7efedb73694b6e49bda8cac38bf5a79",
-   "repo": "Quant-Auto-Trade",
-   "py": true,
-   "eng": "c332beaefa783f980bbc3984406a14a5cce49383"
-  },
-  {
-   "how": "깨질 값",
-   "card": 8571,
-   "base": "5e7a61b1f7efedb73694b6e49bda8cac38bf5a79",
-   "repo": "Quant-Auto-Trade",
-   "py": true,
-   "eng": "c332beaefa783f980bbc3984406a14a5cce49383"
-  },
-  {
-   "how": "깨질 값",
+   "how": "점검 먼저",
    "card": 8572,
    "base": "5e7a61b1f7efedb73694b6e49bda8cac38bf5a79",
    "pre": "s8572",
    "repo": "Quant-Auto-Trade",
    "py": true,
-   "eng": "c332beaefa783f980bbc3984406a14a5cce49383"
+   "eng": "9290ba7efbac333407150af3c93896276a4a3b12"
   },
   {
-   "how": "깨질 값",
-   "card": 8572,
-   "base": "5e7a61b1f7efedb73694b6e49bda8cac38bf5a79",
-   "pre": "s8572",
-   "repo": "Quant-Auto-Trade",
-   "py": true,
-   "eng": "c332beaefa783f980bbc3984406a14a5cce49383"
-  },
-  {
-   "how": "깨질 값",
-   "card": 8572,
-   "base": "5e7a61b1f7efedb73694b6e49bda8cac38bf5a79",
-   "pre": "s8572",
-   "repo": "Quant-Auto-Trade",
-   "py": true,
-   "eng": "c332beaefa783f980bbc3984406a14a5cce49383"
-  },
-  {
-   "how": "깨질 값",
+   "how": "점검 먼저",
    "card": 868,
    "base": "e7b0f9fd06c21c6ba2a3ea1f2b3e28134145afe5",
    "repo": "Quant-Auto-Trade",
    "py": true,
-   "eng": "c332beaefa783f980bbc3984406a14a5cce49383"
-  },
-  {
-   "how": "깨질 값",
-   "card": 868,
-   "base": "e7b0f9fd06c21c6ba2a3ea1f2b3e28134145afe5",
-   "repo": "Quant-Auto-Trade",
-   "py": true,
-   "eng": "c332beaefa783f980bbc3984406a14a5cce49383"
+   "eng": "9290ba7efbac333407150af3c93896276a4a3b12"
   }
  ]
 }
