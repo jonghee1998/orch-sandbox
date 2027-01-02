@@ -9,3 +9,5 @@
 
 필요한 것: Node 22, Python 3.12
 로컬 확인: `pip install -r requirements.txt && npm ci && npm run typecheck && npm test && npm run build`
+개발 서버: `npm run dev`
+화면 사진: `npm run screens`
