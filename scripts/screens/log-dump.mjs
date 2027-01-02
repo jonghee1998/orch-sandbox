@@ -93,7 +93,7 @@ function main(argv) {
     const text = encode(names.map((name) => ({ name, data: fs.readFileSync(path.join(dir, name)) })));
     process.stdout.write(text);
     const printed = text.split("\n").filter((l) => l.startsWith(BEGIN)).length; // 크기 한도로 뺀 사진은 세지 않는다
-    console.log(`사진 ${printed}장을 로그에 찍음. 되돌리기: node <엔진>/screens-log.mjs in <잡 로그> <폴더>`);
+    console.log(`사진 ${printed}장을 로그에 찍음. 되돌리기: node scripts/screens/log-dump.mjs in <잡 로그> <폴더>`);
     return 0;
   }
   if (mode === "in" && a && b) {

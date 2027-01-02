@@ -37,9 +37,17 @@ test('작은 사진 둘은 2장', () => {
   assert.match(dump({ 'a-390.png': 10, 'b-390.png': 10 }).out, /사진 2장을 로그에 찍음/);
 });
 
+test('마지막 줄의 되돌리기 안내는 있는 파일 이름이다', () => {
+  const lines = dump({ 'a-390.png': 10 }).out.trim().split('\n');
+  const last = lines[lines.length - 1];
+  assert.equal(last, '사진 1장을 로그에 찍음. 되돌리기: node scripts/screens/log-dump.mjs in <잡 로그> <폴더>');
+  assert.ok(existsSync('scripts/screens/log-dump.mjs'));
+  assert.doesNotMatch(last, /screens-log/);
+});
+
 test('한도보다 큰 사진 하나뿐이면 0장, 끝나는 번호는 0', () => {
   const { out, code } = dump({ 'a-390.png': 5 * 1024 * 1024 });
-  assert.match(out, /사진 0장을 로그에 찍음/);
+  assert.match(out, /사진 0장을 로그에 찍음\. 되돌리기: node scripts\/screens\/log-dump\.mjs in /);
   assert.equal(code, 0);
 });
 
