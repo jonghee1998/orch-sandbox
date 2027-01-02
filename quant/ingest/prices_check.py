@@ -27,8 +27,7 @@ from .filings_check import RULES as _FC_RULES
 from .filings_check import local_today, weekdays_after
 
 MARKETS = ("KR", "US")
-STALE_WEEKDAYS = 3  # 종목별 점검(coverage_check)이 가져다 쓴다 — 그대로 3
-PRICES_STALE_WEEKDAYS = 3  # 시세 표 전체 멈춤: 평일 3일까지는 조용, 4일부터 멈춤
+STALE_WEEKDAYS = 3
 MAX_DAYS = 89
 
 RULES: dict[str, dict] = {
@@ -166,7 +165,7 @@ def judge(market: str, stats: dict, holidays, latest_day: date | None, runs: dic
             problems.append("멈춤(마지막 날짜 없음)")
         else:
             gap = weekdays_after(latest_day, today)
-            if gap > PRICES_STALE_WEEKDAYS:
+            if gap > STALE_WEEKDAYS:
                 problems.append(f"멈춤(마지막 날짜 {latest_day.isoformat()}, 평일 {gap}일)")
     failed = int((runs or {}).get("failed") or 0)
     if failed > 0:

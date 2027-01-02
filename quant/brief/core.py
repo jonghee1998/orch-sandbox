@@ -3,10 +3,10 @@ from __future__ import annotations
 
 import hashlib
 import re
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from ..snapshot import _home_ok
+from ..snapshot import _home_ok, note_round
 from . import when as W
 
 PARTS = ("main", "why-kr-stock", "why-kr-etf", "why-us")
@@ -96,7 +96,44 @@ def trend_targets(universe: list[dict], bench: dict, n: int = TOP_N) -> dict[str
     return parts
 
 
-CHUNK = 22   # 한 번에 맡기는 종목 수. 2026-11-27: 한국 주식 66개를 한 번에 맡기자 AI가 조사 없이 전부 "이유를 못 찾았어요"로 채웠다
+def price_day_of(market: str, price_days: Any) -> str | None:
+    """종목 하나의 시세 날짜. 한국은 KR, 나머지(미국·나라 ETF W)는 US. 모르면(칸 없음·null·글자 아님) None."""
+    v = price_days.get("KR" if market == "KR" else "US") if isinstance(price_days, dict) else None
+    return v if isinstance(v, str) and v else None
+
+
+def _aware(t: Any) -> datetime | None:
+    """시간대 있는 시각으로. 시각이 아니면 None, 시간대가 없으면 UTC로 본다."""
+    if not isinstance(t, datetime):
+        return None
+    return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
+
+
+def due_notes(universe: list[dict], bench: dict, rows: Any, now: datetime) -> dict[str, list[dict]]:
+    """이번에 AI에게 맡길 종목, 부분(PARTS)별. 단 한 곳. rows = {키: (since, asked_at)}(종목 설명 표).
+    쓸 종목 = since가 있고 회차 시작보다 앞이며, asked_at이 없거나 회차 시작보다 앞인 종목(다른 조건 없음).
+    회차 시작 = 지금보다 앞선 가장 늦은 토요일 낮 12시(한국). 표를 못 읽었으면(rows가 dict가 아님) 0개."""
+    parts: dict[str, list[dict]] = {"why-kr-stock": [], "why-kr-etf": [], "why-us": []}
+    if not isinstance(rows, dict):
+        return parts
+    start = note_round(now)[0]
+    top = {e["key"]: e for items in trend_targets(universe, bench).values() for e in items}       # 목록 순위가 있는 종목(조사 순서에만 쓴다)
+    for u in universe:
+        key = f"{u['market']}:{u['code']}"
+        since, asked = (rows.get(key) or (None, None))
+        since, asked = _aware(since), _aware(asked)
+        if since is None or since >= start or (asked is not None and asked >= start):
+            continue
+        e = top.get(key) or {"key": key, "code": u["code"], "name": u["name"], "market": u["market"], "kind": u["kind"],
+                             "returns": dict(zip(("1개월", "3개월", "6개월"), u["r"])),
+                             "benchmark": dict(zip(("1개월", "3개월", "6개월"), bench.get(u["market"], [None] * 3))), "lists": []}
+        part = "why-kr-stock" if (e["market"], e["kind"]) == ("KR", "주식") else "why-kr-etf" if e["market"] == "KR" else "why-us"
+        if e not in parts[part]:
+            parts[part].append(e)
+    return parts
+
+
+CHUNK = 22  # 한 번에 맡기는 종목 수. 2026-11-27: 한국 주식 66개를 한 번에 맡기자 AI가 조사 없이 전부 "이유를 못 찾았어요"로 채웠다
 
 
 def best_rank(e: dict) -> int:
@@ -274,18 +311,12 @@ def check_main(out: dict, inp: dict) -> dict:
         news.append({"id": str(x.get("id") or _id(links[0]["url"])), "cat": x["cat"], "title": _s(x.get("title"), f"news[{i}].title", 90),
                      "summary": summary, "meaning": _s(x.get("meaning"), f"news[{i}].meaning", 200),
                      "where": "한국" if x.get("where") == "한국" else "미국",
-                     "outlets": int(x.get("outlets") or len(links)), "links": links, **_score(x)})
+                     "outlets": int(x.get("outlets") or len(links)), "links": links})
     if len(news) < 3:
         raise BriefError("news: 최소 3개")
     skipped: list[str] = []
     return {"today": today, "market": market, "news": news, "quoteWhy": _quote_why(out.get("quotes"), inp, skipped), "quoteSkipped": skipped,
             "quoteDates": quote_dates(inp.get("quotes"))}
-
-
-def _score(x: dict) -> dict:
-    """뉴스가 앞으로 주가에 좋은지(+1)·나쁜지(−1)·상관없는지(0). 나중에 실제 수익과 맞춰 볼 기록이다(화면에 안 보임)."""
-    v = x.get("score")
-    return {"score": v} if isinstance(v, int) and not isinstance(v, bool) and v in (-1, 0, 1) else {}
 
 
 def _opt(v: Any, cap: int) -> str | None:
@@ -355,6 +386,7 @@ def _quote_why(quotes: Any, inp: dict, skipped: list | None = None) -> dict:
 
 def check_why(out: dict, inp: dict) -> dict:
     keys = {e["key"] for e in inp.get("items", [])}
+    days = {e["key"]: e["priceDay"] for e in inp.get("items", []) if isinstance(e.get("priceDay"), str) and e["priceDay"]}
     items = {}
     for key, x in _obj(_obj(out, "출력").get("items"), "items").items():   # items가 없으면 실패, 빈 객체면 0개로 정상
         if key not in keys or not isinstance(x, dict):
@@ -368,7 +400,7 @@ def check_why(out: dict, inp: dict) -> dict:
             items[key] = {"line": _s(x.get("line"), f"{key}.line", 60), "text": _s(x.get("text"), f"{key}.text", 500),
                           "tags": [str(t)[:12] for t in tags[:4]],
                           "confidence": x.get("confidence") if x.get("confidence") in ("높음", "보통", "낮음") else "낮음",
-                          "evidence": ev, **_score(x)}
+                          "evidence": ev, **({"priceDay": days[key]} if key in days else {})}   # 날짜는 AI가 아니라 입력의 것
         except BriefError:
             continue  # 한 종목이 잘못돼도 나머지는 살린다
     # 조사 없이 같은 문장을 여러 종목에 복사한 것은 버린다(화면에는 아무 말도 안 뜨는 편이 낫다). 이전 날 값도 지우게 키를 남긴다.
@@ -378,7 +410,12 @@ def check_why(out: dict, inp: dict) -> dict:
     dropped = [k for k, x in items.items() if seen[_norm(x["text"])] >= 3 or (not x["evidence"] and x["confidence"] == "낮음")]
     for k in dropped:
         del items[k]
-    return {"items": items, "dropped": dropped}
+    asked = [e["key"] for e in inp.get("items", [])]
+    none = [k for k in dict.fromkeys(k for k in (out.get("none") if isinstance(out.get("none"), list) else []) if isinstance(k, str))
+            if k in keys and k not in items and k not in dropped]       # 조사했지만 뚜렷한 이유가 없는 종목(글이 있거나 버려진 종목은 제외)
+    if len(asked) >= CHUNK and not items and len(none) == len(asked):
+        raise BriefError("한 조각이 모두 none: 조사 없이 채운 것으로 봄")     # 2026-11-27: 66개를 조사 없이 모두 '못 찾음'으로 채웠다
+    return {"items": items, "dropped": dropped, "none": none}
 
 
 def _norm(text: str) -> str:
@@ -419,71 +456,8 @@ def merge(payload: dict, parts: dict[str, dict], generated_at: str | None = None
         _merge_kr(ai, parts["kr"])
     if "quotes" in parts:
         _merge_quotes(ai, parts["quotes"])
-    if set(parts) - REWRITES:     # 다시 쓰기만 한 실행은 종목 이유·작성 시각(뉴스 점수 평가가 글 쓴 시각으로 씀)을 건드리지 않는다
-        why = dict(ai.get("why") or {})
-        for name, part in parts.items():
-            if name.startswith("why"):
-                for k in part.get("dropped", []):
-                    why.pop(k, None)
-                why.update(part["items"])
-        ai["why"] = why
+    if "main" in parts:     # 홈 작성 시각은 main을 새로 저장할 때만 바꾼다. 종목 글(stock_notes)·지표 다시 쓰기만이면 그대로
         ai["generatedAt"] = generated_at or datetime.now(W.KST).isoformat(timespec="minutes")
     if data_date:
         ai["date"] = data_date  # 어느 날 데이터로 썼나(같은 데이터면 예약 실행이 다시 쓰지 않게)
     return {**payload, "ai": ai}
-
-
-# ------------------------------------------------------------------ 뉴스 점수 장부(계획 #151)
-SCORE_COLS = ("generated_at", "data_date", "brief_date", "run_id", "kind", "key", "market", "item_kind", "score", "confidence", "outlets", "cat",
-              "fresh", "part", "n_news", "side", "rules_version", "model")
-
-
-def rules_version(text: str) -> str:
-    """docs/BRIEF.md의 '뉴스 점수' 절(다음 ## 제목 전까지) 내용 해시 앞 12자. 평가 기간에 지침이 바뀌었는지 가려낸다."""
-    import hashlib
-    m = re.search(r"^## 뉴스 점수.*?(?=^## )", text, flags=re.S | re.M)
-    return hashlib.sha256((m.group(0) if m else "").strip().encode()).hexdigest()[:12]
-
-
-def _side(lists: list[str]) -> str | None:
-    s = {x for x in ("강한", "약한") for l in lists or [] if x in l}
-    return "둘 다" if len(s) == 2 else next(iter(s), None)
-
-
-def score_rows(ai: dict, brief_date: str, *, parts: dict | None = None, inputs: dict | None = None, run_id: str | None = None,
-               rules: str | None = None, model: str | None = None) -> list[dict]:
-    """저장된 ai(뉴스·종목 이유) → 점수 장부 줄. parts·inputs(이번 실행에서 검사한 부분과 그 입력)가 있으면 '이번에 새로 썼나'(fresh)와
-    종목 정보(종류·뉴스 수·강한/약한)를 채운다. 없으면(옛 기록 옮기기) 그 칸은 비운다. 점수 칸이 없으면 score는 None(0과 구분)."""
-    base = {"generated_at": ai.get("generatedAt"), "data_date": ai.get("date"), "brief_date": brief_date, "run_id": run_id, "rules_version": rules, "model": model}
-    known = parts is not None
-    rows = []
-    main_fresh = ("main" in parts) if known else None
-    for n in ai.get("news") or []:
-        rows.append({**base, "kind": "뉴스", "key": str(n.get("id")), "market": n.get("where"), "item_kind": None, "score": n.get("score"), "confidence": None,
-                     "outlets": n.get("outlets"), "cat": n.get("cat"), "fresh": main_fresh, "part": "main" if main_fresh else None, "n_news": None, "side": None})
-    where = {}
-    if known:
-        for name, part in parts.items():
-            if name.startswith("why"):
-                src = {e["key"]: e for e in ((inputs or {}).get(name) or {}).get("items", [])}
-                for k in part.get("items", {}):
-                    where[k] = (name, src.get(k) or {})
-    for k, x in (ai.get("why") or {}).items():
-        name, e = where.get(k, (None, {}))
-        rows.append({**base, "kind": "종목", "key": k, "market": "한국" if k.startswith("KR:") else "미국" if k.startswith("US:") else None,
-                     "item_kind": e.get("kind"), "score": x.get("score"), "confidence": x.get("confidence"), "outlets": None, "cat": None,
-                     "fresh": (name is not None) if known else None, "part": name, "n_news": len(e["news"]) if "news" in e else None, "side": _side(e.get("lists"))})
-    return rows
-
-
-def score_counts(rows: list[dict]) -> dict:
-    """건수만(수익·가격과 맞추지 않는다): 날짜 수, 종류별 +1/0/−1/빈칸, 이번에 새로 쓴 비율."""
-    out = {"날짜 수": len({r["brief_date"] for r in rows}), "줄 수": len(rows)}
-    for kind in ("뉴스", "종목"):
-        rs = [r for r in rows if r["kind"] == kind]
-        c = {lab: sum(1 for r in rs if r["score"] == v) for lab, v in (("+1", 1), ("0", 0), ("−1", -1), ("빈칸", None))}
-        c["새로 쓴 것"] = sum(1 for r in rs if r.get("fresh") is True)
-        c["넘어온 것"] = sum(1 for r in rs if r.get("fresh") is False)
-        out[kind] = c
-    return out
-

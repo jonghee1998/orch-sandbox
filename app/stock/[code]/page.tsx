@@ -4,13 +4,15 @@ import { briefState, staleNote } from '../../../lib/briefAge';
 import { getMarket } from '../../../lib/source';
 import { getDetail } from '../../../lib/detail';
 import { getFilings } from '../../../lib/filings';
+import { getNote, writtenLabel } from '../../../lib/notes';
+import { gapCard, noteGap } from '../../../lib/noteGap';
 import EventFlow from '../../../components/EventFlow';
 import Star from '../../../components/Star';
 import WatchHint from '../../../components/WatchHint';
 import { getEvents } from '../../../lib/events';
 import { buildMarks } from '../../../lib/eventMarks';
 import { sparkPoints } from '../../../lib/spark';
-import { asOfText, noFundText, noRevenue, num, pct, pp, sentences, tone, whyTitle } from '../../../lib/format';
+import { asOfText, noFundText, noRevenue, num, pct, pp, sentences, tone } from '../../../lib/format';
 
 export const dynamic = 'force-dynamic';
 
@@ -18,10 +20,12 @@ export default async function Stock({ params, searchParams }: { params: Promise<
   const { code } = await params;
   const { m } = await searchParams;
   const early = m ? getDetail(`${m}:${code}`) : null; // 시장을 알면 요약과 동시에 읽는다
+  const earlyNote = m ? getNote(`${m}:${code}`) : null; // 글도 시장을 알면 요약과 동시에 읽는다
   const d = await getMarket();
   const item = d.universe.find((i) => i.code === code && (!m || i.market === m)) ?? d.universe.find((i) => i.code === code);
-  const state = briefState(d.asOf, Date.now());
-  const why = item ? d.ai.why?.[`${item.market}:${item.code}`] : undefined;
+  const state = briefState(d.asOf, d.gap, Date.now());
+  const noteRead = !item ? null : earlyNote && item.market === m ? await earlyNote : await getNote(`${item.market}:${item.code}`);
+  const why = noteRead?.note ?? undefined;     // 종목 설명 표의 글(없거나 못 읽으면 '글 없음')
   const [whyFirst, ...whyRest] = sentences(why?.text);
   // 공시는 재무 카드와 같은 조건(주식·KR/US)에서만, 상세 읽기와 동시에 시작한다
   const filingsP = item && item.kind === '주식' && item.market !== 'W' ? getFilings(item.market, item.code) : null;
@@ -48,7 +52,7 @@ export default async function Stock({ params, searchParams }: { params: Promise<
         {item && <WatchHint id={`${item.market}:${item.code}`} />}
       </div>
       {!d.sample && item && <StaleNote text={staleNote(state, d.asOf)} />}
-      {d.sample || !item ? <Connecting reason={d.sample ? d.sampleReason : '이 종목은 아직 수집 대상이 아니에요'} /> : <section className="card">
+      {d.sample || !item ? <Connecting reason={d.sample ? d.sampleReason : '아직 수집 대상 아닌 종목'} /> : <section className="card">
         <h2>기간 수익률</h2>
         <div style={{ display: 'grid', gridTemplateColumns: '72px repeat(3,minmax(0,1fr))', rowGap: 8, fontSize: 13, textAlign: 'right', marginTop: 8 }}>
           <span /><span className="sub">1개월</span><span className="sub">3개월</span><span className="sub">6개월</span>
@@ -61,7 +65,7 @@ export default async function Stock({ params, searchParams }: { params: Promise<
         <>
           <section className="card dark brief">
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <span className="sub">{whyTitle(item?.r[0], '왜 올랐나', '왜 내렸나', '왜 움직였나')}</span>
+              <span className="sub">{['왜 움직였나', writtenLabel(why.askedAt)].filter(Boolean).join(' · ')}</span>
               <span className={`tag ${why.confidence === '높음' ? 'ok' : why.confidence === '낮음' ? 'warn' : ''}`}>AI 해석, 확신 {why.confidence}</span>
             </div>
             <p className="lead" style={{ marginTop: 8, fontSize: 18, fontWeight: 600, lineHeight: 1.45, letterSpacing: '-0.01em' }}>{whyFirst}</p>
@@ -81,7 +85,7 @@ export default async function Stock({ params, searchParams }: { params: Promise<
             <div className="sub" style={{ marginTop: 6 }}>AI 해석은 틀릴 수 있어요.</div>
           </section>
         </>
-      ) : item && <div className="sub" style={{ margin: '12px 16px 0' }}>AI 해석이 없어요. 트렌드 TOP 15 중 이유를 찾은 종목만 써요.</div>}
+      ) : item && <GapCard card={noteRead === null ? { tag: '', line: 'AI 해석을 불러오지 못함' } : gapCard(noteGap(noteRead.row || noteRead.askedAt || noteRead.since ? { askedAt: noteRead.askedAt, since: noteRead.since } : null, d.notes, Date.now()))} />}
       {item && (st && st.days >= 20 ? (
         <EventFlow points={det?.chart ?? []} digits={KR ? 0 : 2} unit="" marks={marks} whyLabel="왜 주가가 움직였나" hidden={ev.older.length} title="1년 흐름과 위험">
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2,minmax(0,1fr))', gap: '10px 12px', marginTop: 12, fontSize: 13 }}>
@@ -93,7 +97,7 @@ export default async function Stock({ params, searchParams }: { params: Promise<
             <Stat label="데이터" value={`${st.days}거래일`} hint={`${asOfText(det?.asOf, det?.date)} 기준`} />
           </div>
         </EventFlow>
-      ) : <Connecting reason="1년 흐름·위험은 다음 수집 뒤 채워져요" />)}
+      ) : <Connecting reason="1년 흐름·위험은 다음 수집 뒤 표시" />)}
       {item && item.kind === '주식' && item.market !== 'W' ? (<>{f && f.quarters.length ? (
         <section className="card">
           <h2>재무 <span className="sub" style={{ fontWeight: 400 }}>{item.market === 'KR' ? '전자공시(OpenDART)' : '미국 SEC 공시'}, {f.filed} 접수분까지</span></h2>
@@ -113,8 +117,8 @@ export default async function Stock({ params, searchParams }: { params: Promise<
         </section>
       ) : noFundText(item.market, item.code) ? (
         <section className="card"><div className="sub">{noFundText(item.market, item.code)}</div></section>
-      ) : <Connecting reason="재무는 다음 수집 뒤 채워져요" />}
-        {filings == null ? <Connecting reason="공시는 수집이 연결되면 채워져요" /> : filings.length === 0 ? (
+      ) : <Connecting reason="재무는 다음 수집 뒤 표시" />}
+        {filings == null ? <Connecting reason="공시는 수집이 연결되면 표시" /> : filings.length === 0 ? (
           <section className="card"><div className="sub">최근 90일 공시가 없어요</div></section>
         ) : (
           <section className="card">
@@ -136,6 +140,19 @@ export default async function Stock({ params, searchParams }: { params: Promise<
       )}
       <TermsLink />
     </main>
+  );
+}
+
+/** 글이 없을 때의 카드: 제목 'AI 해석', 오른쪽 작은 표시(tag가 비면 없음)와 아래 한 줄 */
+function GapCard({ card }: { card: { tag: string; line: string } }) {
+  return (
+    <section className="card">
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <h2>AI 해석</h2>
+        {card.tag && <span className="tag">{card.tag}</span>}
+      </div>
+      <div className="sub" style={{ marginTop: 6, lineHeight: 1.5 }}>{card.line}</div>
+    </section>
   );
 }
 

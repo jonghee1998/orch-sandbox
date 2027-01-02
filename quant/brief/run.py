@@ -2,9 +2,6 @@
 
 python -m quant.brief.run prepare --dir brief-io [--skip-if-done]   # --skip-if-done(예약): main을 썼고 모든 지표의 값 날짜가 글 날짜와 같으면 건너뛰고, 값 날짜가 바뀐 지표(한국 포함)의 이유만 다시 쓰고, main이 비었으면 다시 쓴다
 python -m quant.brief.run save --dir brief-io          # events 부분은 market_events로(지표 화면 주요 사건). 일부라도 실패하면 저장은 하고 종료 코드 1
-python -m quant.brief.run backfill-scores      # 뉴스 점수 장부로 옛 기록 옮기기(한 번, 여러 번 돌려도 같다)
-python -m quant.brief.run score-counts         # 장부 건수만(가격을 읽지 않는다)
-python -m quant.brief.run score-eval [--reason 이유]   # 뉴스 점수 평가(2027-06-15부터, 창·항목마다 한 번 — docs/NEWS_SCORE_EVAL.md)
 """
 from __future__ import annotations
 
@@ -15,10 +12,11 @@ from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
 
 from quant import dbconn
+from quant.snapshot import note_round
 
 from . import when as W
-from .core import (KR_QUOTES, REWRITES, SCORE_COLS, BriefError, check_kr, check_main, check_quotes, check_why, cluster_news, match_news, merge, moved,
-                   quote_dates, rules_version, score_counts, score_rows, split_parts, trend_targets)
+from .core import (KR_QUOTES, REWRITES, BriefError, check_kr, check_main, check_quotes, check_why, cluster_news, match_news, merge, moved,
+                   due_notes, price_day_of, quote_dates, split_parts, trend_targets)
 from .when import KR_NEWS_MAX_HOURS, KR_NEWS_MIN_HOURS, KST, _day, _utc, kr_news_hours  # noqa: F401 — 테스트·다른 모듈이 R.<이름>으로 부른다
 
 
@@ -43,6 +41,35 @@ def _latest(conn) -> tuple:
     with conn.cursor() as cur:
         cur.execute("select date, payload from daily_brief order by date desc limit 1")
         return cur.fetchone() or (None, None)
+
+
+def _note_rows(conn) -> dict[str, tuple] | None:
+    """종목 설명 표(stock_notes)의 {키: (since, asked_at)}. 표나 칸을 못 읽으면 None(→ 아무것도 맡기지 않고 다음 수집 뒤 다시)."""
+    try:
+        with conn.cursor() as cur:
+            cur.execute("select key, since, asked_at from stock_notes")
+            return {k: (since, asked) for k, since, asked in cur.fetchall()}
+    except Exception as e:  # noqa: BLE001 — 읽지 못하면 맡기지 않는 쪽(회차 안에 한 번만 쓰려면 모를 때 쓰지 않는다)
+        conn.rollback()
+        print(f"종목 설명 읽기: 실패({type(e).__name__}) — 이번엔 맡기지 않음")
+        return None
+
+
+def _save_notes(conn, notes: dict[str, dict], none: list[str] = ()) -> int:
+    """검사를 통과한 종목 글(asked_at은 저장한 때)과 '조사했지만 이유 없음'(note null, asked_at은 조사한 때)을 종목마다 한 줄로 저장한다.
+    since는 건드리지 않는다. 같은 종목이 겹쳐 오면 나중 것 하나. 저장한 수를 돌려준다."""
+    if not notes and not none:
+        return 0
+    with conn.cursor() as cur:
+        if notes:
+            cur.executemany("""insert into stock_notes (key, asked_at, note) values (%s, now(), %s::jsonb)
+                               on conflict (key) do update set asked_at = excluded.asked_at, note = excluded.note""",
+                            [(k, json.dumps(v, ensure_ascii=False)) for k, v in notes.items()])
+        if none:
+            cur.executemany("""insert into stock_notes (key, asked_at, note) values (%s, now(), null)
+                               on conflict (key) do update set asked_at = excluded.asked_at, note = null""", [(k,) for k in none])
+    conn.commit()
+    return len(notes) + len(none)
 
 
 def _news(conn, hours: int) -> list[dict]:
@@ -81,6 +108,27 @@ def _fundamentals(conn, codes: list[str]) -> dict[str, list[dict]]:
                            order by filed_date desc, period_end desc limit 12""", (c,))
             out[f"US:{c}"] = [{"concept": k, "period_end": str(p), "value": v, "filed": str(f), "form": fm}
                               for k, p, v, f, fm in cur.fetchall()]
+    return out
+
+
+def _kr_fundamentals(conn, codes: list[str]) -> dict[str, list[dict]]:
+    """한국 주식: 상세(item_detail) data.fund.quarters 최근 5개(분기 끝, 매출, 영업이익, 순이익). 없는 종목은 넣지 않고, 못 읽어도 글쓰기는 계속."""
+    out: dict[str, list[dict]] = {}
+    with conn.cursor() as cur:
+        for c in codes:
+            try:
+                cur.execute("select data -> 'fund' -> 'quarters' from item_detail where key = %s", (f"KR:{c}",))
+            except Exception as e:  # noqa: BLE001 — 재무 보강은 실패해도 글쓰기는 계속
+                conn.rollback()
+                print(f"한국 재무 읽기: 실패({type(e).__name__}) — 건너뜀")
+                return out
+            row = cur.fetchone()
+            q = row[0] if row else None
+            q = json.loads(q) if isinstance(q, str) else q
+            got = [{"end": x.get("end"), "revenue": x.get("revenue"), "opIncome": x.get("opIncome"), "netIncome": x.get("netIncome")}
+                   for x in (q if isinstance(q, list) else [])[-5:] if isinstance(x, dict)]
+            if got:
+                out[f"KR:{c}"] = got
     return out
 
 
@@ -168,7 +216,7 @@ def _written_on(now: datetime) -> str:
 
 def _prepare_kr(conn, d: Path, day, payload: dict, moved: dict, now: datetime | None) -> dict[str, int]:
     """한국 값이 바뀐 날: in-main.json(only: kr) 하나만 만든다. 부분 이름을 main으로 두는 이유는 brief 워크플로가 in-main.json이 있을 때만 AI를 부르기 때문.
-    moved는 값 날짜가 바뀐 모든 지표(한국 밖 포함). 뉴스 기간·krDate는 그 가운데 한국 지표만으로 계산한다."""
+    moved는 값 날짜가 바뀐 모든 지표(한국 밖 포함). 뉴스 기간은 그 가운데 한국 지표만으로 계산한다."""
     now = now or datetime.now(timezone.utc)
     _clear_other_inputs(d)
     ai = _ai(payload)
@@ -179,7 +227,7 @@ def _prepare_kr(conn, d: Path, day, payload: dict, moved: dict, now: datetime | 
         cut = datetime.combine(last + timedelta(days=1), time(23, 59), tzinfo=KST)
         rows = [r for r in rows if (t := _utc(r.get("published_at"))) is None or t <= cut]
     kr = [c for c in cluster_news(rows) if c["where"] == "한국"][:40]
-    inp = {"only": "kr", "date": str(day), "writtenOn": _written_on(now), "krDate": last.isoformat() if last else max(values.values()), "changed": moved,
+    inp = {"only": "kr", "date": str(day), "writtenOn": _written_on(now), "days": W.input_days(payload.get("quotes"), KR_QUOTES), "changed": moved,
            "quotes": _with_basis(payload.get("quotes")), "quoteNews": _quote_news(conn, payload.get("quotes"), str(day), moved),
            "bench": payload.get("bench"), "news": kr, "savedNews": _saved_news(ai),
            "savedToday": ai.get("today"), "savedMarket": ai.get("market")}
@@ -201,7 +249,7 @@ def prepare(conn, d: Path, force: bool = True, env=os.environ, fetch=None, now: 
     """force=False(예약 실행): 이 날짜의 main을 이미 썼으면 — 모든 지표의 값 날짜가 글 날짜와 같으면 아무것도 안 만든다(빈 dict), 다르면 그 지표의 이유만
     다시 쓰는 입력(in-main.json) 하나만 만든다: 한국 지표가 들어 있으면 only: kr(today·market.kr도 새로), 아니면 only: quotes(지표 이유만).
     이 날짜에 쓴 것이 있는데 main이 없으면 다시 쓰기 —
-    main은 만들고, 종목 하나라도 이미 저장된 묶음은 통째로 건너뛴다(같은 조사를 되풀이하지 않게). 종목이 0개인 부분은 파일을 만들지 않는다."""
+    main은 만들고, 종목 글은 어느 경우에나 due_notes가 정한다(_prepare_notes)."""
     day, payload = _latest(conn)
     if not payload:
         raise SystemExit("daily_brief 없음")
@@ -209,11 +257,8 @@ def prepare(conn, d: Path, force: bool = True, env=os.environ, fetch=None, now: 
     now = now or datetime.now(timezone.utc)
     if not force and main_done(payload, day):
         changed = moved(payload)
-        if not changed:
-            return {}
-        return (_prepare_kr if any(k in KR_QUOTES for k in changed) else _prepare_quotes)(conn, d, day, payload, changed, now)
-    ai = _ai(payload)
-    written = ai.get("why", {}) if not force and ai.get("date") == str(day) else {}
+        sizes = (_prepare_kr if any(k in KR_QUOTES for k in changed) else _prepare_quotes)(conn, d, day, payload, changed, now) if changed else {}
+        return {**sizes, **_prepare_notes(conn, d, day, payload, env, fetch, now)}     # 종목 설명은 main을 이미 썼는지와 상관없이
     hours, cut = W.main_span(str(day), quote_dates(payload.get("quotes"), KR_QUOTES).values(), now)
     rows = _news(conn, hours)
     if cut:         # 한국 값 날짜가 늦은 날의 다음 날 23:59(한국 시각) 뒤 기사는 묶기 전에 뺀다(시각을 못 읽으면 남긴다)
@@ -221,19 +266,39 @@ def prepare(conn, d: Path, force: bool = True, env=os.environ, fetch=None, now: 
     clusters = cluster_news(rows)
     us = [c for c in clusters if c["where"] == "미국"][:40]
     kr = [c for c in clusters if c["where"] == "한국"][:40]
-    main = {"date": str(day), "writtenOn": _written_on(now), "quotes": _with_basis(payload.get("quotes")),
+    main = {"date": str(day), "writtenOn": _written_on(now), "days": W.input_days(payload.get("quotes"), KR_QUOTES), "quotes": _with_basis(payload.get("quotes")),
             "quoteNews": _quote_news(conn, payload.get("quotes"), str(day), {}), "signals": payload.get("signals"),
             "bench": payload.get("bench"), "news": us + kr,
             "movers": {k: v[:5] for k, v in trend_targets(payload.get("universe", []), payload.get("bench", {}), 5).items()}}
     sizes = {"main": len(main["news"])}
     (d / "in-main.json").write_text(json.dumps(main, ensure_ascii=False, default=str))
+    sizes.update(_prepare_notes(conn, d, day, payload, env, fetch, now))
+    try:
+        sizes["events"] = prepare_events(conn, d, day)
+        (d / EVENTS_FAILED).unlink(missing_ok=True)
+    except Exception as e:  # noqa: BLE001 — 주요 사건 찾기가 실패해도 아침 브리프는 그대로 쓴다
+        conn.rollback()
+        (d / "in-events.json").unlink(missing_ok=True)
+        (d / EVENTS_FAILED).write_text(type(e).__name__)
+        print(f"주요 사건 입력: 실패({type(e).__name__}) — 건너뜀")
+    return sizes
+
+
+def _prepare_notes(conn, d: Path, day, payload: dict, env, fetch, now: datetime) -> dict[str, int]:
+    """종목 설명 입력(in-why-*.json). 맡길 종목은 due_notes가 정한다(예약 실행과 수동 실행 같음): 회차 시작(지금보다 앞선 가장 늦은 토요일 12시, 한국)
+    전부터 화면 목록에 있었고 이번 회차에 아직 안 쓴 종목. 표를 못 읽거나 since가 아직 없으면 0개. 종목이 0개인 부분은 파일을 만들지 않는다."""
     for old in d.glob("in-why-*.json"):
         old.unlink()
-    whole = {name: items for name, items in trend_targets(payload.get("universe", []), payload.get("bench", {})).items()
-             if items and not any(e["key"] in written for e in items)}
+    targets = due_notes(payload.get("universe", []), payload.get("bench", {}), _note_rows(conn), now)
+    whole = {name: items for name, items in targets.items() if items}
+    print(f"종목 설명: 이번 회차 {note_round(now)[0].date()}부터, 맡김 {sum(len(v) for v in whole.values())}개")
     for items in whole.values():
+        for e in items:
+            if (pd := price_day_of(e["market"], payload.get("priceDays"))):
+                e["priceDay"] = pd       # check_why가 글에 옮겨 적는다
         news = _item_news(conn, items)
         fund = _fundamentals(conn, [e["code"] for e in items if e["market"] == "US" and e["kind"] == "주식"])
+        fund.update(_kr_fundamentals(conn, [e["code"] for e in items if e["market"] == "KR" and e["kind"] == "주식"]))
         for e in items:
             e["news"] = news.get(e["key"], [])
             if e["key"] in fund:
@@ -243,18 +308,11 @@ def prepare(conn, d: Path, force: bool = True, env=os.environ, fetch=None, now: 
             if e["key"] in extra:
                 have = {n["title"] for n in e["news"]}
                 e["news"] = (e["news"] + [n for n in extra[e["key"]] if n["title"] not in have])[:8]
+    sizes: dict[str, int] = {}
     for part, items in split_parts(whole).items():
         (d / f"in-{part}.json").write_text(json.dumps({"date": str(day), "items": items}, ensure_ascii=False, default=str))
         sizes[part] = len(items)
         sizes[part + " 뉴스 있는 종목"] = sum(1 for e in items if e["news"])
-    try:
-        sizes["events"] = prepare_events(conn, d, day)
-        (d / EVENTS_FAILED).unlink(missing_ok=True)
-    except Exception as e:  # noqa: BLE001 — 주요 사건 찾기가 실패해도 아침 브리프는 그대로 쓴다
-        conn.rollback()
-        (d / "in-events.json").unlink(missing_ok=True)
-        (d / EVENTS_FAILED).write_text(type(e).__name__)
-        print(f"주요 사건 입력: 실패({type(e).__name__}) — 건너뜀")
     return sizes
 
 
@@ -349,206 +407,12 @@ def save_events(conn, rows: list[dict], day, out=print) -> int:
         return 0
 
 
-BRIEF_MD = Path(__file__).resolve().parents[2] / "docs" / "BRIEF.md"
-SCORES_FROM = "2026-11-29"      # 뉴스 점수 기록을 시작한 날
-
-
-def _rules() -> str | None:
-    try:
-        return rules_version(BRIEF_MD.read_text())
-    except OSError:
-        return None
-
-
-def _insert_scores(conn, rows: list[dict]) -> int:
-    """점수 장부에 줄을 추가만 한다. 표가 아직 없거나 실패해도 브리핑 저장은 그대로 둔다."""
-    if not rows:
-        return 0
-    try:
-        with conn.cursor() as cur:
-            cur.executemany(f"insert into brief_scores ({', '.join(SCORE_COLS)}) values ({', '.join(['%s'] * len(SCORE_COLS))})",
-                            [tuple(r.get(c) for c in SCORE_COLS) for r in rows])
-        conn.commit()
-        return len(rows)
-    except Exception as e:  # noqa: BLE001
-        conn.rollback()
-        print(f"뉴스 점수 장부: 저장 실패({type(e).__name__}) — 브리핑은 저장됨")
-        return 0
-
-
-def _add_scores(conn, rows: list[dict], day, out=print) -> int | None:
-    """save용: 이번에 새로 쓴 줄은 항상, 넘어온 줄(fresh=False)은 그 날짜 장부에 아직 없을 때만 추가한다. 같은 날 다시 저장할 때
-    넘어온 줄을 또 적으면 평가(날짜·대상마다 마지막 줄만 봄)에서 먼저 새로 쓴 점수가 빠지기 때문이다. 반환: 추가한 줄 수, 읽기·추가 실패면 None."""
-    if not rows:
-        return 0
-    try:
-        with conn.cursor() as cur:
-            cur.execute("select kind, key from brief_scores where brief_date = %s", (day,))
-            have = {(k, key) for k, key in cur.fetchall()}
-    except Exception as e:  # noqa: BLE001
-        conn.rollback()
-        out(f"뉴스 점수 장부: 저장 실패({type(e).__name__}) — 브리핑은 저장됨")
-        return None
-    todo = [r for r in rows if r["fresh"] is True or (r["kind"], r["key"]) not in have]
-    n = _insert_scores(conn, todo)
-    return None if todo and not n else n
-
-
-def backfill_scores(conn, out=print) -> int:
-    """이미 쌓인 날(2026-11-29~)의 daily_brief.payload.ai를 점수 장부로 옮긴다. 장부에 그 날짜가 이미 있으면 건너뛴다(여러 번 돌려도 같다)."""
-    with conn.cursor() as cur:
-        cur.execute("select distinct brief_date from brief_scores")
-        have = {r[0] for r in cur.fetchall()}
-        cur.execute("select date, payload -> 'ai' from daily_brief where date >= %s and payload ? 'ai' order by date", (SCORES_FROM,))
-        days = [(d, ai) for d, ai in cur.fetchall() if d not in have and ai]
-    n = 0
-    for d, ai in days:
-        ai = ai if isinstance(ai, dict) else json.loads(ai)
-        n += _insert_scores(conn, score_rows(ai, str(d)))
-    out(f"뉴스 점수 장부: {len(days)}일 · {n}줄 옮김(이미 있던 날 {len(have)}일은 건너뜀)")
-    return n
-
-
-def counts(conn, out=print) -> dict:
-    """건수만 본다(가격·수익을 읽지 않는다) — 평가 전에 허용된 유일한 확인."""
-    with conn.cursor() as cur:
-        cur.execute("select brief_date, kind, score, fresh from brief_scores")
-        rows = [dict(zip(("brief_date", "kind", "score", "fresh"), r)) for r in cur.fetchall()]
-    c = score_counts(rows)
-    out(f"뉴스 점수 장부 건수: {json.dumps(c, ensure_ascii=False)}")
-    return c
-
-
-# ── score-eval: 사전 등록(docs/NEWS_SCORE_EVAL.md) 평가를 창마다 한 번 ─────────
-LEDGER_COLS = ("id", "saved_at", "generated_at", "brief_date", "kind", "key", "market", "item_kind", "score", "confidence", "fresh", "side",
-               "rules_version", "model")
-EVAL_PERIOD = "oos"     # 실험 장부 구간(앞으로 쌓인 자료라 밖 표본) — final은 쓰지 않는다(홀드아웃 최종 평가용)
-
-
-def load_index_days(conn) -> dict[str, list]:
-    """기본 거래일 로더: 시장 기준 시세(SPY·KOSPI·069500)가 있는 **날짜만**(가격은 돌려주지 않는다)."""
-    with conn.cursor() as cur:
-        cur.execute("""select i.code, p.date from prices_daily p join instruments i on i.id = p.instrument_id
-                       where (i.market = 'US' and i.code = 'SPY') or (i.market = 'KR' and i.code in ('KOSPI', '069500'))
-                       order by p.date""")
-        out: dict[str, list] = {"SPY": [], "KOSPI": [], "069500": []}
-        for code, d in cur.fetchall():
-            out.setdefault(code, []).append(d)
-    return out
-
-
-def load_eval_prices(conn, keys: list[str], kr_index: str):
-    """기본 시세 로더 자리. 한국 종목은 '포털 등락률 이어 붙이기'(quant/kr/panel.py 방식)로 읽어야 하는데,
-    이 명령에서 그 자료(R2 kr/px)를 점수 받은 종목에 맞춰 읽는 연결이 아직 확인되지 않아 만들지 않았다."""
-    raise NotImplementedError("score-eval 기본 시세 로더 없음 — 한국 종목 이어 붙인 시세 연결을 사람이 확인한 뒤 만든다")
-
-
-def _sha() -> str:
-    import subprocess
-    try:
-        return subprocess.run(["git", "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip() or "unknown"
-    except OSError:
-        return "unknown"
-
-
-def _prior_results(conn) -> list[dict]:
-    with conn.cursor() as cur:
-        cur.execute("select strategy, metrics from experiments where strategy like 'NSE%!_RESULT' escape '!' order by id")
-        return [{"strategy": s, "metrics": m if isinstance(m, dict) else json.loads(m or "{}")} for s, m in cur.fetchall()]
-
-
-def _ledger(conn) -> list[dict]:
-    with conn.cursor() as cur:
-        cur.execute(f"select {', '.join(LEDGER_COLS)} from brief_scores")
-        return [dict(zip(LEDGER_COLS, r)) for r in cur.fetchall()]
-
-
-def _record_result(conn, todo: dict, verdict: str, result: dict, reason, sha: str, out) -> dict:
-    """결과 줄 하나(final=False). 시도 수는 문서 기준(335)과 장부 기준(이 줄 포함)을 따로 적는다."""
-    from quant.kr.experiments2 import _db_trials
-    from quant.lab.registry import DbRegistry, Experiment
-
-    from . import score_eval as E
-    ledger = _db_trials(conn) + 1
-    metrics = {"mode": todo["mode"], "start": todo["start"], "end": todo["end"], "t_min": todo["t_min"], "verdict": verdict, "result": result,
-               "누적 시도(문서 기준)": E.TRIALS_BEFORE + E.TRIALS_ADDED, "장부 기준 시도 수": ledger}
-    DbRegistry(conn).add(Experiment(f"NSE{todo['window']}_{todo['item']}_RESULT", f"뉴스 점수 평가 {todo['item']}(docs/NEWS_SCORE_EVAL.md)",
-                                    {"rerun_reason": reason}, EVAL_PERIOD, "brief_scores", sha, metrics, False))
-    out(f"{todo['item']} {todo['mode']}({todo['start']}~{todo['end']}, t ≥ {todo['t_min']}): 판정 {verdict} · "
-        f"누적 시도(문서 기준) {E.TRIALS_BEFORE + E.TRIALS_ADDED} · 장부 기준 시도 수 {ledger}")
-    return metrics
-
-
-def score_eval(conn, *, today=None, load_days=None, load_prices=None, reason=None, out=print, n_shuffle=None) -> int:
-    """창마다 한 번: 날짜 확인 → 계획 → 기록 고르기 → 거래일만으로 건수 관문 → (넘은 항목만) 잠금 → 시세 → 평가 → 결과 줄.
-    출력에는 건수·평균·t·p·판정만 쓴다(종목 코드·이름·뉴스 id 없음). 주문 코드 없음. 0이 아닌 반환값 = 멈춤."""
-    from datetime import datetime
-    from zoneinfo import ZoneInfo
-
-    from quant.kr import oneshot
-
-    from . import score_eval as E
-    day = E._d(today) if today is not None else datetime.now(ZoneInfo("Asia/Seoul")).date()
-    if day < E._d(E.FIRST_EVAL):
-        out(f"평가 전({E.FIRST_EVAL}부터) — 건수 확인만 허용(score-counts)")
-        return 2
-    plan = E.plan_window(day, _prior_results(conn))
-    todos = [t for t in plan["items"].values() if "skip" not in t]
-    for t in plan["items"].values():
-        if "skip" in t:
-            out(f"{t['item']}: 건너뜀 — {t['skip']}")
-    if not todos:
-        out(f"{plan['window']} 창: 할 일 없음")
-        return 0
-    ledger = _ledger(conn)
-    recs = {}
-    for t in todos:
-        span = (t["start"], t["end"])
-        if span not in recs:
-            recs[span] = E.select_records(ledger, *span)
-        _, c = recs[span]
-        if c.get("rules_changed_from"):
-            n = {k: v for k, v in c.items() if k != "rules_version"}
-            out(f"지침 버전이 {c['rules_changed_from']}에 바뀜 — 수익을 계산하지 않고 멈춤. 건수: {json.dumps(n, ensure_ascii=False)}")
-            return 3
-    days = (load_days or load_index_days)(conn)
-    sha = _sha()
-    for t in todos:
-        records, sel = recs[(t["start"], t["end"])]
-        kr = E.pick_kr_index(days.get(E.KR_INDEX, []), days.get(E.KR_INDEX_ALT, []), t["start"], t["end"])
-        td = {"미국": sorted(E._d(x) for x in days.get(E.US_INDEX, [])), "한국": sorted(E._d(x) for x in days.get(kr, []))}
-        counts = E.gate_counts(records, td)
-        g = E.gate(counts)[t["item"]]
-        base = {"건수": counts, "기록 고르기": {k: v for k, v in sel.items() if k != "rules_version"}, "한국 기준": kr}
-        out(f"{t['item']} {t['mode']} 건수: {json.dumps(counts, ensure_ascii=False)}")
-        if g["결정"] != "열기":
-            nxt = E.next_window_date(t["window"]) if t["on_short"] == E.DEFER else None
-            _record_result(conn, t, t["on_short"], {**base, "관문": g["결정"], "이유": g["이유"], "비고": "관문 미달 — 수익을 계산하지 않음"}, reason, sha, out)
-            out(f"{t['item']}: 관문 미달({'; '.join(g['이유'])}) — " + (f"다음 날짜 {nxt}" if nxt else "닫음"))
-            continue
-        if load_prices is None:
-            out(f"{t['item']}: 기본 시세 로더가 아직 없어 잠그지 않고 멈춤(load_eval_prices)")
-            return 4
-        oneshot.acquire(conn, f"NSE{t['window']}_{t['item']}", plan=None, period=EVAL_PERIOD, sha=sha,
-                        data_version=f"brief_scores:{t['start']}~{t['end']}", reason=reason)     # 숫자를 계산하기 **전에** 잠근다
-        keys = sorted({r["key"] for r in records if r["kind"] == "종목"})
-        prices, index = load_prices(conn, keys, kr)
-        res = E.evaluate(records, prices, index, td, items=(t["item"],), t_min=t["t_min"], window=(t["start"], t["end"]),
-                         **({"n_shuffle": n_shuffle} if n_shuffle else {}))
-        r = res["항목"][t["item"]]
-        v = r["판정"] if r.get("관문") == "열기" else t["on_short"]
-        _record_result(conn, t, v, {**base, **r, "제외": res.get("제외", {}), "탐색": res.get("탐색", {})}, reason, sha, out)
-        brief = {k: r.get(k) for k in ("관문", "일수", "평균", "t", "p", "적중률", "최소 효과", "판정") if k in r}
-        out(f"{t['item']} 결과: {json.dumps(brief, ensure_ascii=False)}")
-    return 0
-
 
 def save(conn, d: Path, out=print, env=os.environ, problems: list | None = None) -> dict[str, str]:
-    """부분별 출력을 검사해 저장한다. problems를 주면 저장하는 동안에만 알 수 있는 문제를 넣는다: 점수 장부 읽기·추가 실패 'ledger'
-    (걸러서 0줄인 정상과 구별), 물어본 사건이 있는데 저장할 줄이 0개, 사건 저장 실패, 저장이 끝났는데 그 날짜에 main이 없음."""
+    """부분별 출력을 검사해 저장한다. problems를 주면 저장하는 동안에만 알 수 있는 문제를 넣는다: 물어본 사건이 있는데 저장할 줄이 0개, 사건 저장 실패, 저장이 끝났는데 그 날짜에 main이 없음."""
     problems = [] if problems is None else problems
     day, payload = _latest(conn)
-    parts, status, inputs, events = {}, {}, {}, []
+    parts, status, events = {}, {}, []
     for part in sorted(f.name[3:-5] for f in d.glob("in-*.json")):   # 나뉜 부분(why-kr-stock-1 …)까지 있는 대로
         fin, fout = d / f"in-{part}.json", d / f"out-{part}.json"
         if not fin.exists() or not fout.exists():
@@ -570,9 +434,8 @@ def save(conn, d: Path, out=print, env=os.environ, problems: list | None = None)
             only = inp.get("only") if part == "main" and inp.get("only") in REWRITES else None      # 지표 값만 바뀐 날의 다시 쓰기: 상태·실패 처리에서는 부분 이름이 그대로 main
             key = only or part
             parts[key] = (check_kr if only == "kr" else check_quotes)(res, inp) if only else check_main(res, inp) if part == "main" else check_why(res, inp)
-            inputs[part] = inp
             status[part] = (f"ok (지표 이유 {len(parts[key]['quoteWhy'])}개" + (f", 버림: {'; '.join(parts[key]['quoteSkipped'])}" if parts[key]["quoteSkipped"] else "") + ")") if part == "main" else (
-                f"ok {len(parts[part]['items'])}/{len(inp['items'])}개" + (f" (같은 문장·근거 없음으로 버림 {len(parts[part]['dropped'])})" if parts[part]["dropped"] else ""))
+                f"ok {len(parts[part]['items'])}/{len(inp['items'])}개" + (f" (이유 없음 {len(parts[part]['none'])})" if parts[part]["none"] else "") + (f" (같은 문장·근거 없음으로 버림 {len(parts[part]['dropped'])})" if parts[part]["dropped"] else ""))
         except (BriefError, json.JSONDecodeError) as e:
             status[part] = f"실패: {e}"
         except Exception as e:  # noqa: BLE001 — 한 부분이 어떻게 틀려도 나머지는 저장한다. 본문에는 AI가 쓴 글이 섞일 수 있어 종류만 적는다
@@ -590,19 +453,15 @@ def save(conn, d: Path, out=print, env=os.environ, problems: list | None = None)
         with conn.cursor() as cur:
             cur.execute("update daily_brief set payload = %s where date = %s", (json.dumps(new, ensure_ascii=False), day))
         conn.commit()
-        if set(parts) - REWRITES:       # 다시 쓰기만 했으면 장부를 건드리지 않는다: 뉴스 점수를 새로 쓰지 않았는데 줄을 더하면 사전 등록한 평가가 흐려진다
-            rows = score_rows(new["ai"], str(day), parts=parts, inputs=inputs, run_id=env.get("GITHUB_RUN_ID"), rules=_rules(),
-                              model=env.get("BRIEF_MODEL"))
-            n = _add_scores(conn, rows, day, out)
-            if n is None:
-                problems.append("ledger")
-            out(f"뉴스 점수 장부: {n or 0}줄 추가")
-            if rows and n is not None:      # 걸러서 0줄이어도 장부는 정상이다
-                try:
-                    backfill_scores(conn, out)      # 장부가 생기기 전에 쌓인 날을 한 번 옮긴다(이미 있는 날은 건너뜀)
-                except Exception as e:  # noqa: BLE001
-                    conn.rollback()
-                    out(f"뉴스 점수 장부: 옛 기록 옮기기 실패({type(e).__name__})")
+        saved_why = {k: x for name, part in parts.items() if name.startswith("why") for k, x in part["items"].items()}
+        saved_none = [k for name, part in parts.items() if name.startswith("why") for k in part["none"] if k not in saved_why]
+        if saved_why or saved_none:       # 통과한 글과 '이유 없음'만 종목 설명 표에 넣는다(버린 글·출력에 없는 종목의 줄은 건드리지 않는다)
+            try:
+                out(f"종목 설명: {_save_notes(conn, saved_why, saved_none)}개 저장(이유 없음 {len(saved_none)})")
+            except Exception as e:  # noqa: BLE001 — 저장하지 못해도 나머지 저장은 계속, 종류만 적는다
+                conn.rollback()
+                problems.append("notes 저장 실패")
+                out(f"종목 설명: 저장 실패({type(e).__name__})")
     if not main_done(new or {}, day):
         problems.append("main 없음")
     return status
@@ -630,7 +489,7 @@ def save_exit(conn, d: Path, env=os.environ, out=print) -> int:
            if not v.startswith("ok") and (v != "출력 없음" or p in chosen)]
     if (d / EVENTS_FAILED).exists():
         bad.append("events 준비 실패")
-    bad += ["ledger 실패" if x == "ledger" else x for x in late]
+    bad += late
     if not any(v.startswith("ok") for v in st.values()):
         bad.append("정상 부분 없음")
     if bad:
@@ -640,23 +499,14 @@ def save_exit(conn, d: Path, env=os.environ, out=print) -> int:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=["prepare", "save", "backfill-scores", "score-counts", "score-eval"])
+    ap.add_argument("cmd", choices=["prepare", "save"])
     ap.add_argument("--dir", default="brief-io")
     ap.add_argument("--skip-if-done", action="store_true", help="이 날짜의 main을 썼고 모든 지표의 값 날짜가 글 날짜와 같으면 건너뜀, 값 날짜가 바뀐 지표의 이유만 다시 씀(한국 지표가 있으면 한국 글도), main이 비었으면 다시 씀(예약 실행)")
-    ap.add_argument("--reason", default=None, help="score-eval: 잠금이 이미 있는데 다시 돌려야 할 때 사람이 적는 이유(장부에 남는다)")
     a = ap.parse_args()
     with dbconn.connect(os.environ["DATABASE_URL"]) as conn:
-        if a.cmd == "score-eval":
-            return score_eval(conn, reason=a.reason)
         if a.cmd == "prepare":
             sizes = prepare(conn, Path(a.dir), force=not a.skip_if_done)
             print("입력:", sizes or "이미 이 날짜 데이터로 씀 — 건너뜀")
-            return 0
-        if a.cmd == "backfill-scores":
-            backfill_scores(conn)
-            return 0
-        if a.cmd == "score-counts":
-            counts(conn)
             return 0
         return save_exit(conn, Path(a.dir))
 
