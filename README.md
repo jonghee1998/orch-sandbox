@@ -7,4 +7,5 @@
 - 개발 방식: [ai-orchestrator](https://github.com/jonghee1998/ai-orchestrator) 엔진 ([docs/ORCH_MANUAL.md](docs/ORCH_MANUAL.md))
 - 공개 저장소: 계좌·잔고·키 같은 실데이터는 코드에 넣지 않는다([CLAUDE.md](CLAUDE.md)).
 
+필요한 것: Node 22, Python 3.12
 로컬 확인: `pip install -r requirements.txt && npm ci && npm run typecheck && npm test && npm run build`
