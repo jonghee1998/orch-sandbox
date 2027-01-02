@@ -5,6 +5,7 @@ import { readFileSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { encode } from '../scripts/screens/log-dump.mjs';
 
 test('화면 검사는 크롬 390과 사파리(WebKit) 390·360을 찍고, CI는 webkit을 깔고 사진을 로그에 남긴다', () => {
   const run = readFileSync('scripts/screens/run.mjs', 'utf8');
@@ -45,4 +46,43 @@ test('한도보다 큰 사진 하나뿐이면 0장, 끝나는 번호는 0', () =
 test('폴더가 없으면 없음 안내', () => {
   const r = spawnSync('node', ['scripts/screens/log-dump.mjs', 'out', '/nonexistent-shots'], { encoding: 'utf8' });
   assert.match(r.stdout, /사진 폴더 \/nonexistent-shots 없음/);
+});
+
+// 로그에서 되돌리기: 못 되돌린 사진 이름 알림
+const png = () => Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(9000, 1)]);
+function undump(text) {
+  const dir = mkdtempSync(join(tmpdir(), 'undump-'));
+  const log = join(dir, 'log.txt');
+  writeFileSync(log, text);
+  const r = spawnSync('node', ['scripts/screens/log-dump.mjs', 'in', log, join(dir, 'o')], { encoding: 'utf8' });
+  return { lines: r.stdout.trim().split('\n'), code: r.status };
+}
+const enc = (names) => encode(names.map((name) => ({ name, data: png() })));
+const cutEnd = (t, name) => t.slice(0, t.indexOf('=====SHOT-END ' + name));
+
+test('b의 끝 줄이 잘리면 다음 줄에 못 되돌린 b, 끝나는 번호 0', () => {
+  const { lines, code } = undump(cutEnd(enc(['a-390.png', 'b-390.png']), 'b-390.png'));
+  assert.deepEqual(lines, ['사진 1장 저장: a-390.png', '못 되돌린 사진: b-390.png']);
+  assert.equal(code, 0);
+});
+
+test('둘 다 온전하면 줄이 더 안 생김', () => {
+  assert.deepEqual(undump(enc(['a-390.png', 'b-390.png'])).lines, ['사진 2장 저장: a-390.png, b-390.png']);
+});
+
+test('하나뿐인 a가 잘리면 0장과 못 되돌린 a, 끝나는 번호 1', () => {
+  const { lines, code } = undump(cutEnd(enc(['a-390.png']), 'a-390.png'));
+  assert.deepEqual(lines, ['사진 0장 저장: (없음)', '못 되돌린 사진: a-390.png']);
+  assert.equal(code, 1);
+});
+
+test('사이에 다른 글이 끼거나 PNG가 아니면 못 되돌린 사진', () => {
+  const t = '=====SHOT-BEGIN c-390.png\nAAAA\n로그 글\n=====SHOT-END c-390.png\n=====SHOT-BEGIN d-390.png\nAAAAAAAAAAAA\n=====SHOT-END d-390.png\n' + enc(['a-390.png']);
+  assert.deepEqual(undump(t).lines, ['사진 1장 저장: a-390.png', '못 되돌린 사진: c-390.png, d-390.png']);
+});
+
+test('사진 줄이 없는 로그는 그대로', () => {
+  const { lines, code } = undump('그냥 글\n');
+  assert.deepEqual(lines, ['사진 0장 저장: (없음)']);
+  assert.equal(code, 1);
 });
