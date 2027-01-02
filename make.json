@@ -1,14 +1,79 @@
 {
  "items": [
   {
-   "how": "888 8885 3번째",
-   "card": 8885,
-   "round": 3,
+   "how": "깨질 값",
+   "card": 8571,
+   "base": "5e7a61b1f7efedb73694b6e49bda8cac38bf5a79",
    "repo": "Quant-Auto-Trade",
-   "base": "67c58c511583500408b5894d5757214194fb7a7a",
-   "pre": "n8884",
    "py": true,
-   "eng": "cec7a35fb4257009976aff4d18a33b9b3d556fa4"
+   "eng": "c332beaefa783f980bbc3984406a14a5cce49383"
+  },
+  {
+   "how": "깨질 값",
+   "card": 8571,
+   "base": "5e7a61b1f7efedb73694b6e49bda8cac38bf5a79",
+   "repo": "Quant-Auto-Trade",
+   "py": true,
+   "eng": "c332beaefa783f980bbc3984406a14a5cce49383"
+  },
+  {
+   "how": "깨질 값",
+   "card": 8571,
+   "base": "5e7a61b1f7efedb73694b6e49bda8cac38bf5a79",
+   "repo": "Quant-Auto-Trade",
+   "py": true,
+   "eng": "c332beaefa783f980bbc3984406a14a5cce49383"
+  },
+  {
+   "how": "깨질 값",
+   "card": 8571,
+   "base": "5e7a61b1f7efedb73694b6e49bda8cac38bf5a79",
+   "repo": "Quant-Auto-Trade",
+   "py": true,
+   "eng": "c332beaefa783f980bbc3984406a14a5cce49383"
+  },
+  {
+   "how": "깨질 값",
+   "card": 8572,
+   "base": "5e7a61b1f7efedb73694b6e49bda8cac38bf5a79",
+   "pre": "s8572",
+   "repo": "Quant-Auto-Trade",
+   "py": true,
+   "eng": "c332beaefa783f980bbc3984406a14a5cce49383"
+  },
+  {
+   "how": "깨질 값",
+   "card": 8572,
+   "base": "5e7a61b1f7efedb73694b6e49bda8cac38bf5a79",
+   "pre": "s8572",
+   "repo": "Quant-Auto-Trade",
+   "py": true,
+   "eng": "c332beaefa783f980bbc3984406a14a5cce49383"
+  },
+  {
+   "how": "깨질 값",
+   "card": 8572,
+   "base": "5e7a61b1f7efedb73694b6e49bda8cac38bf5a79",
+   "pre": "s8572",
+   "repo": "Quant-Auto-Trade",
+   "py": true,
+   "eng": "c332beaefa783f980bbc3984406a14a5cce49383"
+  },
+  {
+   "how": "깨질 값",
+   "card": 868,
+   "base": "e7b0f9fd06c21c6ba2a3ea1f2b3e28134145afe5",
+   "repo": "Quant-Auto-Trade",
+   "py": true,
+   "eng": "c332beaefa783f980bbc3984406a14a5cce49383"
+  },
+  {
+   "how": "깨질 값",
+   "card": 868,
+   "base": "e7b0f9fd06c21c6ba2a3ea1f2b3e28134145afe5",
+   "repo": "Quant-Auto-Trade",
+   "py": true,
+   "eng": "c332beaefa783f980bbc3984406a14a5cce49383"
   }
  ]
 }
