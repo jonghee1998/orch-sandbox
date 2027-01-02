@@ -15,12 +15,12 @@ export default async function DataPage() {
     <main className="page">
       <Back href="/" label="시장" />
       <div className="head" style={{ paddingTop: 0 }}><h1>데이터 상태</h1></div>
-      {!s ? <Connecting reason="수집 기록을 못 읽었어요" /> : <>
+      {!s ? <Connecting reason="수집 기록 읽지 못함" /> : <>
         <section className="card">
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3,minmax(0,1fr))', gap: 8, fontSize: 13 }}>
             <div><div className="sub">화면 데이터</div><div className="b">{s.briefDate ?? '—'}</div>
-              {briefState(s.briefDate, Date.now()) === 'stale' && <span className="tag warn">새 값 대기</span>}
-              {briefState(s.briefDate, Date.now()) === 'unknown' && <span className="tag warn">날짜 확인 못 함</span>}</div>
+              {briefState(s.briefDate, s.briefGap, Date.now()) === 'stale' && <span className="tag warn">새 값 대기</span>}
+              {briefState(s.briefDate, s.briefGap, Date.now()) === 'unknown' && <span className="tag warn">날짜 확인 못 함</span>}</div>
             <div><div className="sub">AI 글</div><div className="b">{s.aiAt ? s.aiAt.slice(5, 16).replace('T', ' ') : '아직'}</div></div>
             <div><div className="sub">저장 공간</div><div className="b">{s.dbBytes == null ? '—' : `${Math.round(s.dbBytes / 1048576)}MB`}</div>
               <div className="sub">무료 512MB 중 {s.dbBytes == null ? '—' : `${Math.round((s.dbBytes / FREE_DB_BYTES) * 100)}%`}</div></div>

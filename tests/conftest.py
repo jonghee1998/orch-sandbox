@@ -24,7 +24,7 @@ time.sleep = _no_sleep
 
 # ---------------------------------------------------------------------------
 # CI 나눠 돌리기 (2026-12-22): 전체 파이썬 테스트가 CI 한 작업에서 5.5~12분 걸렸다(PR #633·#637).
-# CI는 같은 테스트를 작업 6개로 나눠 동시에 돌린다(.github/workflows/ci.yml pytest 작업, PYTEST_SHARD="1/6"…"6/6").
+# CI는 같은 테스트를 작업 12개로 나눠 동시에 돌린다(.github/workflows/ci.yml pytest 작업, PYTEST_SHARD="1/12"…"12/12").
 # 나누는 법: 모든 테스트를 이름(nodeid) 순으로 세우고 k번째를 (k % n)+1번 작업에 준다 — 무거운 테스트가 한 파일에 몰려도 고르게 갈린다.
 # 작업마다 같은 목록을 같은 순서로 세우므로 모두 합치면 빠짐·겹침 없이 전체다(tests/test_shard.py가 지킨다).
 # PYTEST_SHARD가 없으면 전체를 돈다(npm test·로컬). 값이 이상하면 조용히 전체나 0개를 돌지 않고 멈춘다.
@@ -98,6 +98,19 @@ def _track_cost_checks_off(request, monkeypatch):
     name = request.module.__name__.rsplit(".", 1)[-1]
     if name.startswith("test_track_") and name != "test_track_cost_checks":
         monkeypatch.setenv("LAB_COST_CHECKS", "0")
+
+
+REAL_CUT_GATE = ("test_track_bo", "test_track_bo_gates", "test_track_cutcheck", "test_track_gate6", "test_track_mix", "test_track_mix_gates")
+
+
+@pytest.fixture(autouse=True)
+def _track_cut_gate_open(request, monkeypatch):
+    """새 기준 트랙의 옛 시험은 누수 관문(run._cut_ok)이 생기기 전의 확인 동작을 시험하므로 그 관문만 통과로 둔다. 관문 자체는 REAL_CUT_GATE의 파일들이 진짜로 시험한다.
+    run 모듈은 여기서만 불러온다 — CI의 가벼운 검사는 pytest만 설치하고 이 파일을 읽는다."""
+    name = request.module.__name__.rsplit(".", 1)[-1]
+    if name.startswith("test_track_") and name not in REAL_CUT_GATE:
+        from quant.lab.track import run
+        monkeypatch.setattr(run, "_cut_ok", lambda store, spec, log, code: True)
 
 
 def pytest_make_parametrize_id(config, val, argname):

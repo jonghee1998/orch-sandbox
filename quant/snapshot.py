@@ -21,8 +21,8 @@ from . import dbconn
 from . import market as MK
 from .ingest import universe as U
 from .ingest.filings_check import local_today, weekdays_after
-from .kr_calendar import kr_sessions
-from .market_calendar import us_sessions
+from .kr_calendar import kr_holidays, kr_sessions, next_kr_session
+from .market_calendar import us_holidays, us_sessions
 
 FX_KEY = "USDKRW"  # 화면용 원/달러 계열 이름(with_fx가 ECB_USDKRW나 DEXKOUS 중 하나를 이 이름으로 담는다)
 ECB_SERIES, FRED_FX_SERIES = "ECB_USDKRW", "DEXKOUS"
@@ -43,11 +43,13 @@ QUOTE_DEFS = [  # (id, 이름, 종류, 원천)
     ("us10y", "미국 10년 국채 금리", "macro", "DGS10"),
     ("wti", "WTI 유가", "macro", "DCOILWTICO"),
 ]
+KST9 = timezone(timedelta(hours=9))  # 한국 시각(서머타임 없음)
 HOME_NEWS_HOURS = 72  # AI 글이 없을 때 홈이 보이는 뉴스의 나이 상한
 SEARCH_ONLY ={"copper", "dollar", "us10y", "wti"}  # 시장 화면 목록에는 안 넣고 트렌드 검색·상세로만 본다
 KR_INDEX_CODES = ("KOSPI", "KOSDAQ", "KOSPI200", "VKOSPI")
 RISK_SERIES = ("VIXCLS", "VXVCLS", "BAMLH0A0HYM2")  # 위험 신호가 쓰는 계열
 US_GROUPS = (U.SECTORS, U.US_STOCK_NAMES, U.COUNTRIES)  # 미국 기준일을 정하는 묶음
+GAP_DAYS = 14  # 마지막 시세 날 다음 날부터 미리 셈해 두는 날 수(화면 '값이 없는 날' 글의 재료)
 STOP_SESSIONS = 3  # 마지막 날과 오늘 사이(양끝 제외) 거래일이 이보다 많으면 멈춤
 # 지표(macro) 새 값 대기 규칙 — lib/macroFresh.ts judgeFresh와 같은 숫자(테스트가 비교한다)
 FRESH_WINDOW_DAYS = 400
@@ -253,22 +255,20 @@ def summary_line(quotes: list[dict], waiting: frozenset[str] = frozenset()) -> s
         if c is None:
             return None
         if round(c, 1) == 0:
-            return "거의 그대로였"
+            return "거의 그대로"
         size = "크게" if sd and abs(c / sd) >= 2 else "조금"
-        return f"{size} {'올랐' if c > 0 else '내렸'}"
+        return f"{size} {'오름' if c > 0 else '내림'}"
     parts = []
     us, kr = word(by.get("spx")), word(by.get("korea"))
     if us:
-        parts.append(f"미국은 {us}고")
+        parts.append(f"미국 {us}")
     if kr:
         kr_day = _korea_day_if_different(by)
-        parts.append(f"한국은 {kr_day}{kr}어요" if us and kr_day else f"한국은 {kr}어요")
+        parts.append(f"한국 {kr_day}{kr}" if us and kr_day else f"한국 {kr}")
     vix = None if "vix" in waiting else (by.get("vix") or {}).get("value")
-    tail = "" if vix is None else (" 불안감(VIX)은 공포 수준이에요." if vix >= 30 else " 불안감(VIX)은 보통보다 높아요." if vix >= 20 else " 불안감(VIX)은 낮은 편이에요.")
-    head = ", ".join(parts) if parts else "아직 들어온 값이 없어요"
-    if parts and not head.endswith("요"):
-        head += "요"
-    return (head + "." if not head.endswith(".") else head) + tail
+    tail = "" if vix is None else (" 불안감(VIX) 공포 수준." if vix >= 30 else " 불안감(VIX) 보통보다 높음." if vix >= 20 else " 불안감(VIX) 낮은 편.")
+    head = ", ".join(parts) if parts else "아직 들어온 값 없음"
+    return head + "." + tail
 
 
 def universe_rows(px: pd.DataFrame, names: dict, kind: str, market: str, ref: pd.Timestamp | None) -> list[dict]:
@@ -289,16 +289,17 @@ def _until(px: pd.DataFrame, code: str, ref: pd.Timestamp | None) -> pd.Series:
 
 
 KR_BENCH = "069500"  # KODEX 200 — 코스피200을 따르는 ETF(지수 API 전까지 한국 기준선)
+KR_VALUE_DAYS = 20  # 한국 목록을 거래대금으로 줄 세울 때 평균 내는 최근 거래일 수(화면 글도 이 값을 읽는다)
 KR_EXCLUDE = ("레버리지", "인버스", "2X", "선물")  # 강한/약한 곳 목록을 배수·역방향 상품이 차지하지 않게
 
 
 def pick_kr(rows: pd.DataFrame, n_stock: int = 300, n_etf: int = 100) -> tuple[pd.DataFrame, dict, dict]:
-    """한국 전 종목(약 4천)에서 화면에 올릴 것만: 최근 20거래일 거래대금 상위 주식·ETF.
+    """한국 전 종목(약 4천)에서 화면에 올릴 것만: 최근 KR_VALUE_DAYS거래일 거래대금 상위 주식·ETF.
     rows: code, name, kind(stock/etf), date, close, volume. 반환: (종가 표, 주식 이름, ETF 이름)."""
     if rows.empty:
         return pd.DataFrame(), {}, {}
     rows = rows.assign(date=pd.to_datetime(rows["date"]))
-    recent = rows[rows["date"] >= rows["date"].drop_duplicates().nlargest(20).min()]
+    recent = rows[rows["date"] >= rows["date"].drop_duplicates().nlargest(KR_VALUE_DAYS).min()]
     # 거래량은 분할로 고치지 않으므로 거래대금은 수정 전 종가(raw_close)로 잰다(없으면 close)
     price = recent["raw_close"] if "raw_close" in recent.columns else recent["close"]
     value = (price * recent["volume"].fillna(0)).groupby(recent["code"]).mean()
@@ -363,17 +364,22 @@ def pick_news(news: list[dict], n_us: int = 3, n_kr: int = 2) -> list[dict]:
 
 
 def coverage(universe: list[dict], kr_totals: dict) -> dict:
-    """화면 목록이 전체 중 몇 개인지. 한국은 전 종목 중 거래대금 상위만, 미국·나라는 직접 고른 목록."""
+    """화면 목록이 어떤 기준으로 뽑은 몇 개인지. 한국은 전 종목 중 거래대금 상위(전체 수를 읽었을 때만 total), 미국·나라는 정해 둔 목록."""
     out: dict[str, dict] = {}
     for u in universe:
         k = f"{u['market']}/{u['kind']}"
         out.setdefault(k, {"shown": 0})["shown"] += 1
-    notes = {"KR/주식": ("stock", "거래대금 상위"), "KR/업종": ("etf", "거래대금 상위(레버리지·인버스 제외)")}
+    vol = f"거래대금(최근 {KR_VALUE_DAYS}거래일 평균)"
+    notes = {"KR/주식": f"{vol} 상위", "KR/업종": f"거래대금(최근 {KR_VALUE_DAYS}거래일 평균, 레버리지·인버스 제외) 상위", "US/주식": "미국 대형주",
+             "US/업종": "업종 대표·반도체·금·장기 국채 ETF", "W/나라": "나라·지역 대표 ETF"}
+    totals = {"KR/주식": "stock", "KR/업종": "etf"}
     for k, v in out.items():
-        if k in notes and kr_totals.get(notes[k][0]):
-            v["total"], v["note"] = int(kr_totals[notes[k][0]]), notes[k][1]  # numpy 정수 → JSON용 int
+        if k in notes:
+            v["note"] = notes[k]
         else:
-            v["note"] = "직접 고른 대표 목록"
+            v["note"] = "정해 둔 목록"
+        if k in totals and kr_totals.get(totals[k]):
+            v["total"] = int(kr_totals[totals[k]])  # numpy 정수 → JSON용 int
     return out
 
 
@@ -414,6 +420,44 @@ def signals(us_px: pd.DataFrame, macro: dict[str, pd.Series]) -> dict:
     return {"state": state, "good": int(sum(known)), "items": items}
 
 
+def gap_day(d: date, market: str) -> dict:
+    """달력으로 아는 것 하나: 토·일이면 {date, closed:"주말"}, 휴장일이면 {date, closed:이름},
+    거래일이면 {date, due:그날 값이 들어올 날}, 달력 범위 밖이라 모르면 {date}.
+    들어올 날: 미국은 다음 날(미국 장은 한국 시각 다음 날 새벽에 끝나 그날 수집에 들어옴), 한국은 다음 한국 거래일."""
+    out = {"date": d.isoformat()}
+    if d.weekday() >= 5:
+        return {**out, "closed": "주말"}
+    try:
+        if market == "US":
+            name = us_holidays(d.year).get(d)
+            due = d + timedelta(days=1)
+        else:
+            name = kr_holidays(d.year).get(d)
+            due = None if name else next_kr_session(d + timedelta(days=1))
+    except ValueError:  # 달력 범위 밖은 지어내지 않는다
+        return out
+    if name:
+        return {**out, "closed": name}
+    return {**out, "due": due.isoformat()}
+
+
+def gap_days(last: pd.Timestamp | None, market: str) -> list[dict] | None:
+    """마지막 시세 날 다음 날부터 GAP_DAYS일. 마지막 시세 날이 없으면 None. 지금 시각은 쓰지 않는다."""
+    if last is None:
+        return None
+    start = last.date()
+    return [gap_day(start + timedelta(days=i), market) for i in range(1, GAP_DAYS + 1)]
+
+
+def note_round(now: datetime) -> tuple[datetime, datetime]:
+    """종목 설명 회차: (이번 회차 시작, 다음 회차 시작). 시작 = 지금보다 앞선 가장 늦은 토요일 낮 12시(한국). 예약·수동 실행 같음."""
+    k = now.astimezone(KST9)
+    start = (k - timedelta(days=(k.weekday() - 5) % 7)).replace(hour=12, minute=0, second=0, microsecond=0)
+    if start >= k:
+        start -= timedelta(days=7)
+    return start, start + timedelta(days=7)
+
+
 def build_payload(us_px: pd.DataFrame, macro: dict[str, pd.Series], news: list[dict], kr_px: pd.DataFrame | None = None,
                   kr_names: dict | None = None, as_of: str | None = None, kr_etf_names: dict | None = None,
                   kr_totals: dict | None = None, now: datetime | None = None) -> dict:
@@ -445,7 +489,12 @@ def build_payload(us_px: pd.DataFrame, macro: dict[str, pd.Series], news: list[d
         "signals": signals(us_now, {sid: s.iloc[:0] if stale else s for sid, (s, stale) in j.risk.items()}),
         "coverage": coverage(universe, kr_totals or {}),
         "universe": universe, "bench": {"US": bench_us, "W": bench_us, "KR": bench_kr},
+        "priceDays": {"US": None if j.us_ref is None else j.us_ref.date().isoformat(),     # 수익률을 잰 날(멈춘 시장은 null). 종목 글이 어느 시세로 쓰였나 가리는 기준
+                      "KR": None if j.kr_ref is None else j.kr_ref.date().isoformat()},
+        "gap": {"US": gap_days(j.us_day, "US"), "KR": gap_days(j.kr_day, "KR")},  # 마지막 시세 뒤로 값이 없는 날의 까닭(달력 사실만)
         "news": pick_news(news),
+        "notes": {"round": note_round(now or datetime.now(timezone.utc))[0].isoformat(timespec="minutes"),     # 종목 설명: 이번·다음 회차 시작(한국 시각)
+                  "next": note_round(now or datetime.now(timezone.utc))[1].isoformat(timespec="minutes")},
     }
 
 
@@ -533,6 +582,23 @@ def save(conn, payload: dict, day: date) -> None:
                                         else excluded.payload end""",
                     (day, payload["summary"], json.dumps(payload, ensure_ascii=False)))
     conn.commit()
+
+
+def sync_since(conn, payload: dict, out=print) -> None:
+    """종목 설명 표(stock_notes)의 since(지금 화면 목록에 계속 있기 시작한 때)를 맞춘다: 목록에 있는데 비어 있거나 줄이 없으면 지금,
+    목록에서 빠진 종목은 비움, 이미 있으면 그대로. 목록을 모르면(비어 있음) 건드리지 않는다. 실패해도 요약 저장은 그대로(종류만 적는다)."""
+    keys = sorted({f"{u['market']}:{u['code']}" for u in payload.get("universe") or []})
+    if not keys:
+        return
+    try:
+        with conn.cursor() as cur:
+            cur.executemany("""insert into stock_notes (key, since) values (%s, now())
+                               on conflict (key) do update set since = coalesce(stock_notes.since, now())""", [(k,) for k in keys])
+            cur.execute("update stock_notes set since = null where since is not null and not (key = any(%s))", (keys,))
+        conn.commit()
+    except Exception as e:  # noqa: BLE001
+        _rollback(conn)
+        out(f"::warning title=종목 설명 since 실패::{type(e).__name__}")
 
 
 def _rollback(conn) -> None:
@@ -633,6 +699,7 @@ def run(conn, now: datetime | None = None, out=print, reconnect=None) -> int:
     payload = build_payload(us, macro, news, kr_px, kr_stocks, as_of=str(day), kr_etf_names=kr_etfs, kr_totals=kr_totals, now=now)
     warn_if_older(conn, day, out)
     save(conn, payload, day)
+    sync_since(conn, payload, out)
     out(f"daily_brief {day}: {payload['summary']}")
     out(f"화면 기준일: 미국 {day}, 한국 {'없음' if j.kr_day is None else j.kr_day.date()}")
     waiting = waiting_names(j)

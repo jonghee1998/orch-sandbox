@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { Back, Connecting, StaleNote, TermsLink } from '../../../components/ui';
-import { briefState, quoteWords, staleNote, withDay } from '../../../lib/briefAge';
+import { briefState, noWhyText, quoteWords, staleNote, withDay } from '../../../lib/briefAge';
 import { sourceLine } from '../../../lib/sourceLine';
 import EventFlow from '../../../components/EventFlow';
 import Star from '../../../components/Star';
@@ -39,6 +39,7 @@ function RelatedRows({ title, rows }: { title: string; rows: Related[] }) {
             <div style={{ flex: 1 }}>
               <div style={{ fontSize: 14, display: 'flex', gap: 6, alignItems: 'baseline', flexWrap: 'wrap' }}>{r.name}{r.tags?.map((t) => <span key={t} className="tag">{t}</span>)}</div>
               <div className="sub">{r.why ?? `${r.state}, ${r.date} 값`}</div>
+              {r.why && <div className="sub">{r.date} 값</div>}
               {c && <div className="sub">{c}</div>}
             </div>
             <div style={{ textAlign: 'right' }}><div className="b" style={{ fontSize: 14 }}>{num(r.value, 2)}</div><div className="sub">{m}</div></div>
@@ -57,7 +58,7 @@ export default async function Indicator({ params }: { params: Promise<{ id: stri
   const [d, det0] = await Promise.all([getMarket(), getDetail(`Q:${id}`)]); // 둘을 동시에 읽는다
   const q = d.quotes.find((x) => x.id === id);
   const nowMs = Date.now();
-  const state = briefState(d.asOf, nowMs);
+  const state = briefState(d.asOf, d.gap, nowMs);
   const det =q ? det0 : null;
   const lv = det?.level;
   const dg = quoteDigits(id, q?.unit);
@@ -65,14 +66,14 @@ export default async function Indicator({ params }: { params: Promise<{ id: stri
   const [whyFirst, ...whyRest] = why ? sentences(why.text) : [];
   const qd: unknown = d.ai.quoteDates;
   const written = qd && typeof qd === 'object' && !Array.isArray(qd) ? (qd as Record<string, unknown>)[id] : undefined;
-  const title = q ? quoteWords(state, { date: q.date, asOf: d.asOf, hasWhy: !!why, written, nowMs }) : null;
+  const title = q ? quoteWords({ date: q.date, asOf: d.asOf, hasWhy: !!why, written, nowMs }) : null;
   const chartDates = det ? sparkPoints(det.chart).map((p) => p[0]) : [];
   const ev = det?.group && det.events?.some((e) => e.show) && chartDates.length ? await getEvents(det.group, chartDates[0]) : { rows: [], older: [] };
   const marks = det ? buildMarks(chartDates, det.events, ev.rows) : [];
   return (
     <main className="page">
       <Back href="/" label="시장" />
-      {d.sample || !q ? <Connecting reason={d.sample ? d.sampleReason : '아직 없는 지표예요'} /> : <div style={{ padding: '0 16px' }}>
+      {d.sample || !q ? <Connecting reason={d.sample ? d.sampleReason : '아직 없는 지표'} /> : <div style={{ padding: '0 16px' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <h1 style={{ margin: 0, fontSize: 22 }}>{q.name}</h1>
           <Star id={`Q:${q.id}`} />
@@ -93,7 +94,7 @@ export default async function Indicator({ params }: { params: Promise<{ id: stri
                 <p className="lead" style={{ fontSize: 18 }}>{whyFirst}</p>
                 {whyRest.length > 0 && <div className="read" style={{ marginTop: 8 }}><ul>{whyRest.map((x) => <li key={x}>{x}</li>)}</ul></div>}
               </>
-            ) : <p className="lead" style={{ fontSize: 18 }}>근거를 찾지 못했습니다.</p>}
+            ) : <p className="lead" style={{ fontSize: 18 }}>{noWhyText(q.date, written)}</p>}
           </section>
           {why && (
             <section className="card">
@@ -123,7 +124,7 @@ export default async function Indicator({ params }: { params: Promise<{ id: stri
             <div><div className="sub">최저</div><div className="b">{num(lv.min10, dg)}</div></div>
           </div>
         </EventFlow>
-      ) : <Connecting reason="1년 흐름·통계는 다음 수집 뒤 채워져요" />)}
+      ) : <Connecting reason="1년 흐름·통계는 다음 수집 뒤 표시" />)}
       {det && ((det.specific?.length ?? 0) > 0 || (det.related?.length ?? 0) > 0) && (
         <section className="card">
           <h2>함께 보는 지표</h2>

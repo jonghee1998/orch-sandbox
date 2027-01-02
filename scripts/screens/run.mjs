@@ -5,11 +5,11 @@
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync } from 'node:fs';
 import { createInterface } from 'node:readline';
-import { ROUTES, serverErrorIn, overflowed } from './routes.mjs';
+import { ROUTES, serverErrorIn, overflowed, retBroken } from './routes.mjs';
 
 const PORT = Number(process.env.PORT || 3100);
 const SCREENS_DIR = process.env.SCREENS_DIR || '.screens';
-const urlOf = (r) => `http://127.0.0.1:${PORT + (r.data ? 1 : 0)}${r.path}`;
+const urlOf = (r) => `http://127.0.0.1:${PORT + (r.data === 'late' ? 2 : r.data ? 1 : 0)}${r.path}`;
 const problems = [];
 
 if (!existsSync('.next')) { console.error('빌드 결과(.next)가 없습니다. npm run build 를 먼저 실행하세요'); process.exit(1); }
@@ -18,7 +18,8 @@ mkdirSync(SCREENS_DIR, { recursive: true });
 const env = { ...process.env };
 delete env.DATABASE_URL;
 const fake = { ...env, DATABASE_URL: 'postgresql://screens:screens@db.screens.invalid/screens', NODE_OPTIONS: `--import=${new URL('./fake-db.mjs', import.meta.url)}` };
-const servers = [env, fake].map((e, i) => spawn('npx', ['next', 'start', '-p', String(PORT + i)], { stdio: ['ignore', 'pipe', 'pipe'], detached: true, env: e }));
+const lateFake = { ...fake, FAKE_SCENE: 'late' }; // 같은 가짜 자료에서 기준일·시세가 12-23인(하루 늦은) 서버
+const servers = [env, fake, lateFake].map((e, i) => spawn('npx', ['next', 'start', '-p', String(PORT + i)], { stdio: ['ignore', 'pipe', 'pipe'], detached: true, env: e }));
 const logs = [];
 for (const s of servers.flatMap((x) => [x.stdout, x.stderr])) createInterface({ input: s, crlfDelay: Infinity }).on('line', (l) => logs.push(l));
 const stop = () => { for (const s of servers) try { process.kill(-s.pid, 'SIGKILL'); } catch {} };
@@ -36,6 +37,7 @@ async function waitReady(data) {
 
 await waitReady(false);
 await waitReady(true);
+await waitReady('late');
 
 // ① 응답·글자
 for (const r of ROUTES) {
@@ -43,7 +45,7 @@ for (const r of ROUTES) {
   try { res = await fetch(urlOf(r)); html = await res.text(); } catch (e) { problems.push(`${r.path}: 열리지 않음 (${e.name})`); continue; }
   if (res.status !== 200) problems.push(`${r.path}: 응답 ${res.status}`);
   else if (serverErrorIn(html)) problems.push(`${r.path}: 서버 오류 화면`);
-  else if (!html.includes(r.text)) problems.push(`${r.path}: '${r.text}' 글자가 없음`);
+  else if (!r.click && !html.includes(r.text)) problems.push(`${r.path}: '${r.text}' 글자가 없음`);
   else console.log(`✓ ${r.path} (${html.length}자)`);
 }
 
@@ -67,15 +69,23 @@ if (!haveBrowser) {
   const browser = await type.launch();
   for (const w of widths) for (const r of ROUTES) {
     const ctx = await browser.newContext({ viewport: { width: w, height: 844 } });
+    if (r.watch) await ctx.addInitScript((ids) => localStorage.setItem('quant.watch.v1', JSON.stringify(ids)), r.watch); // 관심 종목: 이 기기 목록에 미리 넣는다
     const page = await ctx.newPage();
     const errs = [];
     page.on('pageerror', (e) => errs.push(e.message));
     page.on('console', (m) => { if (m.type() === 'error') errs.push(m.text()); });
     try {
       await page.goto(urlOf(r), { waitUntil: 'networkidle', timeout: 30_000 });
+      for (const name of r.click ?? []) await page.getByRole('button', { name, exact: true }).click();
       await page.getByText(r.text, { exact: false }).first().waitFor({ state: 'visible', timeout: 15_000 });
       const size = await page.evaluate(() => ({ scrollWidth: document.documentElement.scrollWidth, clientWidth: document.documentElement.clientWidth }));
       if (overflowed(size)) problems.push(`${r.path}${tag}: ${w}폭에서 가로 넘침 (${size.scrollWidth}>${size.clientWidth})`);
+      if (r.watch) await page.locator('.ret').first().waitFor({ state: 'visible', timeout: 15_000 });
+      const rets = await page.evaluate(() => [...document.querySelectorAll('.ret')].map((e) => {
+        const rg = document.createRange(); rg.selectNodeContents(e);
+        return { text: e.textContent, lines: new Set([...rg.getClientRects()].map((x) => Math.round(x.top))).size, scrollWidth: e.scrollWidth, clientWidth: e.clientWidth };
+      }));
+      for (const x of rets) if (retBroken(x)) problems.push(`${r.path}${tag}-${w}: 수익률 '${x.text}'이 한 줄이 아님 (${x.lines}줄, ${x.scrollWidth}>${x.clientWidth})`);
       const name = r.path === '/' ? 'home' : r.path.slice(1).replace(/[^\w-]+/g, '-');
       await page.screenshot({ path: `${SCREENS_DIR}/${name}${tag}-${w}.png`, fullPage: true });
     } catch (e) { problems.push(`${r.path}${tag}-${w}: 브라우저에서 확인 실패 (${String(e.message).split('\n')[0].slice(0, 160)})`); }
