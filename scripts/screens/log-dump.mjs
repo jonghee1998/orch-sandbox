@@ -83,8 +83,10 @@ function main(argv) {
     const dir = a || ".screens";
     if (!fs.existsSync(dir)) { console.log(`(사진 폴더 ${dir} 없음)`); return 0; }
     const names = pickShots(fs.readdirSync(dir));
-    process.stdout.write(encode(names.map((name) => ({ name, data: fs.readFileSync(path.join(dir, name)) }))));
-    console.log(`사진 ${names.length}장을 로그에 찍음. 되돌리기: node <엔진>/screens-log.mjs in <잡 로그> <폴더>`);
+    const text = encode(names.map((name) => ({ name, data: fs.readFileSync(path.join(dir, name)) })));
+    process.stdout.write(text);
+    const printed = text.split("\n").filter((l) => l.startsWith(BEGIN)).length; // 크기 한도로 뺀 사진은 세지 않는다
+    console.log(`사진 ${printed}장을 로그에 찍음. 되돌리기: node <엔진>/screens-log.mjs in <잡 로그> <폴더>`);
     return 0;
   }
   if (mode === "in" && a && b) {
