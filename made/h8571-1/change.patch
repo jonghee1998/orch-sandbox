@@ -1,0 +1,479 @@
+diff --git a/docs/figure-source.json b/docs/figure-source.json
+index 864d070..4956eeb 100644
+--- a/docs/figure-source.json
++++ b/docs/figure-source.json
+@@ -168,7 +168,7 @@
+         "list": [
+          "한국 전 종목 시세: 화~토 07:41",
+          "한국 재무: 일요일 06:17",
+-         "미국 S&P 500 옛 구성 종목 200개: 매시간 40개씩, 다 받으면 받을 것 없음",
++         "미국 ETF와 옛 S&P 500 종목 시세: 매시간 40개씩, 한 달 300개까지, 매일 수집이 쉴 때만, 다 받으면 받을 것 없음",
+          "장기 자료(수십 년치): 수동 실행"
+         ]
+        },
+diff --git a/docs/figure.json b/docs/figure.json
+index 205569d..0b816d5 100644
+--- a/docs/figure.json
++++ b/docs/figure.json
+@@ -167,7 +167,7 @@
+        "list": [
+         "한국 전 종목 시세: 화~토 07:41",
+         "한국 재무: 일요일 06:17",
+-        "미국 S&P 500 옛 구성 종목 200개: 매시간 40개씩, 다 받으면 받을 것 없음",
++        "미국 ETF와 옛 S&P 500 종목 시세: 매시간 40개씩, 한 달 300개까지, 매일 수집이 쉴 때만, 다 받으면 받을 것 없음",
+         "장기 자료(수십 년치): 수동 실행"
+        ]
+       },
+diff --git a/quant/dl/backfill.py b/quant/dl/backfill.py
+index a9412cd..1d6027e 100644
+--- a/quant/dl/backfill.py
++++ b/quant/dl/backfill.py
+@@ -1,43 +1,14 @@
+-"""딥러닝 트랙 시세 백필: python -m quant.dl.backfill --batch 40
++"""딥러닝 트랙 시세 백필: python -m quant.dl.backfill --batch 40 --n 200
+ 
+-Tiingo 무료 한도(시간당 50건·월 500종목) 안에서 한 번에 batch개만. 이미 받은 종목은 건너뛴다(manifest).
+-없는 종목(사라진 회사를 Tiingo가 안 줌)도 '없음'으로 기록해 0단계 자료 관문(계획 #74)에 쓴다.
++옛 S&P 500 200개 받기는 끝났다. 같은 명령이 us_prices(미국 ETF·옛 구성 종목)를 부른다.
++--batch는 이번에 물을 요청 수, --n은 받기만 한다. probe가 쓰는 _plus·_minus는 여기 남긴다.
+ """
+ from __future__ import annotations
+ 
+ import argparse
+-import os
+-from datetime import date
+ 
+ import pandas as pd
+ 
+-from quant.ingest import sources as S
+-from quant.ingest.http import HttpError, requests_fetch
+-
+-from . import members as M
+-from .store import R2, configured
+-
+-START = date(1998, 1, 1)
+-END = date(2022, 12, 31)
+-
+-
+-def coverage(spells: list[M.Spell], manifest: dict, sample: list[str]) -> dict:
+-    """0단계: 표본 기호의 지수 구간 중 시세가 편출일(또는 2022 말)까지 있는 비율, 중간에 사라진 종목만 따로."""
+-    got = gone_got = gone = 0
+-    for t in sample:
+-        sp = [s for s in spells if s.ticker == t and s.start <= M.WINDOW[1] and (s.end or "9999") >= M.WINDOW[0]]
+-        need_end = max(min(s.end or M.WINDOW[1], M.WINDOW[1]) for s in sp)
+-        need_start = max(min(s.start for s in sp), M.WINDOW[0])
+-        info = manifest.get(t) or {}
+-        ok = bool(info.get("first") and info["first"] <= _plus(need_start, 31) and info.get("last") and info["last"] >= _minus(need_end, 31))
+-        got += ok
+-        if any(s.end and s.end <= M.WINDOW[1] for s in sp):
+-            gone += 1
+-            gone_got += ok
+-    n = len(sample)
+-    return {"n": n, "covered": got, "share": got / n if n else 0.0, "gone": gone, "gone_covered": gone_got,
+-            "gone_share": gone_got / gone if gone else 1.0}
+-
+ 
+ def _plus(d: str, days: int) -> str:
+     return str((pd.Timestamp(d) + pd.Timedelta(days=days)).date())
+@@ -47,53 +18,13 @@ def _minus(d: str, days: int) -> str:
+     return str((pd.Timestamp(d) - pd.Timedelta(days=days)).date())
+ 
+ 
+-def run(r2: R2, fetch, token: str, n: int = 200, batch: int = 40, log=print) -> dict:
+-    spells = M.fetch_spells(fetch)
+-    r2.put("members.csv", ("ticker,start_date,end_date\n" + "\n".join(f"{s.ticker},{s.start},{s.end or ''}" for s in spells)).encode())
+-    sample = M.sample(spells, n)
+-    manifest = r2.get_json("manifest.json", {}) or {}
+-    # 기호의 점 때문에 404로 '없음'이 된 것은 다시 받는다(BRK.B → BRK-B)
+-    for t in [t for t in sample if t in manifest and "." in t and not manifest[t].get("rows")]:
+-        manifest.pop(t)
+-    todo = [t for t in sample if t not in manifest][:batch]
+-    for t in todo:
+-        try:
+-            rows = S.tiingo_daily(fetch, t.replace(".", "-"), START, END, token)  # Tiingo는 BRK.B를 BRK-B로 쓴다
+-        except HttpError as e:
+-            msg = str(e)
+-            if "HTTP 429" in msg or "연결 실패" in msg or "재시도 초과" in msg or "HTTP 5" in msg:
+-                log(f"{t}: 한도·연결 문제로 멈춤 — 다음 실행에서 이어 받음")
+-                break
+-            manifest[t] = {"first": None, "last": None, "rows": 0, "error": str(e)[:120]}
+-            log(f"{t}: 없음 ({str(e)[:60]})")
+-            continue
+-        if not rows:
+-            manifest[t] = {"first": None, "last": None, "rows": 0}
+-            log(f"{t}: 0건")
+-            continue
+-        df = pd.DataFrame(rows)[["date", "open", "high", "low", "close", "adj_factor", "volume"]]
+-        r2.put_frame(f"prices/{t}.parquet", df)
+-        manifest[t] = {"first": df["date"].min(), "last": df["date"].max(), "rows": len(df)}
+-        log(f"{t}: {len(df)}건 {df['date'].min()}~{df['date'].max()}")
+-    r2.put_json("manifest.json", manifest)
+-    cov = coverage(spells, manifest, [t for t in sample if t in manifest])
+-    done = all(t in manifest for t in sample)
+-    r2.put_json("status.json", {"sample_n": n, "done": done, "fetched": sum(1 for t in sample if t in manifest), "coverage": cov,
+-                                "members_commit": M.COMMIT})
+-    log(f"진행 {sum(1 for t in sample if t in manifest)}/{n}, 관문 {cov}")
+-    return {"done": done, "coverage": cov}
+-
+-
+ def main() -> int:
+     ap = argparse.ArgumentParser()
+     ap.add_argument("--batch", type=int, default=40)
+     ap.add_argument("--n", type=int, default=200)
+     a = ap.parse_args()
+-    if not configured() or not os.environ.get("TIINGO_TOKEN"):
+-        print("R2 또는 TIINGO_TOKEN 없음 → 건너뜀")
+-        return 0
+-    run(R2(), requests_fetch(), os.environ["TIINGO_TOKEN"], a.n, a.batch)
+-    return 0
++    from . import us_prices
++    return us_prices.main(a.batch)
+ 
+ 
+ if __name__ == "__main__":
+diff --git a/quant/dl/us_prices.py b/quant/dl/us_prices.py
+new file mode 100644
+index 0000000..55e7463
+--- /dev/null
++++ b/quant/dl/us_prices.py
+@@ -0,0 +1,128 @@
++"""미국 ETF와 옛 S&P 500 종목의 일별 시세를 Tiingo 무료 한도 안에서 R2(us/px/<기호>.parquet)에 모은다.
++
++한도는 둘: 한 번에 batch번, 미국 동부 시각 한 달에 MONTH_CAP개(manifest의 받은 시각으로 셈).
++매일 수집이 돌거나 기다리는 중이거나 끝난 지 60분이 안 됐거나 기록을 못 읽으면 묻지 않는다.
++"""
++from __future__ import annotations
++
++import os
++import time
++from datetime import date, datetime, timedelta, timezone
++from zoneinfo import ZoneInfo
++
++import pandas as pd
++
++from quant.ingest.http import Fetch, HttpError, get_json
++
++from . import members as M
++from .store import R2
++
++ET = ZoneInfo("America/New_York")
++MONTH_CAP = 300
++START = date(1995, 1, 1)
++FROM = "1996-01-01"
++QUIET = timedelta(minutes=60)
++COLUMNS = ["date", "close", "high", "low", "open", "volume", "adjClose", "adjHigh", "adjLow", "adjOpen",
++           "adjVolume", "divCash", "splitFactor"]
++ETFS = ("AGG BND TIP LQD HYG JNK MUB EMB BWX BIL SHV CWB IEI TLH SLV USO UNG DBA GSG IAU PPLT UUP FXE FXY IYR RWX "
++        "MDY IJH IJR IWB IWD IWF IWN IWO RSP VTI VTV VUG VIG DVY SDY USMV MTUM QUAL VLUE SCHD SMH IBB XBI KRE KBE "
++        "XHB ITB XRT XME XOP OIH GDX IYT ITA IYZ VEA VWO ACWI VT EWG EWU EWC EWA EWH EWI EWP EWQ EWL EWS EWW EZA "
++        "EPP ILF FXI RSX").split()
++
++
++def order(spells: list[M.Spell]) -> list[str]:
++    """ETF 먼저, 다음 고정 목록에서 1996-01-01 뒤와 겹치는 기호를 M.key 순으로(ETF와 겹치면 한 번만)."""
++    rest = M.sample(spells, n=10**9, window=(FROM, "9999-12-31"))
++    return list(dict.fromkeys([*ETFS, *rest]))
++
++
++def ingest_quiet(fetch: Fetch, repo: str | None, now: datetime) -> bool:
++    """매일 수집이 쉬는 중이라고 확인되면 True. 돌거나 기다리는 중·끝난 지 60분 안 됨·못 읽음은 모두 False."""
++    if not repo:
++        return False
++    try:
++        data = get_json(fetch, f"https://api.github.com/repos/{repo}/actions/workflows/ingest.yml/runs",
++                        {"per_page": 10}, None, source="github_runs", retries=0)
++        runs = data["workflow_runs"]
++        if not isinstance(runs, list) or not runs:
++            return False
++        for r in runs:
++            if r["status"] != "completed":
++                return False
++            done = datetime.fromisoformat(r["updated_at"].replace("Z", "+00:00"))
++            if now - done < QUIET:
++                return False
++    except (HttpError, KeyError, TypeError, ValueError, AttributeError):
++        return False
++    return True
++
++
++def month_used(manifest: dict, now: datetime) -> int:
++    cur = now.astimezone(ET)
++    n = 0
++    for v in manifest.values():
++        try:
++            t = datetime.fromisoformat(v["fetched_at"].replace("Z", "+00:00")).astimezone(ET)
++        except (KeyError, TypeError, ValueError, AttributeError):
++            continue
++        n += (t.year, t.month) == (cur.year, cur.month)
++    return n
++
++
++def _prices(fetch: Fetch, sym: str, end: date, token: str, sleep) -> list[dict]:
++    data = get_json(fetch, f"https://api.tiingo.com/tiingo/daily/{sym.replace('.', '-').lower()}/prices",
++                    {"startDate": START.isoformat(), "endDate": end.isoformat(), "format": "json"},
++                    {"Authorization": f"Token {token}"}, source="tiingo", sleep=sleep)
++    if not isinstance(data, list) or not all(isinstance(d, dict) and all(c in d for c in COLUMNS) for d in data):
++        raise HttpError("tiingo: 응답 모양 이상")  # 본문은 넣지 않는다
++    return data
++
++
++def run(r2: R2, fetch: Fetch, token: str, batch: int = 40, log=print, now: datetime | None = None,
++        repo: str | None = None, sleep=time.sleep) -> int:
++    """종료 코드를 돌려준다(0 정상, 1 멈춤)."""
++    now = now or datetime.now(timezone.utc)
++    names = order(M.fetch_spells(fetch))
++    manifest = r2.get_json("us/manifest.json", {}) or {}
++    left = [t for t in names if t not in manifest]
++    want = min(batch, max(0, MONTH_CAP - month_used(manifest, now)), len(left))
++    if want > 0 and not ingest_quiet(fetch, repo, now):
++        log("매일 수집이 돌거나 방금 끝났거나 확인하지 못해 이번에는 묻지 않음")
++        want = 0
++    end = now.astimezone(ET).date() - timedelta(days=1)
++    stamp = now.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
++    got, code = 0, 0
++    for t in left[:want]:
++        try:
++            rows = _prices(fetch, t, end, token, sleep)
++        except HttpError as e:
++            if "HTTP 404" not in str(e):
++                log("한도·연결·응답 문제로 멈춤 — 다음 실행에서 이어 받음")
++                code = 1
++                break
++            rows = []
++        if not rows:
++            manifest[t] = {"status": "없음", "first": None, "last": None, "rows": 0, "fetched_at": stamp}
++        else:
++            df = pd.DataFrame(rows)[COLUMNS]
++            r2.put_frame(f"us/px/{t}.parquet", df)
++            manifest[t] = {"status": "받음", "first": str(df["date"].min())[:10], "last": str(df["date"].max())[:10],
++                           "rows": len(df), "fetched_at": stamp}
++        r2.put_json("us/manifest.json", manifest)
++        got += 1
++    log(f"받음 {got}, 남음 {sum(1 for t in names if t not in manifest)}")
++    return code
++
++
++def main(batch: int = 40) -> int:
++    from quant.ingest.http import requests_fetch
++
++    from .store import configured
++    if not configured() or not os.environ.get("TIINGO_TOKEN"):
++        print("R2 또는 TIINGO_TOKEN 없음 → 건너뜀")
++        return 0
++    try:
++        return run(R2(), requests_fetch(), os.environ["TIINGO_TOKEN"], batch, repo=os.environ.get("GITHUB_REPOSITORY"))
++    except HttpError:
++        print("고정 목록을 읽지 못함")
++        return 1
+diff --git a/tests/test_dl_backfill.py b/tests/test_dl_backfill.py
+index b532454..aa05d65 100644
+--- a/tests/test_dl_backfill.py
++++ b/tests/test_dl_backfill.py
+@@ -3,7 +3,6 @@ import json
+ 
+ import pandas as pd
+ 
+-from quant.dl import backfill as B
+ from quant.dl import members as M
+ from quant.ingest.http import Response
+ 
+@@ -50,46 +49,6 @@ class FakeR2:
+         self.d[n] = df
+ 
+ 
+-def test_backfill_batches_records_missing_and_stops_on_rate_limit():
+-    calls = []
+-
+-    def fetch(url, params=None, headers=None):
+-        if "raw.githubusercontent" in url:
+-            return Response(200, CSV)
+-        t = url.split("/daily/")[1].split("/")[0].upper()
+-        calls.append(t)
+-        if t == "TEST02":
+-            return Response(404, "not found")
+-        if t == "TEST05":
+-            return Response(429, "limit")
+-        return Response(200, json.dumps([{"date": "2003-01-02T00:00:00", "close": 10, "adjClose": 9},
+-                                         {"date": "2022-12-30T00:00:00", "close": 12, "adjClose": 12}]))
+-    r2 = FakeR2()
+-    sample = M.sample(M.parse(CSV), 10)
+-    out = B.run(r2, fetch, "FAKE", n=10, batch=10, log=lambda s: None)
+-    man = json.loads(r2.d["manifest.json"])
+-    assert man["TEST02"]["rows"] == 0                        # 사라진 회사: '없음'으로 기록
+-    assert "TEST05" not in man and not out["done"]            # 한도에 걸리면 기록하지 않고 멈춤(다음에 이어 받기)
+-    stop = sample.index("TEST05")
+-    assert all(t in man for t in sample[:stop])
+-    cov = out["coverage"]
+-    assert cov["gone"] >= 1 and 0 <= cov["share"] <= 1
+-
+-
+-def test_dotted_ticker_uses_dash_for_tiingo():
+-    seen = []
+-
+-    def fetch(url, params=None, headers=None):
+-        if "raw.githubusercontent" in url:
+-            return Response(200, "ticker,start_date,end_date\nTEST.B,2000-01-03,\n")
+-        seen.append(url.split("/daily/")[1].split("/")[0])
+-        return Response(200, json.dumps([{"date": "2003-01-02T00:00:00", "close": 10, "adjClose": 10}]))
+-    r2 = FakeR2()
+-    r2.put_json("manifest.json", {"TEST.B": {"first": None, "last": None, "rows": 0}})
+-    B.run(r2, fetch, "FAKE", n=5, batch=5, log=lambda s: None)
+-    assert seen == ["test-b"] and json.loads(r2.d["manifest.json"])["TEST.B"]["rows"] == 1
+-
+-
+ def _zip(text):
+     import io
+     import zipfile
+diff --git a/tests/test_dl_us_prices.py b/tests/test_dl_us_prices.py
+new file mode 100644
+index 0000000..25cc529
+--- /dev/null
++++ b/tests/test_dl_us_prices.py
+@@ -0,0 +1,147 @@
++"""미국 ETF·옛 S&P 500 시세 모으기: 가짜 R2·가짜 응답·가짜 시계. 인터넷 없음."""
++import json
++from datetime import datetime, timedelta, timezone
++
++import pytest
++
++from quant.dl import members as M
++from quant.dl import us_prices as U
++from quant.ingest.http import Response
++
++CSV = """ticker,start_date,end_date
++TEST.B,2000-01-03,
++TESTM1,1996-01-02,
++TESTM2,1990-01-02,1995-12-31
++TESTM3,1980-01-02,1996-01-01
++"""
++NOW = datetime(2026, 1, 15, 21, 0, tzinfo=timezone.utc)
++REPO = "owner/repo"
++ROW = {c: 1 for c in U.COLUMNS} | {"date": "2020-01-02T00:00:00.000Z"}
++
++
++class FakeR2:
++    def __init__(self):
++        self.d = {}
++
++    def get_json(self, n, default=None):
++        return json.loads(self.d[n]) if n in self.d else default
++
++    def put_json(self, n, o):
++        self.d[n] = json.dumps(o)
++
++    def put_frame(self, n, df):
++        self.d[n] = df
++
++
++def runs(*items):
++    return Response(200, json.dumps({"workflow_runs": [{"status": s, "updated_at": t} for s, t in items]}))
++
++
++QUIET = runs(("completed", "2026-01-15T10:00:00Z"))
++
++
++def make(monkeypatch, prices=None, ingest=QUIET):
++    monkeypatch.setattr(U, "ETFS", ["TEST01", "TEST02"])
++    asked = []
++
++    def fetch(url, params=None, headers=None):
++        if "raw.githubusercontent" in url:
++            return Response(200, CSV)
++        if "actions/workflows/ingest.yml/runs" in url:
++            return ingest
++        sym = url.split("/daily/")[1].split("/")[0]
++        asked.append((sym, params))
++        return prices(sym) if prices else Response(200, json.dumps([ROW, ROW | {"date": "2020-01-03T00:00:00.000Z"}]))
++    return fetch, asked
++
++
++def go(r2, fetch, **kw):
++    logs = []
++    kw.setdefault("now", NOW)
++    code = U.run(r2, fetch, "FAKE", repo=REPO, log=logs.append, sleep=lambda s: None, **kw)
++    return code, logs
++
++
++def test_order_and_first_run_saves_13_columns(monkeypatch):
++    fetch, asked = make(monkeypatch)
++    r2 = FakeR2()
++    code, logs = go(r2, fetch, batch=40)
++    rest = sorted(["TEST.B", "TESTM1", "TESTM3"], key=M.key)
++    assert code == 0 and [a[0] for a in asked] == ["test01", "test02"] + [t.replace(".", "-").lower() for t in rest]
++    assert asked[0][1]["startDate"] == "1995-01-01" and asked[0][1]["endDate"] == "2026-01-14"   # 동부 날짜의 어제
++    assert list(r2.d["us/px/TEST01.parquet"].columns) == U.COLUMNS and "us/px/TEST.B.parquet" in r2.d
++    m = r2.get_json("us/manifest.json")
++    assert m["TEST01"] == {"status": "받음", "first": "2020-01-02", "last": "2020-01-03", "rows": 2, "fetched_at": "2026-01-15T21:00:00Z"}
++    assert logs[-1] == "받음 5, 남음 0"
++    code, logs = go(r2, fetch, batch=40)          # 다 받았으면 늘 0번
++    assert len(asked) == 5 and logs[-1] == "받음 0, 남음 0"
++
++
++def test_batch_and_monthly_cap_in_eastern_time(monkeypatch):
++    fetch, asked = make(monkeypatch)
++    r2 = FakeR2()
++    go(r2, fetch, batch=2)
++    assert len(asked) == 2
++    full = {f"X{i}": {"status": "받음", "fetched_at": "2026-01-10T12:00:00Z"} for i in range(U.MONTH_CAP)}
++    r2.put_json("us/manifest.json", full)
++    go(r2, fetch, batch=40)
++    assert len(asked) == 2                                              # 이번 달 300개 → 0번
++    # 2026-02-01 03:00 UTC = 동부 1월 31일 밤: 아직 1월. 2026-02-01 06:00 UTC = 동부 2월 1일 01시: 다음 달
++    go(r2, fetch, batch=1, now=datetime(2026, 2, 1, 3, 0, tzinfo=timezone.utc))
++    assert len(asked) == 2
++    go(r2, fetch, batch=1, now=datetime(2026, 2, 1, 6, 0, tzinfo=timezone.utc))
++    assert len(asked) == 3
++    r2.put_json("us/manifest.json", {k: v for k, v in list(full.items())[:299]})
++    go(r2, fetch, batch=40, now=NOW)
++    assert len(asked) == 4                                              # 299개 → 1번만
++
++
++@pytest.mark.parametrize("ingest", [
++    runs(("in_progress", "2026-01-15T20:00:00Z")),
++    runs(("queued", "2026-01-15T20:00:00Z")),
++    runs(("completed", "2026-01-15T20:01:00Z")),                       # 끝난 지 59분
++    runs(("completed", "2026-01-15T10:00:00Z"), ("waiting", "2026-01-15T09:00:00Z")),   # 뒤쪽에 기다리는 것
++    runs(),
++    Response(403, "rate"),
++    Response(200, "not json"),
++    Response(200, json.dumps({"x": 1})),
++    Response(0, "ConnectionError"),
++])
++def test_ingest_busy_or_unknown_means_no_requests(monkeypatch, ingest):
++    fetch, asked = make(monkeypatch, ingest=ingest)
++    r2 = FakeR2()
++    code, logs = go(r2, fetch)
++    assert code == 0 and asked == [] and "us/manifest.json" not in r2.d
++
++
++def test_exactly_60_minutes_after_ingest_is_allowed(monkeypatch):
++    fetch, asked = make(monkeypatch, ingest=runs(("completed", "2026-01-15T20:00:00Z")))
++    go(FakeR2(), fetch, batch=1)
++    assert len(asked) == 1
++
++
++def test_missing_symbol_is_recorded_and_not_asked_again_but_other_errors_stop(monkeypatch):
++    def prices(sym):
++        return {"test01": Response(404, "no"), "test02": Response(200, "[]")}.get(sym) or Response(429, "limit")
++    fetch, asked = make(monkeypatch, prices=prices)
++    r2 = FakeR2()
++    code, logs = go(r2, fetch, batch=10)
++    m = r2.get_json("us/manifest.json")
++    assert (m["TEST01"]["status"], m["TEST02"]["status"]) == ("없음", "없음")     # 404와 빈 목록
++    assert code == 1 and len(m) == 2          # 429는 재시도 뒤 멈춤, 그 기호는 기록 안 함
++    fetch2, asked2 = make(monkeypatch)        # 다음 실행은 멈춘 기호부터
++    code, _ = go(r2, fetch2, batch=10)
++    first = sorted(["TEST.B", "TESTM1", "TESTM3"], key=M.key)[0].replace(".", "-").lower()
++    assert code == 0 and asked2[0][0] == first and len(asked2) == 3
++
++
++@pytest.mark.parametrize("answer", [
++    Response(500, "x"), Response(0, "Timeout"), Response(200, json.dumps({"detail": "x"})),
++    Response(200, json.dumps([{k: 1 for k in U.COLUMNS if k != "adjClose"}])),
++])
++def test_bad_answers_stop_with_code_1_without_symbols_in_log(monkeypatch, answer):
++    fetch, asked = make(monkeypatch, prices=lambda s: answer)
++    r2 = FakeR2()
++    code, logs = go(r2, fetch, batch=10)
++    assert code == 1 and r2.get_json("us/manifest.json") is None
++    assert not any("TEST" in l for l in logs)

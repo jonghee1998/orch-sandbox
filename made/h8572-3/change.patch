@@ -1,0 +1,219 @@
+diff --git a/docs/DATA_SOURCES.md b/docs/DATA_SOURCES.md
+index ad090b2..dc961b2 100644
+--- a/docs/DATA_SOURCES.md
++++ b/docs/DATA_SOURCES.md
+@@ -95,6 +95,16 @@ KRX 지수·ETF 매일 받기(`quant.kr.krx_index`, `run_all`): 달력이 거래
+ 
+ - **S&P 500 과거 구성종목**: GitHub `fja05680/sp500`의 `sp500_ticker_start_end.csv`(MIT), 커밋 `a2430f2`로 고정(`quant/dl/members.py`). 2003~2022에 한 번이라도 지수에 있었던 종목에서 기호 SHA-256 순으로 200개(성적과 무관 → 생존 편향 없음).
+ - **시세**: Tiingo 일봉(1998~2022) → **Cloudflare R2**(`dl/prices/<기호>.parquet`, DB에는 안 넣음 — Neon 무료 512MB 보호). `dl-backfill` 워크플로가 한 시간에 40개씩. 받은 범위·없음은 `dl/manifest.json`, 0단계 자료 관문(시세 확보 90%·사라진 종목 85%)은 `dl/status.json`.
++- **미국 ETF·옛 S&P 500 시세의 누수 막기**(`quant/dl/us_prices.py`): 기호는 회사가 없어진 뒤 다른 회사가 다시 쓰기도 한다. 구성종목은 Tiingo 공개 목록(`quant/dl/probe.py`의 `LIST_URL`, 키 없음, 요청 한도에 안 듦)의 기호별 시작일·끝일이 지수에 있던 기간과 하루라도 겹칠 때만 묻는다(점이 있는 기호는 목록에 `BRK-B`로 적혀 있음. 지수에서 빠진 날은 겹친 것으로 안 셈). 안 맞거나 목록에 없으면 건너뛰고 로그에 건수만 적고 manifest에는 적지 않아 다음 실행이 다시 본다. 쓴 목록은 R2 `us/list.parquet`에 둔다. 목록을 못 받거나 비면 ETF도 구성종목도 묻지 않고 종료 코드 1(앞서 둔 목록은 그대로). 값마다 그날 알 수 있었나:
++
++  | 값 | 그날 알 수 있었나 |
++  |---|---|
++  | 원래 시가·고가·저가·종가·거래량 | 그날 장이 끝난 뒤 앎. 나중에 고쳐진 값일 수 있음 |
++  | 배당(divCash)·분할(splitFactor) | 그 줄의 날에 앎 |
++  | adj로 시작하는 열 | 그날은 모름. 받은 날까지의 배당·분할로 다시 계산된 값이라 가격 수준으로 쓰면 누수 |
++  | 지수 구간의 시작·끝 | 그날 앎. 1996-01-02 시작은 편입일이 아니라 목록의 시작이고, 끝에는 편출·합병·기호 변경이 섞여 있음 |
++  | 기호 글자, 목록의 시작일·끝일, 시세의 끝 날, 줄 수, 받음 비율 | 지금 아는 값. 신호나 후보 고르기에 쓰지 않음 |
++  | 치우침 | 무료로 못 구하는 회사가 파산·합병 쪽에 몰리고, 상장폐지 뒤의 손실은 시세에 없음 |
+ - Secrets: `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_ENDPOINT`, `R2_BUCKET`(이름만 적는다).
+ 
+ ## 한국 자료 보강 워크플로 (사람이 한 번 추가)
+diff --git a/quant/dl/us_prices.py b/quant/dl/us_prices.py
+index 341098f..a90f5da 100644
+--- a/quant/dl/us_prices.py
++++ b/quant/dl/us_prices.py
+@@ -5,6 +5,9 @@
+ 한도는 둘뿐: 한 번에 batch번, 미국 동부 시각의 한 달에 300개. 매일 수집이 돌거나 막 끝났으면(60분) 묻지 않는다.
+ 없는 기호(404·빈 목록)는 '없음'으로 적고 다시 묻지 않는다. 그 밖의 실패는 그 자리에서 멈추고 종료 코드 1.
+ 로그에는 기호를 적지 않는다(공개 로그).
++기호는 회사가 없어진 뒤 다른 회사가 다시 쓰기도 한다 → 구성종목은 Tiingo 공개 목록(probe.LIST_URL)의 기호별 기간이
++지수에 있던 기간과 하루라도 겹칠 때만 묻는다(안 맞거나 목록에 없으면 건너뛰고 manifest에 적지 않아 다음 실행이 다시 봄).
++쓴 목록은 us/list.parquet에 둔다. 목록을 못 받거나 비면 아무것도 묻지 않고 종료 코드 1.
+ """
+ from __future__ import annotations
+ 
+@@ -17,6 +20,7 @@ import pandas as pd
+ from quant.ingest.http import HttpError, get_json, requests_fetch
+ 
+ from . import members as M
++from . import probe
+ from .store import R2, configured
+ 
+ ET = ZoneInfo("America/New_York")
+@@ -31,6 +35,7 @@ ETFS = ("AGG BND TIP LQD HYG JNK MUB EMB BWX BIL SHV CWB IEI TLH SLV USO UNG DBA
+         "XHB ITB XRT XME XOP OIH GDX IYT ITA IYZ VEA VWO ACWI VT EWG EWU EWC EWA EWH EWI EWP EWQ EWL EWS EWW EZA "
+         "EPP ILF FXI RSX").split()
+ MANIFEST = "us/manifest.json"
++LIST = "us/list.parquet"
+ 
+ 
+ def _now() -> datetime:
+@@ -83,6 +88,16 @@ def order(spells: list[M.Spell]) -> list[str]:
+     return out
+ 
+ 
++def overlaps(spells: list[M.Spell], t: str, spans: list[tuple[str, str]]) -> bool:
++    """지수에 있던 기간(끝 날은 이미 빠진 날)과 목록 기간(양 끝 포함)이 하루라도 겹치나."""
++    for sp in spells:
++        if sp.ticker != t or (sp.end or "9999-12-31") < FROM:
++            continue
++        if any(a < (sp.end or "9999-12-31") and z >= sp.start for a, z in spans):
++            return True
++    return False
++
++
+ def _fetch_one(fetch, t: str, end: date, token: str, sleep) -> list[dict] | None:
+     """없으면 None(404·빈 목록), 그 밖의 실패는 HttpError."""
+     try:
+@@ -110,7 +125,31 @@ def run(r2, fetch, token: str, batch: int = 40, repo: str | None = None, now=_no
+     todo: list[str] = []
+     names: list[str] = []
+     if room > 0 and ingest_quiet(fetch, repo, t0):
+-        names = order(M.fetch_spells(fetch))
++        spells = M.fetch_spells(fetch)
++        try:
++            listed = probe.supported(fetch)
++        except Exception:  # noqa: BLE001 — 못 받음·깨진 zip
++            listed = {}
++        if not listed:
++            log("멈춤: Tiingo 목록을 못 받거나 비어 있음 → 이번엔 묻지 않음")
++            return {"got": 0, "left": None, "stopped": True}
++        r2.put_frame(LIST, pd.DataFrame([(t, a, z) for t, v in sorted(listed.items()) for a, z in v],
++                                        columns=["ticker", "start", "end"]))
++        etfs = set(ETFS)
++        allnames = order(spells)
++        off = nolist = 0
++        for t in allnames:
++            if t in etfs:
++                names.append(t)
++                continue
++            spans = listed.get(t.replace(".", "-"), [])
++            if not spans:
++                nolist += 1
++            elif not overlaps(spells, t, spans):
++                off += 1
++            else:
++                names.append(t)
++        log(f"기간이 안 맞음 {off}개, 목록에 없음 {nolist}개 → 건너뜀")
+         todo = [t for t in names if t not in manifest][:room]
+     elif room > 0:
+         log("매일 수집 확인 못 함 또는 수집 중·직후 → 이번엔 묻지 않음")
+diff --git a/tests/test_dl_us_prices.py b/tests/test_dl_us_prices.py
+index 0f94bae..58e198a 100644
+--- a/tests/test_dl_us_prices.py
++++ b/tests/test_dl_us_prices.py
+@@ -1,5 +1,7 @@
+ """미국 ETF·옛 S&P 500 시세 모으기: 가짜 R2·가짜 응답·가짜 시계. 인터넷 없음."""
++import io
+ import json
++import zipfile
+ from datetime import datetime, timedelta, timezone
+ 
+ import pytest
+@@ -9,17 +11,20 @@ from quant.dl import us_prices as U
+ from quant.ingest.http import Response
+ 
+ CSV = """ticker,start_date,end_date
+-TEST01,1996-01-02,
++TEST01,1996-01-02,2005-10-14
+ TEST.B,1999-12-08,2010-06-19
+ TEST03,1990-01-02,1995-12-31
+ TEST04,1980-01-02,2001-01-15
+ """
++LISTING = """ticker,exchange,assetType,priceCurrency,startDate,endDate
++TEST01,NYSE,Stock,USD,2007-08-01,2026-12-01
++TEST-B,NYSE,Stock,USD,2000-01-03,2010-06-19
++"""
+ NOW = datetime(2026, 12, 15, 21, 0, tzinfo=timezone.utc)
+ REPO = "acme/app"
+ ROW = {c: 1 for c in U.COLS}
+ ROW["date"] = "2020-01-02T00:00:00.000Z"
+ ROW2 = dict(ROW, date="2020-01-03T00:00:00.000Z")
+-MEMBERS = sorted(["TEST01", "TEST.B", "TEST04"], key=M.key)
+ 
+ 
+ class FakeR2:
+@@ -41,7 +46,14 @@ def done_ago(minutes, status="completed"):
+     return Response(200, json.dumps({"workflow_runs": [{"status": status, "updated_at": at}]}))
+ 
+ 
+-def mk(ingest=None, px=None):
++def zipped(text):
++    b = io.BytesIO()
++    with zipfile.ZipFile(b, "w") as z:
++        z.writestr("supported_tickers.csv", text)
++    return Response(200, "", b.getvalue())
++
++
++def mk(ingest=None, px=None, listing=None):
+     """가짜 HTTP. asked에 시세를 물은 기호(주소에 쓴 모양)가 쌓인다."""
+     asked = []
+     ing = ingest if ingest is not None else done_ago(120)
+@@ -49,6 +61,8 @@ def mk(ingest=None, px=None):
+     def fetch(url, params=None, headers=None):
+         if "raw.githubusercontent" in url:
+             return Response(200, CSV)
++        if "supported_tickers" in url:
++            return listing if listing is not None else zipped(LISTING)
+         if "ingest.yml/runs" in url:
+             return ing
+         t = url.split("/daily/")[1].split("/")[0]
+@@ -71,11 +85,11 @@ def test_first_run_asks_etf_then_members_in_order_and_saves():
+     fetch, asked = mk()
+     logs = []
+     out = U.run(r2, fetch, "FAKE", 3, REPO, lambda: NOW, logs.append)
+-    assert asked == ["teste1", "teste2", MEMBERS[0].lower().replace(".", "-")]
++    assert asked == ["teste1", "teste2", "test-b"]
+     man = r2.get_json(U.MANIFEST)
+     assert man["TESTE1"] == {"status": "있음", "first": "2020-01-02", "last": "2020-01-03", "rows": 2, "at": "2026-12-15T21:00:00Z"}
+     assert list(r2.d["us/px/TESTE1.parquet"].columns) == U.COLS
+-    assert out["got"] == 3 and out["left"] == 2 and "TEST" not in " ".join(logs)   # 기호는 로그에 없음
++    assert out["got"] == 3 and out["left"] == 0 and "TEST" not in " ".join(logs)   # 기호는 로그에 없음
+     assert "TEST03" not in man                             # 1996 앞에 끝난 구간은 제외
+ 
+ 
+@@ -133,7 +147,41 @@ def test_other_failure_stops_keeps_saved_and_resumes_there(bad):
+ def test_everything_fetched_means_zero_requests():
+     r2 = FakeR2()
+     fetch, asked = mk()
+-    r2.put_json(U.MANIFEST, {t: {"status": "있음", "at": "2026-10-01T00:00:00Z"} for t in ["TESTE1", "TESTE2", "TEST01", "TEST.B", "TEST04"]})
++    r2.put_json(U.MANIFEST, {t: {"status": "있음", "at": "2026-10-01T00:00:00Z"} for t in ["TESTE1", "TESTE2", "TEST.B"]})
+     logs = []
+     out = U.run(r2, fetch, "FAKE", 40, REPO, lambda: NOW, logs.append)
+-    assert asked == [] and out["left"] == 0 and "진행 5/5" in logs[-1]
++    assert asked == [] and out["left"] == 0 and "진행 3/3" in logs[-1]
++
++
++def test_mismatched_or_unlisted_symbol_is_skipped_counted_and_not_recorded():
++    r2 = FakeR2()
++    fetch, asked = mk()                                    # TEST01은 목록 2007-08부터(지수는 ~2005-10), TEST04는 목록에 없음
++    logs = []
++    U.run(r2, fetch, "FAKE", 40, REPO, lambda: NOW, logs.append)
++    assert "test01" not in asked and "test04" not in asked and "TEST01" not in r2.get_json(U.MANIFEST)
++    assert "기간이 안 맞음 1개, 목록에 없음 1개" in " ".join(logs) and "TEST" not in " ".join(logs)
++
++
++def test_overlap_counts_days_but_not_the_day_it_left_the_index():
++    sp = [M.Spell("TEST01", "1996-01-02", "2005-10-14")]
++    assert U.overlaps(sp, "TEST01", [("2005-10-13", "2010-01-01")]) is True        # 하루 겹침
++    assert U.overlaps(sp, "TEST01", [("2005-10-14", "2010-01-01")]) is False       # 빠진 날부터는 안 셈
++    assert U.overlaps(sp, "TEST01", [("1990-01-01", "1996-01-02")]) is True        # 목록 끝 날이 시작 날
++    assert U.overlaps(sp, "TEST01", [("1990-01-01", "1996-01-01")]) is False
++
++
++def test_list_is_saved_as_used():
++    r2 = FakeR2()
++    fetch, _ = mk()
++    go(r2, fetch)
++    df = r2.d[U.LIST]
++    assert sorted(df["ticker"]) == ["TEST-B", "TEST01"] and list(df.columns) == ["ticker", "start", "end"]
++
++
++@pytest.mark.parametrize("bad", [Response(404, "x"), Response(200, "", b"not a zip"), zipped("ticker,assetType,startDate,endDate\n")])
++def test_no_list_means_nothing_asked_exit_1_and_old_list_kept(bad):
++    r2 = FakeR2()
++    r2.d[U.LIST] = "old"
++    fetch, asked = mk(listing=bad)
++    out = go(r2, fetch)
++    assert asked == [] and out["stopped"] is True and r2.d[U.LIST] == "old" and r2.get_json(U.MANIFEST) is None

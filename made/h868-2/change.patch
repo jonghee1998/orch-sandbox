@@ -1,0 +1,99 @@
+diff --git a/tests/workflow-ai-cost.test.mjs b/tests/workflow-ai-cost.test.mjs
+index 5becc62..dbe0f91 100644
+--- a/tests/workflow-ai-cost.test.mjs
++++ b/tests/workflow-ai-cost.test.mjs
+@@ -18,7 +18,15 @@ const ENV = `        env:
+ `;
+ const CALLS = /claude-code-(?:base-)?action|@anthropic-ai\/claude-code|\bclaude\s+(?:-p|--print)\b/gi;
+ const USE = 'uses: jonghee1998/ai-orchestrator/engine@engine-live';
+-const gate = /^        id: gate\n        uses: jonghee1998\/ai-orchestrator\/engine@engine-live\n        with: \{ run: allow, model: (?:fable|opus) \}\n        env:\n          READ_TOKEN: \$\{\{ github\.token \}\}\n(?:          (ORCH_(?:PAUSED|FABLE|OPUS|SONNET)): \$\{\{ vars\.\1 \}\}\n){4}/m;
++/** 묻는 단계면 그 id, 아니면 null. 이름은 아무거나. 모델 스위치 셋은 같은 이름의 vars 또는 글자 'off'만, ORCH_PAUSED는 vars만. */
++const asker = (step) => {
++  const id = /^        id: ([\w-]+)$/m.exec(step)?.[1];
++  const ok = id && step.includes(`        ${USE}\n`) && /^        with: \{ run: allow, model: (?:fable|opus|sonnet) \}$/m.test(step)
++    && /^        env:$/m.test(step) && /^          READ_TOKEN: \$\{\{ github\.token \}\}$/m.test(step)
++    && /^          ORCH_PAUSED: \$\{\{ vars\.ORCH_PAUSED \}\}$/m.test(step)
++    && ['ORCH_FABLE', 'ORCH_OPUS', 'ORCH_SONNET'].every((k) => new RegExp(`^          ${k}: (?:\\$\\{\\{ vars\\.${k} \\}\\}|'off')$`, 'm').test(step));
++  return ok ? id : null;
++};
+ const record = (role, cond) => `      - name: AI 사용량 기록 (${role})
+         if: always()${cond ? ` && ${cond}` : ''}
+         continue-on-error: true
+@@ -31,7 +39,9 @@ export function costProblems(yml) {
+   const text = plain(yml), out = [];
+   const mentions = text.match(CALLS)?.length ?? 0;
+   let seen = 0;
+-  const jobs = text.split(/^(?=  \S.*:\s*$)/m), first = jobs.some((j) => gate.test(j) && /^      args: \$\{\{ steps\.gate\.outputs\.args \}\}$/m.test(j));   // 앞 작업이 묻고 답을 넘겨도 된다
++  const jobs = text.split(/^(?=  \S.*:\s*$)/m);
++  const askers = (job) => job.split(/^(?=      - )/m).map(asker).filter(Boolean);
++  const byName = Object.fromEntries(jobs.map((j) => [j.trim().split(':')[0], j]));
+   for (const job of jobs) {
+     const parts = job.split(/^(?=      - )/m);
+     parts.forEach((step, i) => {
+@@ -44,8 +54,16 @@ export function costProblems(yml) {
+       const next = parts[i + 1] ?? '', role = /^      - name: AI 사용량 기록 \(([a-z-]+)\)$/m.exec(next)?.[1];
+       const cond = /^        if: (.*)$/m.exec(step)?.[1] ?? '';
+       if (!role || !next.startsWith(record(role, cond))) out.push('바로 다음의 사용량 기록 단계가 정해진 모양이 아님');
+-      const here = parts.slice(0, i).some((x) => gate.test(x)) && step.includes('${{ steps.gate.outputs.args }}') && cond.includes("steps.gate.outputs.run == 'true'");
+-      if (!here && !(first && step.includes('${{ needs.prepare.outputs.args }}'))) out.push('상황판 스위치를 먼저 묻지 않음');
++      // claude_args 안의 모든 steps.X.outputs.Y / needs.J.outputs.Y가 묻는 단계의 args에서 온 것이어야 한다(하나도 없으면 문제)
++      const args = /^ +claude_args: [^\n]*\n((?: {12,}.*\n?)*)/m.exec(step)?.[1] ?? '';
++      const refs = [...args.matchAll(/\b(steps|needs)\.([\w-]+)\.outputs\.([\w-]+)/g)];
++      const before = parts.slice(0, i);
++      const fromAsker = (kind, x, y) => {
++        if (kind === 'steps') return y === 'args' && before.some((p) => asker(p) === x) && cond.includes(`steps.${x}.outputs.run == 'true'`);
++        const line = new RegExp(`^      ${y}: \\$\\{\\{ steps\\.([\\w-]+)\\.outputs\\.args \\}\\}$`, 'm').exec(byName[x] ?? '')?.[1];
++        return !!line && askers(byName[x]).includes(line);
++      };
++      if (!refs.length || !refs.every(([, k, x, y]) => fromAsker(k, x, y))) out.push('상황판 스위치를 먼저 묻지 않음');
+     });
+   }
+   if (seen !== mentions) out.push(`정해진 모양이 아닌 Claude 단계 ${mentions - seen}개`);
+@@ -82,3 +100,47 @@ test('빠뜨린 모양을 실제로 잡는다', () => {
+   }
+   assert.deepEqual(costProblems('jobs:\n  a:\n    steps:\n      # - uses: anthropics/claude-code-action@v1\n      - run: echo\n'), []);
+ });
++
++test('한 워크플로가 모델을 나눠 물어도 같은 엄격함으로 본다', () => {
++  const ask = (id, model, opus, pausedLine = '          ORCH_PAUSED: ${{ vars.ORCH_PAUSED }}\n') => `      - name: 묻기 ${id}
++        id: ${id}
++        ${USE}
++        with: { run: allow, model: ${model} }
++        env:
++          READ_TOKEN: \${{ github.token }}
++${pausedLine}          ORCH_FABLE: \${{ vars.ORCH_FABLE }}
++          ORCH_OPUS: ${opus}
++          ORCH_SONNET: \${{ vars.ORCH_SONNET }}
++`;
++  const claude = (value, cond = '') => `      - uses: anthropics/claude-code-action@v1
++${cond ? `        if: ${cond}\n` : ''}        continue-on-error: true
++${ENV}          prompt: x
++          claude_args: >-
++            --max-turns 5
++            ${value}
++            --tools "Read,Agent"
++            --allowedTools "Read"
++${record('t', cond)}`;
++  const wf = ({ why = ask('why', 'sonnet', "'off'"), whyOut = '${{ steps.why.outputs.args }}', outputs = true, id = 'args_why' } = {}) => `jobs:
++  prepare:
++    outputs:
++      args: \${{ steps.gate.outputs.args }}
++${outputs ? `      ${id}: ${whyOut}\n` : ''}    steps:
++      - run: echo
++        id: parts
++${ask('gate', 'opus', '${{ vars.ORCH_OPUS }}')}${why}  write:
++    steps:
++${claude("${{ startsWith(matrix.part, 'why-') && needs.prepare.outputs.args_why || needs.prepare.outputs.args }}")}`;
++  assert.deepEqual(costProblems(wf()), []);
++  const want = ['상황판 스위치를 먼저 묻지 않음'];
++  assert.deepEqual(costProblems(wf({ why: ask('why', 'sonnet', "'off'", '') })), want);                                  // ORCH_PAUSED 줄 없음
++  assert.deepEqual(costProblems(wf({ why: ask('why', 'sonnet', "'off'", "          ORCH_PAUSED: 'off'\n") })), want);   // 'off'는 ORCH_PAUSED에 안 됨
++  assert.deepEqual(costProblems(wf({ whyOut: '${{ steps.parts.outputs.args }}' })), want);                               // 묻지 않는 단계
++  assert.deepEqual(costProblems(wf({ outputs: false })), want);                                                          // outputs에 없음
++  assert.deepEqual(costProblems(wf({ why: ask('why', 'sonnet', "'off'").replace(USE, 'uses: actions/cache@v4') })), want); // 엔진이 아님
++  assert.deepEqual(costProblems(wf({ why: ask('why', 'sonnet', "'on'") })), want);                                       // 스위치 값이 vars도 'off'도 아님
++  // 같은 작업 안: if에 run == 'true'가 없으면 문제
++  const same = `jobs:\n  a:\n    steps:\n${ask('g2', 'fable', "'off'")}${claude('${{ steps.g2.outputs.args }}', "steps.g2.outputs.run == 'true'")}`;
++  assert.deepEqual(costProblems(same), []);
++  assert.deepEqual(costProblems(same.replace(/        if: steps\.g2.*\n/, '').replace('if: always() && steps.g2.outputs.run == \'true\'', 'if: always()')), want);
++});
