@@ -53,8 +53,7 @@ def parse_shard(spec):
 # 2026-12-23: 이름 순 나누기만 하면 무거운 테스트가 한 작업에 몰렸다(PR #669 기록: 갈래 3이 4분 54초, 1·2는 2분 36~38초 —
 # 갈래 3에 174초·83초·55초·55초짜리가 다 감). 그래서 오래 걸린다고 기록된 테스트(tests/shard_weights.json, CI의 --durations 결과)를
 # 먼저 무거운 순으로 가장 덜 찬 작업에 하나씩 주고, 나머지는 예전처럼 이름 순 k % n으로 나눈다. 기록에 없는(새·이름 바뀐) 테스트는
-# 가벼운 쪽으로 갈 뿐 빠지지 않는다. 같은 작업 안 순서는 그대로 둔다 — 무거운 것을 앞에 모으면 xdist(기본 load)가 처음에
-# 연속된 묶음을 작업자 하나에 줘서 무거운 테스트가 한 작업자에 줄을 선다(#670 검수 지적).
+# 가벼운 쪽으로 갈 뿐 빠지지 않는다. 작업 안에서는 head_start가 순서를 정한다.
 WEIGHTS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "shard_weights.json")
 
 
@@ -89,6 +88,23 @@ def shard_keep(nodeids, spec, weights=None):
     for k, nid in enumerate(rest):
         owner[nid] = k % n
     return {nid for nid, k in owner.items() if k == i - 1}
+
+
+def head_start(nodeids, weights, workers):
+    """작업 하나 안에서 도는 순서. 무거운 테스트를 병렬 작업자마다 맨 앞에 하나씩 둔다: 늦게 시작하면 나머지가 다 끝난 뒤에도 그 하나를 기다린다
+    (2027-01-01 기록 18번: 가장 긴 테스트가 95~118초인데 그 작업은 200초 안팎에 끝남). xdist worksteal은 목록을 작업자 수만큼 이어진 덩어리로 똑같이
+    나눠 주고 먼저 끝난 작업자가 남의 덩어리 뒤쪽을 가져가므로, 덩어리마다 앞은 무거운 것, 뒤는 가벼운 것이 되게 놓는다."""
+    heavy = sorted((nid for nid in nodeids if weights.get(nid, 0) > 0), key=lambda nid: (-weights[nid], nid))
+    lanes, size = [[] for _ in range(workers)], len(nodeids) // workers
+    for nid in heavy:
+        room = [lane for lane in lanes if len(lane) < size] or lanes
+        min(room, key=lambda lane: sum(weights[x] for x in lane)).append(nid)
+    light = [nid for nid in nodeids if weights.get(nid, 0) <= 0]
+    for lane in lanes:
+        take = max(0, size - len(lane))
+        lane += light[:take]
+        del light[:take]
+    return [nid for lane in lanes for nid in lane] + light
 
 
 @pytest.fixture(autouse=True)
@@ -136,4 +152,5 @@ def pytest_collection_modifyitems(config, items):
     selected = [it for it in items if it.nodeid in keep]
     deselected = [it for it in items if it.nodeid not in keep]
     config.hook.pytest_deselected(items=deselected)
-    items[:] = selected   # 순서는 그대로(무거운 것을 앞에 모으지 않음 — 위 설명)
+    at = {nid: k for k, nid in enumerate(head_start([it.nodeid for it in selected], weights, int(os.environ.get("PYTEST_XDIST_WORKER_COUNT", 1))))}
+    items[:] = sorted(selected, key=lambda it: at[it.nodeid])

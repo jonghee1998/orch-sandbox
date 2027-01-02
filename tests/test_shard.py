@@ -52,7 +52,7 @@ def test_empty_and_duplicate_collection():
 
 # 2026-12-23: 무거운 테스트 기록(tests/shard_weights.json)으로 고르게 나누기 재발 방지.
 # PR #669 기록에서 이름 순 나누기는 갈래 3에 174초·83초·55초·55초짜리를 몰아 4분 54초, 갈래 1·2는 2분 36~38초였다.
-from conftest import load_weights, pytest_collection_modifyitems  # noqa: E402
+from conftest import head_start, load_weights, pytest_collection_modifyitems  # noqa: E402
 
 W = {IDS[0]: 170.0, IDS[3]: 80.0, IDS[6]: 55.0, IDS[9]: 55.0, IDS[12]: 45.0, "tests/test_gone.py::test_renamed": 99.0}
 
@@ -75,9 +75,22 @@ def test_weighted_split_same_whatever_the_collection_order():
     assert shard_keep(IDS, "2/3", W) == shard_keep(list(reversed(IDS)), "2/3", W)
 
 
-def test_order_inside_a_shard_is_not_changed(monkeypatch):
-    """무거운 테스트를 앞에 모으지 않는다: xdist 기본 load는 처음에 연속된 묶음을 작업자 하나에 줘서, 앞에 모으면
-    무거운 테스트가 한 작업자에 줄을 선다(#670 검수 지적). 고른 몫만 남기고 수집 순서는 그대로."""
+@pytest.mark.parametrize("workers", [1, 2, 3, 4, 40])
+def test_order_inside_a_shard_keeps_every_test(workers):
+    """순서만 바뀐다: 작업자 수가 테스트보다 많아도 빠지거나 두 번 도는 것이 없다."""
+    assert sorted(head_start(IDS, W, workers)) == sorted(IDS)
+
+
+def test_heavy_tests_start_first_on_every_worker():
+    """xdist worksteal은 목록을 작업자 수만큼 이어진 덩어리로 나눈다. 덩어리마다 무거운 것이 맨 앞이고, 한 덩어리에 몰리지 않는다(#670에서 걱정한 줄 서기)."""
+    order, size = head_start(IDS, W, 4), len(IDS) // 4
+    lanes = [[W.get(x, 0) for x in order[k * size:(k + 1) * size]] for k in range(4)]
+    assert [lane[0] for lane in lanes] == [170.0, 80.0, 55.0, 55.0]
+    assert all(lane == sorted(lane, reverse=True) for lane in lanes), lanes
+    assert sorted(map(sum, lanes)) == [55.0, 80.0, 100.0, 170.0]
+
+
+def test_shard_hook_runs_its_share_in_that_order(monkeypatch):
     class It:
         def __init__(self, nodeid):
             self.nodeid = nodeid
@@ -91,12 +104,11 @@ def test_order_inside_a_shard_is_not_changed(monkeypatch):
 
     import conftest
     monkeypatch.setenv("PYTEST_SHARD", "1/2")
-    monkeypatch.setattr(conftest, "load_weights", lambda: {"t::z": 50.0, "t::y": 40.0})
-    items = [It(n) for n in ["t::a", "t::b", "t::c", "t::y", "t::d", "t::z"]]
+    monkeypatch.setenv("PYTEST_XDIST_WORKER_COUNT", "2")
+    monkeypatch.setattr(conftest, "load_weights", lambda: {"t::z": 50.0, "t::y": 40.0, "t::x": 30.0, "t::w": 20.0})
+    items = [It(n) for n in ["t::a", "t::b", "t::w", "t::c", "t::x", "t::y", "t::d", "t::z"]]
     pytest_collection_modifyitems(Cfg(), items)
-    kept = [it.nodeid for it in items]
-    assert kept == sorted(kept, key=["t::a", "t::b", "t::c", "t::y", "t::d", "t::z"].index), "수집 순서 유지"
-    assert ("t::z" in kept) != ("t::y" in kept), "무거운 둘은 서로 다른 작업으로"
+    assert [it.nodeid for it in items] == ["t::z", "t::a", "t::w", "t::c"], "작업자 둘의 덩어리마다 무거운 것부터"
 
 
 def test_weights_file_reads_and_bad_values_are_dropped(tmp_path):
