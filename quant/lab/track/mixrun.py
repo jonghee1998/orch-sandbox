@@ -124,6 +124,7 @@ def equal_hold_window(ctx, var, scorer, start, end, rebal, *, costs=None, fee_ga
     못 사고파는 날 미루기·비용·세금은 전략 장부(book._Acct)와 같다. 칸 수를 구간·전 기간 최대 후보 수로 고정하지 않는다. 구간 청산 세후 원화를 돌려준다."""
     b = ctx.b
     W, px, rate, kinds, costs, prior = B._setup(b.book, b.fx, start, end, b.kind_of, costs, fee_gap)
+    rows = B.day_rows(px)
     acct = B._Acct(kinds, costs)
     bk = acct.b
     rebal_days, yl = B._rebal_days(W, rebal), B._year_last(W)
@@ -206,14 +207,14 @@ def equal_hold_window(ctx, var, scorer, start, end, rebal, *, costs=None, fee_ga
         return [{"amt": max(0.0, bk.cash)}] if plan["buys"] is None else list(plan["buys"].values())
 
     n = len(W)
-    row0, rt0 = px.iloc[0], float(rate.iloc[0])
+    row0, rt0 = rows[0], float(rate.iloc[0])
     tw0, key0 = targets(prior)
     decide_plan.last = key0
     plan = {"tw": tw0, "due": 0, "lag_due": 0, "sells": None, "buys": None}
     execute(0, W[0], row0, rt0)
     for i in range(1, n):
-        d, row, rt = W[i], px.iloc[i], float(rate.iloc[i])
-        acct.dividends(px.iloc[i - 1], d, rt, b.div)
+        d, row, rt = W[i], rows[i], float(rate.iloc[i])
+        acct.dividends(rows[i - 1], d, rt, b.div)
         if i == n - 1:
             break
         execute(i, d, row, rt)
@@ -221,7 +222,7 @@ def equal_hold_window(ctx, var, scorer, start, end, rebal, *, costs=None, fee_ga
             decide_plan(d, i)
         if d in yl:
             acct.year_end(row, rt, d, waiting())           # 대기 돈(실제로 든 현금만)은 보유분처럼 비례로만 줄인다(전략 장부와 같음)
-    liq = acct.liquidation(px.iloc[-1], float(rate.iloc[-1]), W[-1])
+    liq = acct.liquidation(rows[-1], float(rate.iloc[-1]), W[-1])
     if trace is not None:
         trace.extend(acct.hh.trades)
     return liq
@@ -252,15 +253,16 @@ def hold_rows(ctx, col, kind, *, costs=None) -> list[dict]:
     out = []
     for a, z in ctx.bounds():
         W, px, rate, kinds, c, _ = B._setup(b.book[[R.SPX, col]], b.fx, a, z, lambda c_: kind, costs, R.FEE_GAP)
+        rows = B.day_rows(px)
         acct = B._Acct(kinds, c)
-        acct.buy(col, R.CAPITAL, px.iloc[0], float(rate.iloc[0]), W[0])
+        acct.buy(col, R.CAPITAL, rows[0], float(rate.iloc[0]), W[0])
         yl, n = B._year_last(W), len(W)
         for i in range(1, n):
-            d, row, rt = W[i], px.iloc[i], float(rate.iloc[i])
-            acct.dividends(px.iloc[i - 1], d, rt, b.div)
+            d, row, rt = W[i], rows[i], float(rate.iloc[i])
+            acct.dividends(rows[i - 1], d, rt, b.div)
             if i < n - 1 and d in yl:
                 acct.year_end(row, rt, d)
-        strat = B.annualized(acct.liquidation(px.iloc[-1], float(rate.iloc[-1]), W[-1]))
+        strat = B.annualized(acct.liquidation(rows[-1], float(rate.iloc[-1]), W[-1]))
         out.append({"year": int(a.year), "strat": strat, "diff": strat - ctx.bench(a, z, costs)})
     return out
 

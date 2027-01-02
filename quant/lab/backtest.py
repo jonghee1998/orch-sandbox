@@ -138,14 +138,15 @@ def run_backtest(
     wrows = []
     liq: list[float] = []
     wants_state = bool(getattr(strategy, "wants_state", False))
+    rows, rates = prices.loc[idx].to_dict("records"), fx.loc[idx].to_dict()   # 날마다 표에서 줄을 꺼내면 그 일이 전체 시간의 9할이라 한 번에 꺼낸다
     for i, d in enumerate(idx):
-        px = prices.loc[d]
-        rate = float(fx.loc[d])
+        px = rows[i]
+        rate = float(rates[d])
         R = lambda t: 1.0 if t in krw else rate  # noqa: E731
         imm = account == "domestic"
         # 배당세: 배당락일에 그 전날 종가 보유액 × 배당률 × 세율(원화)
         if div_yield is not None and shares and i > 0 and d in div_yield.index:
-            prev = prices.loc[idx[i - 1]]
+            prev = rows[i - 1]
             for t, q in shares.items():
                 y = div_yield.at[d, t] if t in div_yield.columns else 0.0
                 if y and y > 0:
@@ -158,7 +159,7 @@ def run_backtest(
             usd_sold = usd_bought = 0.0
             # 1) 팔기: 목표보다 많이 가진 만큼(환전 전 달러로 받는다)
             for t in sorted(set(shares) | set(target_val)):
-                p = float(px[t]) if t in px.index else np.nan
+                p = float(px[t]) if t in px else np.nan
                 if np.isnan(p):
                     raise ValueError(f"{d.date()} {t} 가격이 없다")
                 cur_val = shares.get(t, 0.0) * p * R(t)
@@ -254,7 +255,7 @@ def run_backtest(
 
     # 마지막 날 전부 판다고 가정한 세후 금액(계좌 모형별)
     d = idx[-1]
-    after = _liquidation_value(cash, shares, basis, realized_year, prices.loc[d], float(fx.loc[d]), costs, krw, account, capital_krw)
+    after = _liquidation_value(cash, shares, basis, realized_year, rows[-1], float(rates[d]), costs, krw, account, capital_krw)
     wdf = pd.DataFrame(wrows, index=idx).fillna(0.0)
     return BacktestResult(pd.Series(nav, index=idx, name=strategy.name), trades, taxes, after, wdf, div_tax_total,
                           pd.Series(liq, index=idx, name=strategy.name))

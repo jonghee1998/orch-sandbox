@@ -267,10 +267,11 @@ def simulate(prices: pd.DataFrame, fx: pd.Series, policy, plan: Plan, start, end
     m_last, y_last = last_days(idx, "M"), last_days(idx, "Y")
     pending: list = []
     nav, liq, flows = [], [], []
+    rows, rates = prices.loc[idx].to_dict("records"), f.loc[idx].to_dict()   # 날마다 표에서 줄을 꺼내면 느려서 한 번에(backtest.py와 같음)
     for i, d in enumerate(idx):
-        px, rate = prices.loc[d], float(f.loc[d])
+        px, rate = rows[i], float(rates[d])
         if i > 0:
-            prev = prices.loc[idx[i - 1]]
+            prev = rows[i - 1]
             for b in hh.books.values():
                 hh.dividends(b, prev, d, rate, div_yield)
         for job in pending:  # 어제 정한 일을 오늘 종가에

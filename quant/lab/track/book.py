@@ -405,6 +405,11 @@ def _setup(rets, fx, start, end, kind_of, costs, fee_gap):
     return W, px, rate, kinds, costs, prior
 
 
+def day_rows(px) -> list[dict]:
+    """가격표(날짜×자산) → 날마다의 {자산: 가격}. 장부는 날마다 몇 자산의 값만 여러 번 읽는데, 표에서 꺼낸 줄은 값 하나를 읽을 때마다 이름을 찾느라 느리다."""
+    return [dict(zip(px.columns, v)) for v in px.to_numpy(dtype=float).tolist()]
+
+
 def _year_last(W):
     s = pd.Series(W, index=W)
     return set(s.groupby(W.year).max())
@@ -424,16 +429,17 @@ def bench_window(rets, fx, div_yield, start, end, *, costs: Costs5 | None = None
     """기준: SPX를 구간 첫날 종가에 사서 끝까지 보유, 끝 날 청산 세후(같은 일반 계좌·같은 ① 세금).
     fee_before는 보고만 비용 검사용(기본 None = 지금과 같음). trace: 체결·비용·세금 기록을 받을 목록(숫자에 영향 없음)."""
     W, px, rate, kinds, costs, _ = _setup(rets, fx, start, end, lambda c: None, costs, R.FEE_GAP)
+    rows = day_rows(px)
     a = _Acct({SPX: "spx"}, costs, fee_before, on=tape(trace, lambda t: CLOSE))
-    row0 = px.iloc[0]
+    row0 = rows[0]
     a.buy(SPX, R.CAPITAL, row0, float(rate.iloc[0]), W[0])
     yl, n = _year_last(W), len(W)
     for i in range(1, n):
-        d, row, rt = W[i], px.iloc[i], float(rate.iloc[i])
-        a.dividends(px.iloc[i - 1], d, rt, div_yield)
+        d, row, rt = W[i], rows[i], float(rate.iloc[i])
+        a.dividends(rows[i - 1], d, rt, div_yield)
         if i < n - 1 and d in yl:
             a.year_end(row, rt, d)
-    return a.liquidation(px.iloc[-1], float(rate.iloc[-1]), W[-1])
+    return a.liquidation(rows[-1], float(rate.iloc[-1]), W[-1])
 
 
 def bench_window_harvest(rets, fx, div_yield, start, end, *, costs: Costs5 | None = None, round_trip_fx: bool = True, trace: list | None = None) -> float:
@@ -441,17 +447,18 @@ def bench_window_harvest(rets, fx, div_yield, start, end, *, costs: Costs5 | Non
     SPX 전량을 팔아 그해 이익을 실현하고(공제·세금은 year_end 규칙 그대로) 같은 날 같은 종가로 다시 산다(매매·환전 비용 그대로).
     끝 날 청산 세후를 돌려준다. round_trip_fx=False면 해마다의 왕복에만 환전비를 물리지 않는다(첫 매수·끝 청산은 그대로 냄). trace는 bench_window와 같다."""
     W, px, rate, kinds, costs, _ = _setup(rets, fx, start, end, lambda c: None, costs, R.FEE_GAP)
+    rows = day_rows(px)
     a, swap = _Acct({SPX: "spx"}, costs, on=tape(trace, lambda t: CLOSE)), {} if round_trip_fx else {"no_fx": True}
-    a.buy(SPX, R.CAPITAL, px.iloc[0], float(rate.iloc[0]), W[0])
+    a.buy(SPX, R.CAPITAL, rows[0], float(rate.iloc[0]), W[0])
     yl, n = _year_last(W), len(W)
     for i in range(1, n):
-        d, row, rt = W[i], px.iloc[i], float(rate.iloc[i])
-        a.dividends(px.iloc[i - 1], d, rt, div_yield)
+        d, row, rt = W[i], rows[i], float(rate.iloc[i])
+        a.dividends(rows[i - 1], d, rt, div_yield)
         if i < n - 1 and d in yl:
             a.sell(SPX, row, rt, d, **swap)        # 전량 매도 → 그해 이익 실현
             a.year_end(row, rt, d)                     # 공제 뒤 22%를 현금에서 낸다
             a.buy(SPX, a.b.cash, row, rt, d, **swap)   # 같은 날 같은 종가로 다시 산다
-    return a.liquidation(px.iloc[-1], float(rate.iloc[-1]), W[-1])
+    return a.liquidation(rows[-1], float(rate.iloc[-1]), W[-1])
 
 
 # ------------------------------------------------------------------ 전략 구간
@@ -484,6 +491,7 @@ def run_window(rets, fx, div_yield, start, end, decide, n_e, n_s, rebal, kind_of
         raise ValueError("kr_buy_lag는 0 또는 1")
     w_e, w_s = sleeve_weights(n_e, n_s)
     W, px, rate, kinds, costs, prior = _setup(rets, fx, start, end, kind_of, costs, fee_gap)
+    rows = day_rows(px)
     if int(delay) != delay or delay < 0:
         raise ValueError("delay는 0 이상의 정수")
     korea = any(k in R.KR_MARKET_KINDS for k in kinds.values())
@@ -654,7 +662,7 @@ def run_window(rets, fx, div_yield, start, end, decide, n_e, n_s, rebal, kind_of
                 op["rec"]["sold"] = d
 
     # 구간 첫날: 전 거래일 점수로 정하고 첫날 종가에 산다
-    row0, rt0 = px.iloc[0], float(rate.iloc[0])
+    row0, rt0 = rows[0], float(rate.iloc[0])
     read(prior)
     for s, (n, w) in sleeves.items():
         for sl, t in zip(slots[s], fill_slots(last["scores"][s], [None] * n, set(), n, last["spx"])):
@@ -670,9 +678,9 @@ def run_window(rets, fx, div_yield, start, end, decide, n_e, n_s, rebal, kind_of
         on_day(W[0], b.q, row0, rt0, nav[-1])
 
     for i in range(1, n_days):
-        d, row, rt = W[i], px.iloc[i], float(rate.iloc[i])
+        d, row, rt = W[i], rows[i], float(rate.iloc[i])
         end_day = i == n_days - 1
-        owed = acct.dividends(px.iloc[i - 1], d, rt, div_yield, late=late_div)
+        owed = acct.dividends(rows[i - 1], d, rt, div_yield, late=late_div)
         if end_day:
             if delay > 0 and pending:                # 늦춘 체결이 구간 끝을 넘으면 마지막 날에 체결(보고만 검사)
                 execute(i, d, row, rt, pending, force=True)
@@ -737,7 +745,7 @@ def run_window(rets, fx, div_yield, start, end, decide, n_e, n_s, rebal, kind_of
         if on_day is not None:
             on_day(d, b.q, row, rt, nav[-1])
 
-    liq = acct.liquidation(px.iloc[-1], float(rate.iloc[-1]), W[-1])
+    liq = acct.liquidation(rows[-1], float(rate.iloc[-1]), W[-1])
     return {"liq": liq, "nav": pd.Series(nav, index=W), "trades": acct.hh.trades, "stops": stops,
             "taxes_by_class": dict(acct.tax), "swaps": swaps,
             "taxes_by_kind": dict(acct.tax_kind), "costs_by_kind": dict(acct.cost_kind)}
