@@ -1,7 +1,7 @@
 // 엔진 2.141.0 재발 방지: 화면 검사가 크롬만 찍던 상태로 돌아가지 않게(아이폰은 사파리 엔진).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { readFileSync, mkdtempSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -79,6 +79,29 @@ test('하나뿐인 a가 잘리면 0장과 못 되돌린 a, 끝나는 번호 1', 
 test('사이에 다른 글이 끼거나 PNG가 아니면 못 되돌린 사진', () => {
   const t = '=====SHOT-BEGIN c-390.png\nAAAA\n로그 글\n=====SHOT-END c-390.png\n=====SHOT-BEGIN d-390.png\nAAAAAAAAAAAA\n=====SHOT-END d-390.png\n' + enc(['a-390.png']);
   assert.deepEqual(undump(t).lines, ['사진 1장 저장: a-390.png', '못 되돌린 사진: c-390.png, d-390.png']);
+});
+
+test('없는 로그 파일은 표준 오류 한 줄, 끝나는 번호 1, 폴더는 안 만듦', () => {
+  const o = join(mkdtempSync(join(tmpdir(), 'nolog-')), 'o');
+  const r = spawnSync('node', ['scripts/screens/log-dump.mjs', 'in', '/tmp/nope.log', o], { encoding: 'utf8' });
+  assert.equal(r.stderr, '로그 파일 /tmp/nope.log 없음\n');
+  assert.equal(r.stdout, '');
+  assert.equal(r.status, 1);
+  assert.equal(existsSync(o), false);
+});
+
+test('있는데 못 읽는 로그(폴더를 로그로 줌)는 없음 한 줄이 아니라 전처럼 오류', () => {
+  const d = mkdtempSync(join(tmpdir(), 'dirlog-'));
+  const r = spawnSync('node', ['scripts/screens/log-dump.mjs', 'in', d, join(d, 'o')], { encoding: 'utf8' });
+  assert.match(r.stderr, /EISDIR/);
+  assert.doesNotMatch(r.stderr, /없음/);
+  assert.equal(r.status, 1);
+});
+
+test('로그나 폴더 이름이 없으면 쓰는 법과 끝나는 번호 2', () => {
+  const r = spawnSync('node', ['scripts/screens/log-dump.mjs', 'in', '/tmp/nope.log'], { encoding: 'utf8' });
+  assert.match(r.stderr, /^쓰는 법: /);
+  assert.equal(r.status, 2);
 });
 
 test('사진 줄이 없는 로그는 그대로', () => {
